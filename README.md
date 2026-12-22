@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
- > **Version 0.9.5b1 — Beta: graphical tariff management and price history.** This prerelease adds a visual tariff-zone editor and price-change history. Please test tariff calculations and history behavior in a live Home Assistant instance before relying on it for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
+ > **Version 0.9.5b2 — Beta: syntax fix for settings navigation; graphical tariff management and price history.** This prerelease adds a visual tariff-zone editor and price-change history. Please test tariff calculations and history behavior in a live Home Assistant instance before relying on it for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
 
 ## Marketplace versioning and releases
 
@@ -13,7 +13,7 @@ For every release, keep these values identical:
 - The matching heading in `CHANGELOG.md`
 - The published GitHub release tag (without a prefix, for example `0.8.1`)
 
-The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, `0.9.0`, `0.9.1`, `0.9.2`, `0.9.3`, and `0.9.4` are supported. Beta tags such as `0.9.5b1` are published as prereleases.
+The `Publish Marketplace version` workflow runs only after `Validate integration` has completed successfully on `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, `0.9.0`, `0.9.1`, `0.9.2`, `0.9.3`, and `0.9.4` are supported. Beta tags such as `0.9.5b1` are published as prereleases.
 
 Do development and tests on feature branches; only merge a versioned, tested release to `main`. The workflow then publishes that exact manifest version for HACS / Marketplace.
 
@@ -59,10 +59,10 @@ The Home Assistant native searchable entity picker filters by these exact units;
 
 ## Historical data and InfluxDB
 
-Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.9.5b1.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
+Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.9.5b2.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
 ## Safety and scope
 
-Version 0.9.5b1 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
+Version 0.9.5b2 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
