@@ -55,6 +55,12 @@ def update_daily_totals(
     baselines = stored_data.setdefault("meter_baselines", {})
     daily = stored_data.setdefault("daily_totals", {})
     day_key = timestamp.date().isoformat()
+    daily.setdefault(day_key, {
+        "pv_production_kwh": 0.0,
+        "grid_import_kwh": 0.0,
+        "grid_export_kwh": 0.0,
+        "quality_flags": [],
+    })
 
     for source_key, output_key in METER_FIELDS.items():
         current = readings.get(source_key)
