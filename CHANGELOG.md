@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.1 — 2026-12-22
+
+### Fixed
+- Corrected GitHub Actions release workflow expressions and Bash argument expansion so Marketplace releases publish reliably.
+- Added regression checks against escaped GitHub expressions and shell array expansion in the release workflow.
+- Prevented the same sensor entity from being assigned to multiple roles, which could double-count energy or power.
+- Updated the integration status sensor version metadata to match the integration release.
+
+### Improved
+- Release automation now publishes the exact manifest version as a GitHub release tag for HACS / Marketplace.
+
 ## 0.9.0 — 2026-12-22
 
 ### Improved
