@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, configurable energy sensors, persistent energy and tariff history, and later automation capabilities.
 
-> **Project status:** Preview build 0.6.0. Automated source checks and Home Assistant hassfest validation pass. It has not yet been installed or runtime-tested on a live Home Assistant instance; treat it as an early preview, not a stable release.
+> **Project status:** Preview build 0.6.0. Automated source checks and Home Assistant hassfest validation are run on every change. Version 0.5.0 was installed in a live Home Assistant instance; 0.6.0 extends the configuration and calculation model and still requires runtime verification.
 
 ## Goals
 
