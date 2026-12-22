@@ -127,7 +127,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     const pretty = (value) => this._escape(JSON.stringify(value, null, 2));
     target.innerHTML = `
       <div class="data-summary">
-        <article class="metric"><div class="metric-top">Speicherbedarf</div><div class="value">${summary.storage_kib} <small>KiB</small></div></article>
+        <article class="metric"><div class="metric-top">Datenumfang (JSON)</div><div class="value">${summary.storage_kib} <small>KiB</small></div></article>
         <article class="metric"><div class="metric-top">Gespeicherte Tage</div><div class="value">${summary.daily_count}</div></article>
         <article class="metric"><div class="metric-top">Baselines</div><div class="value">${summary.baseline_count}</div></article>
         <article class="metric"><div class="metric-top">Tarife / Vergütung / Rechnungen</div><div class="value">${summary.tariff_count} / ${summary.feed_in_count} / ${summary.invoice_count}</div></article>
