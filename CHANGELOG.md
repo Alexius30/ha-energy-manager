@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.2 — 2026-12-22
+
+### Added
+- Split Energy Manager settings into Sensorverwaltung, Preisverwaltung, and Sonstiges sections.
+- Added persistent price configuration for manual pricing, an optional Home Assistant price sensor, total grid-import price per kWh, feed-in remuneration, and monthly base fee.
+- Validate price source and numeric price fields server-side; price sensor must report €/kWh.
+- Added initial price-management requirements and implementation roadmap in `docs/PRICE_MANAGEMENT.md`.
+
+### Notes
+- This is the first settings/configuration step only. Time-based tariff schedules, interval cost accounting, cost sensors, and invoice reconciliation are not yet implemented.
+
+
 ## 0.9.1 — 2026-12-22
 
 ### Fixed
