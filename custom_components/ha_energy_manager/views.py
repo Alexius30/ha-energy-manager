@@ -218,31 +218,7 @@ class EnergyConfigView(HomeAssistantView):
             candidate = json.loads(json.dumps(data))
             previous_price = candidate.get("app_config", {}).get("price", {})
             new_price = config.get("price", {})
-            history = candidate.setdefault("price_history", [])
             recorded_at = datetime.now(timezone.utc).isoformat()
-            if previous_price != new_price:
-                for item in history:
-                    if isinstance(item, dict) and item.get("valid_to") is None:
-                        item["valid_to"] = recorded_at
-                # Base prices remain active whenever no matching enabled zone applies.
-                snapshots = [
-                    {"id": "base_import", "name": "Grundtarif Netzbezug", "direction": "import",
-                     "price_eur_kwh": new_price.get("import_price", 0), "is_base": True},
-                    {"id": "base_feed_in", "name": "Grundtarif Einspeisung", "direction": "feed_in",
-                     "price_eur_kwh": new_price.get("feedin_price", 0), "is_base": True},
-                ]
-                snapshots.extend(new_price.get("tariff_profiles", []))
-                for profile in snapshots:
-                    history.append({
-                        "id": str(profile.get("id", "base")) + "__" + recorded_at,
-                        "tariff_id": profile.get("id"), "name": profile.get("name"),
-                        "direction": profile.get("direction"), "price_eur_kwh": profile.get("price_eur_kwh"),
-                        "start_time": profile.get("start_time"), "end_time": profile.get("end_time"),
-                        "weekdays": profile.get("weekdays", []), "enabled": profile.get("enabled", True),
-                        "is_base": profile.get("is_base", False),
-                        "valid_from": profile.get("valid_from") or recorded_at, "valid_to": None,
-                        "recorded_at": recorded_at, "change_type": "tariff_update",
-                    })
             candidate["app_config"] = config
             candidate = sync_energy_sources(candidate, config, recorded_at)
             if previous_price != new_price:
