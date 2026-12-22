@@ -314,20 +314,32 @@ class HaEnergyManagerPanel extends HTMLElement {
     this.shadowRoot.querySelector("#save-config")?.addEventListener("click", () => this._saveConfig());
     this.shadowRoot.querySelector("#history-button")?.addEventListener("click", async () => {
       this._dataVisible = !this._dataVisible;
-      if (this._dataVisible && !this._storedPayload) await this._loadStoredData();
+      if (this._dataVisible) {
+        if (!this._storedPayload) await this._loadStoredData();
+        await this._loadStatistics();
+      }
       this._render();
     });
-    this.shadowRoot.querySelector("#period-select")?.addEventListener("change", (event) => {
-      this._config.period = event.target.value; this._saveConfig(true);
+    this.shadowRoot.querySelector("#period-select")?.addEventListener("change", async (event) => {
+      this._config.period = event.target.value;
+      await this._saveConfig(true);
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#history-date")?.addEventListener("change", (event) => {
-      this._historyDate = event.target.value; this._render();
+    this.shadowRoot.querySelector("#history-date")?.addEventListener("change", async (event) => {
+      this._historyDate = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#custom-start")?.addEventListener("change", (event) => {
-      this._customStart = event.target.value; this._render();
+    this.shadowRoot.querySelector("#custom-start")?.addEventListener("change", async (event) => {
+      this._customStart = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#custom-end")?.addEventListener("change", (event) => {
-      this._customEnd = event.target.value; this._render();
+    this.shadowRoot.querySelector("#custom-end")?.addEventListener("change", async (event) => {
+      this._customEnd = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
     this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
   }
