@@ -144,7 +144,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "soc_entity": old.get("battery_soc_entity"),
                 "power_sign": old.get("battery_power_sign", "discharge_positive"),
             },
-            "theme": "ha", "period": "day",
+            "theme": "default", "period": "day",
         }
         await store.async_save(stored_data)
 
