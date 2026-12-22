@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
- > **Version 0.9.5b2 — Beta: syntax fix for settings navigation; graphical tariff management and price history.** This prerelease adds a visual tariff-zone editor and price-change history. Please test tariff calculations and history behavior in a live Home Assistant instance before relying on it for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
+ > **Version 0.9.6b1 — Beta: unified energy data model, immutable tariff valuations and financial reporting.** This prerelease adds a visual tariff-zone editor and price-change history. Please test tariff calculations and history behavior in a live Home Assistant instance before relying on it for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
 
 ## Marketplace versioning and releases
 
@@ -53,9 +53,15 @@ The Home Assistant native searchable entity picker filters by these exact units;
 - Locally stored daily energy totals, authenticated Excel export and an automatic pre-upgrade data snapshot.
 - Graphical tariff-zone management for grid import and feed-in, including price, weekdays, time window, validity dates and enabled status.
 - Recorded tariff-price history displayed in the panel through an authenticated history endpoint.
-- Time-weighted cost and feed-in revenue ledger from cumulative grid meters, daily cost/revenue/net-cost records, and cost sensors.
+- Canonical, versioned energy model for sources, assets, energy intervals, immutable valuations, daily energy and daily financial rollups.
+- Immutable tariff versions for base tariffs, tariff zones and changing Home Assistant price-sensor values.
+- Measured PV/grid meter intervals plus explicitly estimated household and battery energy integration from power samples.
+- Separate actual grid costs, feed-in revenue and estimated avoided grid costs from PV self-consumption.
+- Frozen monthly/yearly reports, invoice-period snapshots and a date-range report API.
+- Pluggable history-provider contract with Home Assistant Store as the active backend; InfluxDB 1.x is not connected yet.
 - Optional Home Assistant price entity as import-price fallback.
 - Authenticated invoice comparison endpoint that stores the bill-vs-calculation difference without rewriting old meter intervals. Invoice reconciliation remains a separate adjustment pathway.
+- Expanded Excel backup containing canonical assets, sources, intervals, valuations, tariff versions, daily aggregates, billing snapshots and preserved legacy records.
 
 ## Historical data and InfluxDB
 
@@ -65,4 +71,4 @@ Before each integration-version upgrade, the integration stores a separate snaps
 
 Version 0.9.5b2 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
 
-See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
+See [docs/ENERGY_DATA_MODEL.md](docs/ENERGY_DATA_MODEL.md) for the canonical schema and accounting rules, [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
