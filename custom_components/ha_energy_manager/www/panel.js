@@ -15,6 +15,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._historyDate = new Date().toISOString().slice(0, 10);
     this._customStart = this._historyDate;
     this._customEnd = this._historyDate;
+    this._saveMessage = "";
   }
 
   set hass(value) {
@@ -209,7 +210,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="green" ${c.theme === "green" ? "selected" : ""}>Grün</option>
         </select></label>
       </div>
-      <div class="actions"><span id="save-status" role="status"></span><button id="save-config" type="button">Einstellungen speichern</button></div>
+      <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
 
@@ -351,6 +352,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let target = this._config;
     for (const part of parts.slice(0, -1)) target = /^\d+$/.test(part) ? target[Number(part)] : target[part];
     target[parts[parts.length - 1]] = value;
+    this._saveMessage = "";
   }
 
   async _saveConfig(silent = false) {
@@ -362,10 +364,10 @@ class HaEnergyManagerPanel extends HTMLElement {
       });
       const result = await response.json();
       this._config = this._normalizeConfig(result.config);
-      if (status) status.textContent = silent ? "" : "Einstellungen gespeichert.";
+      this._saveMessage = silent ? "" : "Einstellungen gespeichert.";
       this._loadError = "";
-      if (!silent) { this._settingsOpen = false; this._render(); }
-      else this._render();
+      this._settingsOpen = true;
+      this._render();
     } catch (error) {
       if (status) status.textContent = error.message || "Speichern fehlgeschlagen.";
     }
