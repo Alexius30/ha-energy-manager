@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up HA Energy Manager",
+        "description": "Select available energy and power sensors. All sensor fields are optional and can be configured later.",
+        "data": {
+          "name": "Display name",
+          "pv_power_entity": "PV power (W)",
+          "grid_power_entity": "Grid power (W)",
+          "home_power_entity": "Home consumption (W)",
+          "pv_energy_entity": "PV energy (kWh)",
+          "grid_import_energy_entity": "Grid import (kWh)",
+          "grid_export_energy_entity": "Grid export (kWh)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure sensors",
+        "data": {
+          "name": "Display name",
+          "pv_power_entity": "PV power (W)",
+          "grid_power_entity": "Grid power (W)",
+          "home_power_entity": "Home consumption (W)",
+          "pv_energy_entity": "PV energy (kWh)",
+          "grid_import_energy_entity": "Grid import (kWh)",
+          "grid_export_energy_entity": "Grid export (kWh)"
+        }
+      }
+    }
+  }
+}

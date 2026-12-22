@@ -1,0 +1,14 @@
+{
+  "domain": "ha_energy_manager",
+  "name": "HA Energy Manager",
+  "codeowners": ["@Alexius30"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "documentation": "https://github.com/Alexius30/ha-energy-manager",
+  "issue_tracker": "https://github.com/Alexius30/ha-energy-manager/issues",
+  "integration_type": "hub",
+  "iot_class": "calculated",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.5.0"
+}
