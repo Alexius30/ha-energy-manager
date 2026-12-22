@@ -29,6 +29,9 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Manifest version: $VERSION"
 
+      - name: Install version comparison dependency
+        run: python -m pip install packaging
+
       - name: Compare with published releases
         id: compare
         env:
