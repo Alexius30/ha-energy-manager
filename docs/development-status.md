@@ -20,14 +20,14 @@ Implemented and committed:
 - Reset detection is explicitly flagged; a non-zero reset cannot be reconstructed reliably from two readings alone.
 - Unit tests cover W/kW, Wh/kWh, unsupported units, first readings, normal increments, resets, and invalid values.
 - Dependency-free XLSX workbook generator with separate sheets for export information, daily totals, tariff history, feed-in remuneration history, and invoices.
+- Authenticated Home Assistant download endpoint and an Excel backup button in the sidebar panel.
 - Export tests verify workbook ZIP integrity, sheet names, stored values, and clear messages for empty data sections.
 - GitHub Actions runs the unit tests and Home Assistant integration validation.
 
-The XLSX generator is currently a tested export foundation. It is not yet exposed as a download action in the Home Assistant panel, and stored daily totals are not yet populated by the accounting pipeline.
+The download currently exports the data already present in persistent storage. The accounting pipeline does not yet populate daily totals, so those sheets will remain empty until persistent meter aggregation is implemented.
 
 ## Not implemented yet
 
-- Authenticated Home Assistant download endpoint and panel export button.
 - Persistent cumulative-meter processing and daily/monthly/yearly aggregation.
 - Downtime backfill and explicit estimation flags.
 - Tariff schedule editor, invoice entry, and feed-in remuneration history UI.
