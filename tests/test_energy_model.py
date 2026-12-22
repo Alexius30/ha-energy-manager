@@ -12,8 +12,9 @@ from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
     make_energy_interval, make_energy_source, make_energy_valuation,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
-    sync_tariff_versions,
+    sync_tariff_versions, ensure_closed_period_snapshots,
 )
+from history_provider import HomeAssistantStoreHistoryProvider
 
 
 class EnergyModelTests(unittest.TestCase):
@@ -96,6 +97,27 @@ class EnergyModelTests(unittest.TestCase):
         self.assertIn("pv:south:energy", ids)
         self.assertIn("grid:import", ids)
         self.assertIn("battery:soc", ids)
+
+
+    def test_history_provider_queries_overlapping_intervals(self):
+        data = ensure_energy_schema({})
+        interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
+        data = append_energy_interval(data, interval)
+        repository = HomeAssistantStoreHistoryProvider()
+        found = repository.query_intervals(data, self.start + timedelta(minutes=2), self.end + timedelta(minutes=1))
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["id"], interval["id"])
+
+    def test_completed_month_snapshot_is_created_once(self):
+        from datetime import date
+        data = ensure_energy_schema({})
+        interval = make_energy_interval("grid:import", "house:grid", "grid_import", datetime(2026, 11, 1, tzinfo=timezone.utc), datetime(2026, 11, 2, tzinfo=timezone.utc), 1.0)
+        data = append_energy_interval(data, interval)
+        data = ensure_closed_period_snapshots(data, date(2026, 12, 1), self.end)
+        snapshots = [item for item in data["billing_periods"] if item["period_id"] == "month:2026-11"]
+        self.assertEqual(len(snapshots), 1)
+        data = ensure_closed_period_snapshots(data, date(2026, 12, 2), self.end + timedelta(days=1))
+        self.assertEqual(len([item for item in data["billing_periods"] if item["period_id"] == "month:2026-11"]), 1)
 
     def test_tariff_versions_are_immutable_and_idempotent(self):
         data = ensure_energy_schema({})
