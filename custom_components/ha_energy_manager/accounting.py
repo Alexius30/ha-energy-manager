@@ -1,7 +1,15 @@
 """Pure energy accounting helpers (no Home Assistant dependency)."""
 from __future__ import annotations
 
+from datetime import datetime
 import math
+
+
+METER_FIELDS = {
+    "pv_energy_entity": "pv_production_kwh",
+    "grid_import_energy_entity": "grid_import_kwh",
+    "grid_export_energy_entity": "grid_export_kwh",
+}
 
 
 def normalize_measurement(value: float, unit: str, kind: str) -> tuple[float, str] | None:
@@ -22,12 +30,7 @@ def normalize_measurement(value: float, unit: str, kind: str) -> tuple[float, st
 
 
 def meter_increment(previous: float | None, current: float) -> tuple[float | None, str]:
-    """Return a safe increment from a cumulative meter reading.
-
-    A first reading establishes a baseline and is not counted. If the meter
-    decreases, treat it as a reset: count the post-reset reading and flag it.
-    A non-zero reset cannot be reconstructed, so callers must expose the flag.
-    """
+    """Return a safe increment from a cumulative meter reading."""
     if not math.isfinite(current) or current < 0:
         return None, "invalid"
     if previous is None:
@@ -37,3 +40,67 @@ def meter_increment(previous: float | None, current: float) -> tuple[float | Non
     if current >= previous:
         return current - previous, "normal"
     return current, "reset_detected"
+
+
+def update_daily_totals(
+    stored_data: dict,
+    readings: dict[str, float | None],
+    timestamp: datetime,
+) -> dict:
+    """Update persisted cumulative-meter baselines and daily energy totals.
+
+    Deltas are assigned to the date of the current sample. If samples span
+    midnight, the affected day is flagged because the exact split is unknown.
+    """
+    baselines = stored_data.setdefault("meter_baselines", {})
+    daily = stored_data.setdefault("daily_totals", {})
+    day_key = timestamp.date().isoformat()
+    day = daily.setdefault(day_key, {
+        "pv_production_kwh": 0.0,
+        "grid_import_kwh": 0.0,
+        "grid_export_kwh": 0.0,
+        "quality_flags": [],
+    })
+
+    for source_key, output_key in METER_FIELDS.items():
+        current = readings.get(source_key)
+        if current is None:
+            continue
+        try:
+            current_value = float(current)
+        except (TypeError, ValueError):
+            continue
+        previous_record = baselines.get(source_key)
+        previous_value = previous_record.get("value") if isinstance(previous_record, dict) else None
+        delta, quality = meter_increment(previous_value, current_value)
+        previous_time = previous_record.get("timestamp") if isinstance(previous_record, dict) else None
+
+        if quality == "invalid":
+            continue
+
+        baselines[source_key] = {
+            "value": current_value,
+            "timestamp": timestamp.isoformat(),
+        }
+
+        if quality == "baseline":
+            continue
+
+        day[output_key] = round(float(day.get(output_key, 0.0)) + float(delta or 0.0), 6)
+        if quality == "reset_detected":
+            flag = f"{source_key}:meter_reset_detected"
+            if flag not in day["quality_flags"]:
+                day["quality_flags"].append(flag)
+        if previous_time:
+            try:
+                previous_date = datetime.fromisoformat(previous_time).date()
+                if previous_date != timestamp.date():
+                    flag = f"{source_key}:sample_interval_crossed_day_boundary"
+                    if flag not in day["quality_flags"]:
+                        day["quality_flags"].append(flag)
+            except (TypeError, ValueError):
+                flag = f"{source_key}:previous_timestamp_invalid"
+                if flag not in day["quality_flags"]:
+                    day["quality_flags"].append(flag)
+
+    return stored_data
