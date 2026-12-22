@@ -62,3 +62,16 @@ Beispiel:
 ```
 
 Die erste Kostenengine verteilt kumulative Zählerdifferenzen zeitanteilig auf die 5-Minuten-Preisabschnitte. Das ist bei Tarifwechseln eine nachvollziehbare Schätzung, keine exakte Lastmessung. Datensätze erhalten daher `estimated_time_weighted` als Qualitätskennzeichen.
+
+## Rechnungsabgleich API
+
+Der authentifizierte Endpoint `POST /api/ha_energy_manager/invoices` nimmt `id`, `period_start`, `period_end`, `actual_total_eur` und optional `note` entgegen. Die Integration summiert lokale Tageskosten und Einspeiseerlöse für den Zeitraum, legt die anteilige monatliche Grundgebühr dazu und speichert Vergleich, Differenz und Berechnungsdetails. `GET /api/ha_energy_manager/invoices` liefert gespeicherte Abgleiche. Rechnungen mit bereits verwendeter ID werden abgelehnt. Die Differenz wird dokumentiert; vergangene Zählerintervalle werden nicht automatisch verändert.
+
+## Kosten-Sensoren
+
+- `Netzbezugskosten heute` – zeitgewichtete Bezugskosten des Tages
+- `Einspeiseerlöse heute` – Vergütung aus dem Einspeisezähler
+- `Nettostromkosten heute` – Bezugskosten abzüglich Einspeiseerlöse
+- `Effektiver Bezugspreis heute` – Bezugskosten plus anteilige Monatsgrundgebühr geteilt durch Netzbezug des Tages
+
+Kosten werden aus den kumulativen Import-/Exportzählern gebildet. Bei Zählerreset wird das betroffene Intervall nicht bewertet. Eine Datenlücke, die einen Tarifwechsel überspannt, kann nicht exakt aufgelöst werden und bleibt als zeitgewichtete Schätzung markiert.
