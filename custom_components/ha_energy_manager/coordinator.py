@@ -167,26 +167,31 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             export_previous = old_baselines.get(CONF_GRID_EXPORT_ENERGY, {})
             import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
             export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
-            if (
-                import_quality == "normal" and export_quality == "normal"
-                and import_delta is not None and export_delta is not None
-                and import_previous.get("timestamp") and export_previous.get("timestamp")
-            ):
+            price_config = candidate.get("app_config", {}).get("price", {})
+            if import_quality == "normal" and import_delta is not None and import_delta > 0 and import_previous.get("timestamp"):
                 try:
                     import_start = datetime.fromisoformat(import_previous["timestamp"])
-                    export_start = datetime.fromisoformat(export_previous["timestamp"])
-                    interval_start = max(import_start, export_start)
-                    if interval_start < timestamp:
-                        price_config = candidate.get("app_config", {}).get("price", {})
+                    if import_start < timestamp:
                         candidate = append_cost_interval(
-                            candidate, interval_start, timestamp,
-                            import_delta, export_delta,
+                            candidate, import_start, timestamp, import_delta, 0.0,
                             price_config.get("tariff_profiles", []),
                             float(price_config.get("import_price", 0)),
-                            float(price_config.get("feedin_price", 0)),
+                            float(price_config.get("feedin_price", 0)), "import",
                         )
                 except (TypeError, ValueError):
-                    _LOGGER.warning("Unable to calculate tariff cost for invalid meter interval")
+                    _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
+            if export_quality == "normal" and export_delta is not None and export_delta > 0 and export_previous.get("timestamp"):
+                try:
+                    export_start = datetime.fromisoformat(export_previous["timestamp"])
+                    if export_start < timestamp:
+                        candidate = append_cost_interval(
+                            candidate, export_start, timestamp, 0.0, export_delta,
+                            price_config.get("tariff_profiles", []),
+                            float(price_config.get("import_price", 0)),
+                            float(price_config.get("feedin_price", 0)), "export",
+                        )
+                except (TypeError, ValueError):
+                    _LOGGER.warning("Unable to calculate feed-in revenue for invalid meter interval")
             update_daily_totals(candidate, energy_readings, timestamp)
             if candidate != self.stored_data:
                 try:
