@@ -12,7 +12,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._dataVisible = false;
     this._busy = false;
     this._loading = false;
-    this._historyDate = new Date().toISOString().slice(0, 10);
+    const today = new Date();
+    this._historyDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     this._customStart = this._historyDate;
     this._customEnd = this._historyDate;
     this._saveMessage = "";
