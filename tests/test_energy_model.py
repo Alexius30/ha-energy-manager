@@ -39,9 +39,9 @@ class EnergyModelTests(unittest.TestCase):
     def test_power_integration_uses_trapezoid_and_rejects_long_gaps(self):
         interval = integrate_power_interval(
             "derived:home_consumption", "house", "home_consumption",
-            self.start, self.end, 1000, 2000,
+            self.start, self.start + timedelta(minutes=5), 1000, 2000,
         )
-        self.assertAlmostEqual(interval["energy_kwh"], 0.25)
+        self.assertAlmostEqual(interval["energy_kwh"], 0.125)
         self.assertEqual(interval["quality"], "estimated")
         self.assertIsNone(integrate_power_interval(
             "derived:home_consumption", "house", "home_consumption",
