@@ -13,7 +13,7 @@ For every release, keep these values identical:
 - The matching heading in `CHANGELOG.md`
 - The published GitHub release tag (without a prefix, for example `0.8.1`)
 
-The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, `0.9.0`, and `0.9.1` are supported.
+The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, `0.9.0`, `0.9.1`, `0.9.2`, and `0.9.3` are supported.
 
 Do development and tests on feature branches; only merge a versioned, tested release to `main`. The workflow then publishes that exact manifest version for HACS / Marketplace.
 
@@ -51,14 +51,18 @@ The Home Assistant native searchable entity picker filters by these exact units;
 - Explicit selection of Home Assistant themes, including custom themes, for the Energy Manager panel.
 - Daily, monthly, yearly and custom date-range filters with Recorder-backed energy and power charts, detailed legends, hover values and energy-flow distribution.
 - Locally stored daily energy totals, authenticated Excel export and an automatic pre-upgrade data snapshot.
+- Tariff profiles for grid import and feed-in, with weekday, time-window, validity-date and precedence rules.
+- Time-weighted cost and feed-in revenue ledger from cumulative grid meters, daily cost/revenue/net-cost records, and cost sensors.
+- Optional Home Assistant price entity as import-price fallback and prorated monthly base fees in period calculations.
+- Authenticated invoice comparison endpoint that stores the bill-vs-calculation difference without rewriting old meter intervals. The invoice comparison is currently API-backed; the panel does not yet provide a dedicated form.
 - Existing 0.6.0 sensor assignments are migrated automatically.
 
 ## Historical data and InfluxDB
 
-Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.8.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
+Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.9.3.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
 ## Safety and scope
 
-Version 0.8.0 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
+Version 0.9.3 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
