@@ -733,8 +733,6 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (status) status.textContent = "Speichere …";
     try {
       const payload = JSON.parse(JSON.stringify(this._config));
-      try { payload.price.tariff_profiles = JSON.parse(payload.price.tariff_profiles_json || "[]"); }
-      catch (_) { throw new Error("Tarifprofile sind kein gültiges JSON."); }
       delete payload.price.tariff_profiles_json;
       delete payload.price.monthly_fee;
       const response = await this._api("/api/ha_energy_manager/config", {
