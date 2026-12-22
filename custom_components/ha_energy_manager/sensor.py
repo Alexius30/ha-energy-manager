@@ -4,6 +4,7 @@ from __future__ import annotations
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -23,7 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         HaEnergyManagerValueSensor(coordinator, entry, key, definition)
         for key, definition in SENSOR_DEFINITIONS.items()
     ]
-    async_add_entities([HaEnergyManagerStatusSensor(entry), *configured])
+    async_add_entities([HaEnergyManagerStatusSensor(entry), *configured, HaEnergyManagerCostSensor(coordinator, entry, "grid_import_cost_eur", "Netzbezugskosten heute", "€"), HaEnergyManagerCostSensor(coordinator, entry, "feed_in_revenue_eur", "Einspeiseerlöse heute", "€"), HaEnergyManagerCostSensor(coordinator, entry, "net_energy_cost_eur", "Nettostromkosten heute", "€"), HaEnergyManagerCostSensor(coordinator, entry, "effective_price_eur_kwh", "Effektiver Bezugspreis heute", "€/kWh")])
 
 
 class HaEnergyManagerStatusSensor(SensorEntity):
@@ -77,3 +78,34 @@ class HaEnergyManagerValueSensor(CoordinatorEntity, SensorEntity):
             "originaleinheit": result.get("source_unit"),
             "berechnung": result.get("calculation"),
         }
+
+
+class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
+    """Daily tariff cost and revenue values from the integration-owned ledger."""
+    _attr_has_entity_name = True
+    _attr_state_class = "total"
+
+    def __init__(self, coordinator: EnergyDataCoordinator, entry: ConfigEntry, key: str, name: str, unit: str) -> None:
+        super().__init__(coordinator)
+        self.key = key
+        self._attr_unique_id = f"{entry.entry_id}_{key}_daily"
+        self._attr_name = name
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = "monetary" if unit == "€" else None
+        self._attr_icon = "mdi:cash"
+
+    @property
+    def native_value(self):
+        day = dt_util.now().date().isoformat()
+        record = self.coordinator.stored_data.get("daily_costs", {}).get(day, {})
+        if self.key == "effective_price_eur_kwh":
+            energy = float(record.get("grid_import_kwh", 0))
+            cost = float(record.get("grid_import_cost_eur", 0))
+            return round(cost / energy, 6) if energy > 0 else None
+        return round(float(record.get(self.key, 0)), 6)
+
+    @property
+    def extra_state_attributes(self):
+        day = dt_util.now().date().isoformat()
+        record = self.coordinator.stored_data.get("daily_costs", {}).get(day, {})
+        return {"datum": day, "datenqualitaet": record.get("quality_flags", []), "berechnung": "Zählerdifferenzen und zeitgewichteter Tarif"}
