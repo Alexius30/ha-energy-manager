@@ -8,6 +8,7 @@ SPEC = importlib.util.spec_from_file_location("ha_energy_manager_accounting", MO
 ACCOUNTING = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ACCOUNTING)
 meter_increment = ACCOUNTING.meter_increment
+calculate_home_power = ACCOUNTING.calculate_home_power
 normalize_measurement = ACCOUNTING.normalize_measurement
 update_daily_totals = ACCOUNTING.update_daily_totals
 
@@ -24,6 +25,20 @@ class NormalizeMeasurementTests(unittest.TestCase):
     def test_unsupported_unit(self):
         self.assertIsNone(normalize_measurement(10, "A", "power"))
         self.assertIsNone(normalize_measurement(10, "kWh", "power"))
+
+
+class HomePowerCalculationTests(unittest.TestCase):
+    def test_import_adds_to_home_consumption(self):
+        self.assertEqual(calculate_home_power(3000, 500, 0), 3500)
+
+    def test_export_and_battery_charging_reduce_grid_supply(self):
+        self.assertEqual(calculate_home_power(3000, -500, -1000), 1500)
+
+    def test_battery_discharge_adds_to_home_supply(self):
+        self.assertEqual(calculate_home_power(1000, -500, 200), 700)
+
+    def test_invalid_values_are_rejected(self):
+        self.assertIsNone(calculate_home_power(float("nan"), 100, 0))
 
 
 class MeterIncrementTests(unittest.TestCase):
