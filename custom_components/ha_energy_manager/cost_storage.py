@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from copy import deepcopy
 from typing import Any
 
@@ -37,20 +37,27 @@ def append_cost_interval(
     if any(item.get("id") == record["id"] for item in intervals if isinstance(item, dict)):
         return candidate
     intervals.append(record)
-    day = start.date().isoformat()
-    daily = candidate.setdefault("daily_costs", {})
-    summary = daily.setdefault(day, {
-        "grid_import_kwh": 0.0, "grid_import_cost_eur": 0.0,
-        "grid_export_kwh": 0.0, "feed_in_revenue_eur": 0.0,
-        "net_energy_cost_eur": 0.0, "quality_flags": [],
-    })
-    summary["grid_import_kwh"] = round(summary["grid_import_kwh"] + record["import_kwh"], 9)
-    summary["grid_import_cost_eur"] = round(summary["grid_import_cost_eur"] + record["import_cost_eur"], 6)
-    summary["grid_export_kwh"] = round(summary["grid_export_kwh"] + record["export_kwh"], 9)
-    summary["feed_in_revenue_eur"] = round(summary["feed_in_revenue_eur"] + record["export_revenue_eur"], 6)
-    summary["net_energy_cost_eur"] = round(summary["grid_import_cost_eur"] - summary["feed_in_revenue_eur"], 6)
-    if record["quality"] not in summary["quality_flags"]:
-        summary["quality_flags"].append(record["quality"])
+    total_seconds = (end - start).total_seconds()
+    cursor = start
+    while cursor < end:
+        next_midnight = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=cursor.tzinfo)
+        segment_end = min(end, next_midnight)
+        fraction = (segment_end - cursor).total_seconds() / total_seconds
+        day = cursor.date().isoformat()
+        daily = candidate.setdefault("daily_costs", {})
+        summary = daily.setdefault(day, {
+            "grid_import_kwh": 0.0, "grid_import_cost_eur": 0.0,
+            "grid_export_kwh": 0.0, "feed_in_revenue_eur": 0.0,
+            "net_energy_cost_eur": 0.0, "quality_flags": [],
+        })
+        summary["grid_import_kwh"] = round(summary["grid_import_kwh"] + record["import_kwh"] * fraction, 9)
+        summary["grid_import_cost_eur"] = round(summary["grid_import_cost_eur"] + record["import_cost_eur"] * fraction, 6)
+        summary["grid_export_kwh"] = round(summary["grid_export_kwh"] + record["export_kwh"] * fraction, 9)
+        summary["feed_in_revenue_eur"] = round(summary["feed_in_revenue_eur"] + record["export_revenue_eur"] * fraction, 6)
+        summary["net_energy_cost_eur"] = round(summary["grid_import_cost_eur"] - summary["feed_in_revenue_eur"], 6)
+        if record["quality"] not in summary["quality_flags"]:
+            summary["quality_flags"].append(record["quality"])
+        cursor = segment_end
     return candidate
 
 
