@@ -1,8 +1,6 @@
 """Sensors for HA Energy Manager."""
 from __future__ import annotations
 
-import calendar
-
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -30,6 +28,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "home_consumption_kwh", "Hausverbrauch heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_generation_kwh", "PV-Erzeugung heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_self_consumption_kwh", "PV-Eigenverbrauch heute", "kWh", "daily_energy"),
+        HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_self_consumption_ratio", "PV-Eigenverbrauchsquote heute", "%", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "battery_charge_kwh", "Speicherladung heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "battery_discharge_kwh", "Speicherentladung heute", "kWh", "daily_energy"),
     ]
@@ -125,8 +124,8 @@ class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         day = dt_util.now().date().isoformat()
-        record = self.coordinator.stored_data.get("daily_costs", {}).get(day, {})
-        return {"datum": day, "datenqualitaet": record.get("quality_flags", []), "berechnung": "Zählerdifferenzen und zeitgewichteter Tarif"}
+        record = self.coordinator.stored_data.get("daily_financials", {}).get(day, {})
+        return {"datum": day, "datenqualitaet": record.get("quality_flags", []), "berechnung": "Unveränderliche Tarifbewertungen aus dem einheitlichen Energiemodell"}
 
 class HaEnergyManagerDailyMetricSensor(CoordinatorEntity, SensorEntity):
     """Daily metric from the canonical energy model."""
@@ -146,6 +145,12 @@ class HaEnergyManagerDailyMetricSensor(CoordinatorEntity, SensorEntity):
     def native_value(self):
         day = dt_util.now().date().isoformat()
         record = self.coordinator.stored_data.get(self.store_key, {}).get(day, {})
+        if self.key == "pv_self_consumption_ratio":
+            generation = record.get("pv_generation_kwh")
+            self_consumption = record.get("pv_self_consumption_kwh")
+            if not isinstance(generation, (int, float)) or generation <= 0 or not isinstance(self_consumption, (int, float)):
+                return None
+            return round(self_consumption / generation * 100, 2)
         value = record.get(self.key)
         return round(float(value), 6) if isinstance(value, (int, float)) else None
 
