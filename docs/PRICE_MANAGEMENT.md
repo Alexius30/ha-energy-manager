@@ -46,3 +46,19 @@ Netzbezugskosten, Einspeiseerlöse, Fixkosten, Nettokosten und effektiver Gesamt
 5. Kosten-Sensoren, Verlauf und Übersichten hinzufügen.
 6. Rechnungsabgleich und Korrekturen implementieren.
 7. Testfälle, Upgrade-Migration, HACS-Installationsprüfung und Release vorbereiten.
+
+## Tarifprofil-Datenformat (erste Engine-Version)
+
+Ein Profil enthält `id`, `name`, `direction` (`import` oder `feed_in`), `price_eur_kwh`, `weekdays` (0=Montag bis 6=Sonntag), `start_time`, `end_time`, optionale `valid_from`/`valid_to` (YYYY-MM-DD) und `enabled`. Ein Zeitfenster darf über Mitternacht gehen, z. B. 22:00 bis 06:00. Bei mehreren passenden Profilen hat das zuletzt gelistete Profil Vorrang. Nicht konfigurierte Zeiten nutzen den Basistarif.
+
+Beispiel:
+
+```json
+[
+  {"id":"weekday-day","name":"Werktag Tag","direction":"import","price_eur_kwh":0.32,"weekdays":[0,1,2,3,4],"start_time":"06:00","end_time":"21:59","enabled":true},
+  {"id":"weekday-night","name":"Werktag Nacht","direction":"import","price_eur_kwh":0.24,"weekdays":[0,1,2,3,4],"start_time":"22:00","end_time":"05:59","enabled":true},
+  {"id":"feed-in","name":"Einspeisevergütung","direction":"feed_in","price_eur_kwh":0.08,"weekdays":[0,1,2,3,4,5,6],"start_time":"00:00","end_time":"23:59","enabled":true}
+]
+```
+
+Die erste Kostenengine verteilt kumulative Zählerdifferenzen zeitanteilig auf die 5-Minuten-Preisabschnitte. Das ist bei Tarifwechseln eine nachvollziehbare Schätzung, keine exakte Lastmessung. Datensätze erhalten daher `estimated_time_weighted` als Qualitätskennzeichen.
