@@ -220,16 +220,21 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 if source.get("quality") != "valid":
                     continue
                 source_key = f"pv_energy_entity:{source['entity_id']}"
-                previous = old_baselines.get(source_key, {})
+                configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation" and item.get("enabled", True) and item.get("valid_to") is None), None)
+                source_version_id = configured.get("source_version_id") if configured else None
+                canonical_key = source_version_id or source_key
+                canonical_baselines = candidate.setdefault("energy_meter_baselines", {})
+                previous = canonical_baselines.get(canonical_key, {})
                 delta, quality = meter_increment(previous.get("value"), source["value"])
                 previous_time = previous.get("timestamp")
-                if quality != "normal" or not delta or not previous_time:
+                if quality != "invalid":
+                    canonical_baselines[canonical_key] = {"value": source["value"], "timestamp": timestamp.isoformat()}
+                if quality != "normal" or delta is None or delta <= 0 or not previous_time:
                     continue
                 try:
                     interval_start = datetime.fromisoformat(previous_time)
                     if interval_start >= timestamp:
                         continue
-                    configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation" and item.get("enabled", True) and item.get("valid_to") is None), None)
                     source_id = configured.get("source_id") if configured else "pv:" + source["entity_id"]
                     asset_id = configured.get("asset_id") if configured else "pv:unmapped"
                     interval = make_energy_interval(
