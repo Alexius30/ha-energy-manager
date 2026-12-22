@@ -207,6 +207,27 @@ class EnergyConfigView(HomeAssistantView):
         data = entry["stored_data"]
         async with entry["storage_lock"]:
             candidate = json.loads(json.dumps(data))
+            previous_price = candidate.get("app_config", {}).get("price", {})
+            new_price = config.get("price", {})
+            history = candidate.setdefault("price_history", [])
+            recorded_at = datetime.now(timezone.utc).isoformat()
+            if previous_price != new_price:
+                for item in history:
+                    if isinstance(item, dict) and item.get("valid_to") is None:
+                        item["valid_to"] = recorded_at
+                profiles = new_price.get("tariff_profiles", [])
+                snapshots = profiles or [
+                    {"id": "import", "name": "Netzbezug", "direction": "import", "price_eur_kwh": new_price.get("import_price", 0)},
+                    {"id": "feed_in", "name": "Einspeisung", "direction": "feed_in", "price_eur_kwh": new_price.get("feedin_price", 0)},
+                ]
+                for profile in snapshots:
+                    history.append({
+                        "id": str(profile.get("id", "base")) + "__" + recorded_at,
+                        "tariff_id": profile.get("id"), "name": profile.get("name"),
+                        "direction": profile.get("direction"), "price_eur_kwh": profile.get("price_eur_kwh"),
+                        "valid_from": profile.get("valid_from") or recorded_at, "valid_to": None,
+                        "recorded_at": recorded_at, "change_type": "tariff_update",
+                    })
             candidate["app_config"] = config
             try:
                 await entry["store"].async_save(candidate)
