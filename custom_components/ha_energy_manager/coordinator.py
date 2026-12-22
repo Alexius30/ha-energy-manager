@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
 from .cost_storage import append_cost_interval
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -189,6 +190,13 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             import_fallback,
                             feed_in_fallback, "import",
                         )
+                        candidate = append_meter_interval(
+                            candidate, "grid:import", "house:grid", "grid_import",
+                            import_start, timestamp, import_delta, direction="import",
+                            tariff_profiles=price_config.get("tariff_profiles", []),
+                            fallback_price=import_fallback,
+                            tariff_versions=candidate.get("tariff_versions", []),
+                        )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
             if export_quality == "normal" and export_delta is not None and export_delta > 0 and export_previous.get("timestamp"):
@@ -201,8 +209,90 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             float(price_config.get("import_price", 0)),
                             float(price_config.get("feedin_price", 0)), "export",
                         )
+                        candidate = append_meter_interval(
+                            candidate, "grid:export", "house:grid", "grid_export",
+                            export_start, timestamp, export_delta, direction="feed_in",
+                            tariff_profiles=price_config.get("tariff_profiles", []),
+                            fallback_price=float(price_config.get("feedin_price", 0)),
+                            tariff_versions=candidate.get("tariff_versions", []),
+                        )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate feed-in revenue for invalid meter interval")
+            # Record each PV plant's cumulative meter as its own canonical source.
+            pv_deltas = []
+            pv_bounds = []
+            for source in pv_energy.get("sources", []):
+                if source.get("quality") != "valid":
+                    continue
+                source_key = f"pv_energy_entity:{source['entity_id']}"
+                previous = old_baselines.get(source_key, {})
+                delta, quality = meter_increment(previous.get("value"), source["value"])
+                previous_time = previous.get("timestamp")
+                if quality != "normal" or not delta or not previous_time:
+                    continue
+                try:
+                    interval_start = datetime.fromisoformat(previous_time)
+                    if interval_start >= timestamp:
+                        continue
+                    configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation"), None)
+                    source_id = configured.get("source_id") if configured else "pv:" + source["entity_id"]
+                    asset_id = configured.get("asset_id") if configured else "pv:unmapped"
+                    interval = make_energy_interval(source_id, asset_id, "pv_generation", interval_start, timestamp, delta, quality="measured", provenance="home_assistant_cumulative_meter")
+                    candidate = append_energy_interval(candidate, interval)
+                    pv_deltas.append(delta)
+                    pv_bounds.append((interval_start, timestamp))
+                except (TypeError, ValueError):
+                    _LOGGER.warning("Unable to normalize PV energy interval for %s", source["entity_id"])
+
+            # The PV self-consumption energy is generation minus export. Only
+            # create an avoided-cost valuation when the cumulative intervals align.
+            if pv_deltas and export_delta is not None and export_quality == "normal" and export_previous.get("timestamp") and pv_bounds:
+                if all(item == pv_bounds[0] for item in pv_bounds) and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]:
+                    self_consumed = max(0.0, sum(pv_deltas) - export_delta)
+                    if self_consumed > 0:
+                        candidate = append_meter_interval(
+                            candidate, "derived:pv_self_consumption", "house:pv", "pv_self_consumption",
+                            pv_bounds[0][0], timestamp, self_consumed, direction="import",
+                            tariff_profiles=price_config.get("tariff_profiles", []),
+                            fallback_price=import_fallback,
+                            tariff_versions=candidate.get("tariff_versions", []),
+                            quality="estimated", provenance="pv_generation_minus_grid_export",
+                        )
+
+            # Integrate household and battery power using trapezoidal samples.
+            power_samples = candidate.setdefault("energy_power_samples", {})
+            def append_power_sample(sample_id, asset_id, flow_type, power_w):
+                previous = power_samples.get(sample_id)
+                power_samples[sample_id] = {"timestamp": timestamp.isoformat(), "power_w": power_w}
+                if not previous:
+                    return
+                try:
+                    previous_time = datetime.fromisoformat(previous["timestamp"])
+                    previous_power = float(previous["power_w"])
+                    seconds = (timestamp - previous_time).total_seconds()
+                except (KeyError, TypeError, ValueError):
+                    return
+                if seconds <= 0 or seconds > 300 or not math.isfinite(previous_power):
+                    return
+                energy = max(0.0, (previous_power + power_w) / 2.0) * seconds / 3_600_000
+                if energy > 0:
+                    interval = make_energy_interval(sample_id, asset_id, flow_type, previous_time, timestamp, energy, quality="estimated", provenance="trapezoidal_power_integration", metadata={"sample_seconds": round(seconds, 3)})
+                    nonlocal_candidate[0] = append_energy_interval(nonlocal_candidate[0], interval)
+
+            nonlocal_candidate = [candidate]
+            home_power = result.get(CONF_HOME_POWER, {}).get("value")
+            if result.get(CONF_HOME_POWER, {}).get("quality") == "valid" and home_power is not None:
+                append_power_sample("derived:home_consumption", "house", "home_consumption", float(home_power))
+            if battery_configured and battery.get("quality") == "valid":
+                battery_signed = float(battery["value"])
+                if self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
+                    battery_signed = -battery_signed
+                if battery_signed >= 0:
+                    append_power_sample("battery:discharge", "house:battery", "battery_discharge", battery_signed)
+                else:
+                    append_power_sample("battery:charge", "house:battery", "battery_charge", -battery_signed)
+            candidate = nonlocal_candidate[0]
+
             update_daily_totals(candidate, energy_readings, timestamp)
             if candidate != self.stored_data:
                 try:
