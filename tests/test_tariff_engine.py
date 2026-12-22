@@ -2,7 +2,12 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from custom_components.ha_energy_manager.tariff_engine import (
+import sys
+from pathlib import Path
+
+MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager"
+sys.path.insert(0, str(MODULE_DIR))
+from tariff_engine import (
     calculate_interval_cost, profile_matches, resolve_price, validate_tariff_profile,
 )
 
