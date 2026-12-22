@@ -88,6 +88,34 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
     for field, unit in (("power_entity", "W"), ("soc_entity", "%")):
         if not _entity_is_valid(hass, battery.get(field), unit):
             raise web.HTTPBadRequest(text=f"Speichersensor {field} muss die Einheit {unit} haben.")
+    # A single physical entity must not be assigned to multiple roles:
+    # otherwise PV totals, grid totals, or the calculated house load can be
+    # silently double-counted.
+    assigned_entities: dict[str, str] = {}
+    assignments = [
+        (plant.get("power_entity"), f"{plant.get('name', 'PV-Anlage')} Leistung")
+        for plant in plants
+    ] + [
+        (plant.get("energy_entity"), f"{plant.get('name', 'PV-Anlage')} Energie")
+        for plant in plants
+    ] + [
+        (grid.get("power_entity"), "Netzleistung"),
+        (grid.get("import_energy_entity"), "Netzbezug-Zähler"),
+        (grid.get("export_energy_entity"), "Einspeise-Zähler"),
+        (battery.get("power_entity"), "Speicherleistung"),
+        (battery.get("soc_entity"), "Speicher-Ladezustand"),
+    ]
+    for entity_id, role in assignments:
+        if not entity_id:
+            continue
+        previous_role = assigned_entities.get(entity_id)
+        if previous_role:
+            raise web.HTTPBadRequest(
+                text=f"Sensor {entity_id} ist mehrfach zugeordnet ({previous_role} und {role}). "
+                "Jeder Messwert darf nur einmal verwendet werden."
+            )
+        assigned_entities[entity_id] = role
+
     grid_sign = grid.get("power_sign", "import_positive")
     battery_sign = battery.get("power_sign", "discharge_positive")
     theme = payload.get("theme", "default")
