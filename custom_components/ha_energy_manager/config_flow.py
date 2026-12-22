@@ -77,12 +77,13 @@ def _options_schema(current: dict, hass) -> vol.Schema:
         vol.Optional(
             CONF_PV_POWER_ENTITIES, default=pv_power
         ): _multi_entity_selector(hass, POWER_UNIT),
-        vol.Optional(
-            CONF_GRID_POWER, default=current.get(CONF_GRID_POWER)
+        (
+            vol.Optional(CONF_GRID_POWER, default=current[CONF_GRID_POWER])
+            if current.get(CONF_GRID_POWER) else vol.Optional(CONF_GRID_POWER)
         ): _single_entity_selector(hass, POWER_UNIT),
-        vol.Optional(
-            CONF_BATTERY_POWER_ENTITY,
-            default=current.get(CONF_BATTERY_POWER_ENTITY),
+        (
+            vol.Optional(CONF_BATTERY_POWER_ENTITY, default=current[CONF_BATTERY_POWER_ENTITY])
+            if current.get(CONF_BATTERY_POWER_ENTITY) else vol.Optional(CONF_BATTERY_POWER_ENTITY)
         ): _single_entity_selector(hass, POWER_UNIT),
         vol.Optional(
             CONF_GRID_POWER_SIGN,
@@ -102,20 +103,20 @@ def _options_schema(current: dict, hass) -> vol.Schema:
                 {"label": "Positiver Wert = Laden", "value": "charge_positive"},
             ])
         ),
-        vol.Optional(
-            CONF_BATTERY_SOC_ENTITY,
-            default=current.get(CONF_BATTERY_SOC_ENTITY),
+        (
+            vol.Optional(CONF_BATTERY_SOC_ENTITY, default=current[CONF_BATTERY_SOC_ENTITY])
+            if current.get(CONF_BATTERY_SOC_ENTITY) else vol.Optional(CONF_BATTERY_SOC_ENTITY)
         ): _single_entity_selector(hass, SOC_UNIT),
         vol.Optional(
             CONF_PV_ENERGY_ENTITIES, default=pv_energy
         ): _multi_entity_selector(hass, ENERGY_UNIT),
-        vol.Optional(
-            CONF_GRID_IMPORT_ENERGY,
-            default=current.get(CONF_GRID_IMPORT_ENERGY),
+        (
+            vol.Optional(CONF_GRID_IMPORT_ENERGY, default=current[CONF_GRID_IMPORT_ENERGY])
+            if current.get(CONF_GRID_IMPORT_ENERGY) else vol.Optional(CONF_GRID_IMPORT_ENERGY)
         ): _single_entity_selector(hass, ENERGY_UNIT),
-        vol.Optional(
-            CONF_GRID_EXPORT_ENERGY,
-            default=current.get(CONF_GRID_EXPORT_ENERGY),
+        (
+            vol.Optional(CONF_GRID_EXPORT_ENERGY, default=current[CONF_GRID_EXPORT_ENERGY])
+            if current.get(CONF_GRID_EXPORT_ENERGY) else vol.Optional(CONF_GRID_EXPORT_ENERGY)
         ): _single_entity_selector(hass, ENERGY_UNIT),
     }
     return vol.Schema(schema)
