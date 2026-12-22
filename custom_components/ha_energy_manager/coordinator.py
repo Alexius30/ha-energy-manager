@@ -261,8 +261,9 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                         )
 
             # Integrate household and battery power using trapezoidal samples.
-            power_samples = candidate.setdefault("energy_power_samples", {})
+            nonlocal_candidate = [candidate]
             def append_power_sample(sample_id, asset_id, flow_type, power_w):
+                power_samples = nonlocal_candidate[0].setdefault("energy_power_samples", {})
                 previous = power_samples.get(sample_id)
                 power_samples[sample_id] = {"timestamp": timestamp.isoformat(), "power_w": power_w}
                 if not previous:
@@ -280,7 +281,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     interval = make_energy_interval(sample_id, asset_id, flow_type, previous_time, timestamp, energy, quality="estimated", provenance="trapezoidal_power_integration", metadata={"sample_seconds": round(seconds, 3)})
                     nonlocal_candidate[0] = append_energy_interval(nonlocal_candidate[0], interval)
 
-            nonlocal_candidate = [candidate]
             home_power = result.get(CONF_HOME_POWER, {}).get("value")
             if result.get(CONF_HOME_POWER, {}).get("quality") == "valid" and home_power is not None:
                 append_power_sample("derived:home_consumption", "house", "home_consumption", float(home_power))
