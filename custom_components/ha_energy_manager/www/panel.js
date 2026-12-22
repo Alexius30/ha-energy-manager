@@ -6,7 +6,6 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._hass = null;
     this._panel = null;
     this._config = null;
-    this._entities = [];
     this._storedPayload = null;
     this._settingsOpen = false;
     this._dataVisible = false;
