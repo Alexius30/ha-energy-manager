@@ -5,6 +5,8 @@
 ### Added
 - Settings navigation groups Sensorverwaltung, Preisverwaltung, and Sonstiges.
 - Universal tariff profile validation and editable JSON profile configuration (import/feed-in, price, weekdays, time windows, validity dates, enabled flag).
+- Optional live Home Assistant price entity (€/kWh) used as the manual base-price fallback.
+- Effective average import price sensor includes a pro-rata daily share of the monthly base fee.
 - Pure tariff engine supports overnight windows, profile precedence, validity filtering, and time-weighted cost segmentation.
 - Coordinator now writes independent cumulative-meter cost/revenue intervals to the durable ledger, including daily totals split over date boundaries.
 - New daily sensors for grid import costs, feed-in revenue, net energy cost, and effective average import price.
