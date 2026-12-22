@@ -12,6 +12,7 @@ def append_cost_interval(
     import_delta_kwh: float, export_delta_kwh: float,
     tariff_profiles: list[dict], import_fallback: float = 0.0,
     feed_in_fallback: float = 0.0,
+    record_suffix: str = "combined",
 ) -> dict[str, Any]:
     """Append one import/export meter interval and refresh day aggregates.
 
@@ -24,7 +25,7 @@ def append_cost_interval(
     exports = calculate_interval_cost(start, end, export_delta_kwh, tariff_profiles,
                                       "feed_in", feed_in_fallback)
     record = {
-        "id": f"{start.isoformat()}__{end.isoformat()}",
+        "id": f"{start.isoformat()}__{end.isoformat()}__{record_suffix}",
         "start": start.isoformat(), "end": end.isoformat(),
         "import_kwh": imports["energy_kwh"], "import_cost_eur": imports["cost_eur"],
         "export_kwh": exports["energy_kwh"], "export_revenue_eur": exports["cost_eur"],
