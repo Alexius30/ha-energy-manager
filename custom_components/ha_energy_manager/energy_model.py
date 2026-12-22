@@ -238,7 +238,7 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
         ("energy_allocations", []), ("energy_intervals", []),
         ("energy_valuations", []), ("daily_energy", {}),
         ("daily_financials", {}), ("tariff_versions", []),
-        ("billing_periods", []), ("energy_power_samples", {}), ("energy_meter_baselines", {}), ("energy_interval_buffers", {}),
+        ("billing_periods", []), ("energy_power_samples", {}), ("energy_meter_baselines", {}), ("energy_interval_buffers", {}), ("energy_processed_interval_ids", []),
     ):
         candidate.setdefault(key, deepcopy(default))
     for key, expected in (
@@ -246,7 +246,7 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
         ("energy_allocations", list), ("energy_intervals", list),
         ("energy_valuations", list), ("daily_energy", dict),
         ("daily_financials", dict), ("tariff_versions", list),
-        ("billing_periods", list), ("energy_power_samples", dict), ("energy_meter_baselines", dict), ("energy_interval_buffers", dict),
+        ("billing_periods", list), ("energy_power_samples", dict), ("energy_meter_baselines", dict), ("energy_interval_buffers", dict), ("energy_processed_interval_ids", list),
     ):
         if not isinstance(candidate.get(key), expected):
             raise ValueError(f"Datenspeicher-Feld '{key}' besitzt einen ungültigen Typ.")
@@ -362,57 +362,39 @@ def append_energy_interval(
     data: dict[str, Any], interval: dict[str, Any],
     valuations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Append interval and immutable valuations idempotently; update daily rollups."""
+    """Aggregate a raw interval, update daily rollups, and buffer its history."""
     candidate = ensure_energy_schema(data)
+    processed = candidate.get("energy_processed_interval_ids", [])
+    buffered = any(
+        interval["id"] in item.get("input_interval_ids", [])
+        for item in candidate.get("energy_interval_buffers", {}).values()
+    )
+    already_exists = interval["id"] in processed or buffered or any(
+        item.get("id") == interval["id"] for item in candidate["energy_intervals"]
+    )
     try:
         from .history_provider import HomeAssistantStoreHistoryProvider
     except ImportError:
         from history_provider import HomeAssistantStoreHistoryProvider
     repository = HomeAssistantStoreHistoryProvider()
-    already_exists = any(item.get("id") == interval["id"] for item in candidate["energy_intervals"])
-    before_valuations = {item.get("id") for item in candidate["energy_valuations"]}
     candidate = repository.append_records(candidate, deepcopy(interval), deepcopy(valuations or []))
-    if not already_exists:
-        _add_daily_energy(candidate["daily_energy"], interval)
+    if already_exists:
+        return candidate
+    _add_daily_energy(candidate["daily_energy"], interval)
     for valuation in valuations or []:
-        if valuation["id"] not in before_valuations:
-            _add_daily_valuation(candidate["daily_financials"], valuation)
+        _add_daily_valuation(candidate["daily_financials"], valuation)
     _refresh_daily_derived(candidate)
     return candidate
 
 
-def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> None:
-    start = datetime.fromisoformat(valuation["start"])
-    end = datetime.fromisoformat(valuation["end"])
-    total_seconds = (end - start).total_seconds()
-    cursor = start
-    while cursor < end:
-        midnight = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=cursor.tzinfo)
-        stop = min(end, midnight)
-        fraction = (stop - cursor).total_seconds() / total_seconds
-        day_key = cursor.date().isoformat()
-        row = daily.setdefault(day_key, {
-            "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
-            "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
-            "quality_flags": [],
-        })
-        field = {
-            "cost": "grid_import_cost_eur",
-            "revenue": "feed_in_revenue_eur",
-            "avoided_cost": "avoided_grid_cost_eur",
-        }[valuation["valuation_type"]]
-        row[field] = round(float(row.get(field, 0)) + valuation["amount_eur"] * fraction, 9)
-        if valuation["quality"] != "measured" and valuation["quality"] not in row["quality_flags"]:
-            row["quality_flags"].append(valuation["quality"])
-        cursor = stop
-
-
-def _refresh_daily_derived(data: dict[str, Any]) -> None:
-    """Refresh only derived financial net values; never rewrite historic energy."""
-    for row in data["daily_financials"].values():
-        cost = float(row.get("grid_import_cost_eur", 0))
-        revenue = float(row.get("feed_in_revenue_eur", 0))
-        row["net_energy_cost_eur"] = round(cost - revenue, 9)
+def flush_completed_intervals(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Freeze completed five-minute history buckets in the active provider."""
+    candidate = ensure_energy_schema(data)
+    try:
+        from .history_provider import HomeAssistantStoreHistoryProvider
+    except ImportError:
+        from history_provider import HomeAssistantStoreHistoryProvider
+    return HomeAssistantStoreHistoryProvider().flush_completed(candidate, now)
 
 
 def create_tariff_version(
