@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
+from .billing_manager import calculate_period_cost, create_invoice_record
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
@@ -249,6 +250,56 @@ class EnergyDataView(HomeAssistantView):
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
         data = entry["stored_data"]
         return self.json({"summary": _data_summary(data), "data": data})
+
+
+class EnergyInvoiceView(HomeAssistantView):
+    """Authenticated invoice reconciliation endpoint."""
+    url = "/api/ha_energy_manager/invoices"
+    name = "api:ha_energy_manager:invoices"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        return self.json({"invoices": entry["stored_data"].get("invoices", [])})
+
+    async def post(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        try:
+            payload = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            raise web.HTTPBadRequest(text="Ungültiges JSON.")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Rechnung muss ein Objekt sein.")
+        start = payload.get("period_start")
+        end = payload.get("period_end")
+        app_config = entry["stored_data"].get("app_config", {})
+        monthly_fee = float(app_config.get("price", {}).get("monthly_fee", 0))
+        try:
+            calculation = calculate_period_cost(entry["stored_data"], start, end, monthly_fee)
+            invoice = create_invoice_record(payload, calculation)
+        except (TypeError, ValueError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        data = entry["stored_data"]
+        async with entry["storage_lock"]:
+            candidate = json.loads(json.dumps(data))
+            invoices = candidate.setdefault("invoices", [])
+            if any(item.get("id") == invoice["id"] for item in invoices):
+                raise web.HTTPConflict(text="Diese Rechnungs-ID ist bereits gespeichert.")
+            invoices.append(invoice)
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(text="Rechnungsabgleich konnte nicht gespeichert werden.") from err
+            data.clear()
+            data.update(candidate)
+        return self.json({"saved": True, "invoice": invoice})
 
 
 class EnergyExportView(HomeAssistantView):
