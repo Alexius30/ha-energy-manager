@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 
-from .views import EnergyExportView
+from .views import EnergyDataView, EnergyExportView
 
 from .const import (
     CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
@@ -23,7 +23,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.4.0"
+PANEL_VERSION = "0.5.0"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -56,6 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not hass.data[DOMAIN].get("_export_view_registered"):
         hass.http.register_view(EnergyExportView(hass))
+        hass.http.register_view(EnergyDataView(hass))
         hass.data[DOMAIN]["_export_view_registered"] = True
 
     coordinator = EnergyDataCoordinator(hass, entry, store, stored_data)
