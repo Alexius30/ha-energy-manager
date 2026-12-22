@@ -199,7 +199,7 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
         ("energy_allocations", []), ("energy_intervals", []),
         ("energy_valuations", []), ("daily_energy", {}),
         ("daily_financials", {}), ("tariff_versions", []),
-        ("billing_periods", []), ("energy_power_samples", {}),
+        ("billing_periods", []), ("energy_power_samples", {}), ("energy_meter_baselines", {}),
     ):
         candidate.setdefault(key, deepcopy(default))
     for key, expected in (
@@ -207,7 +207,7 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
         ("energy_allocations", list), ("energy_intervals", list),
         ("energy_valuations", list), ("daily_energy", dict),
         ("daily_financials", dict), ("tariff_versions", list),
-        ("billing_periods", list), ("energy_power_samples", dict),
+        ("billing_periods", list), ("energy_power_samples", dict), ("energy_meter_baselines", dict),
     ):
         if not isinstance(candidate.get(key), expected):
             raise ValueError(f"Datenspeicher-Feld '{key}' besitzt einen ungültigen Typ.")
