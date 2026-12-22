@@ -67,7 +67,7 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
             raise web.HTTPBadRequest(text="Ungültige PV-Anlage.")
         plant_id = str(plant.get("id", f"pv-{index + 1}"))[:64]
         plant_name = str(plant.get("name", f"PV-Anlage {index + 1}")).strip()[:64]
-        if not plant_name or plant_id in seen:
+        if not plant_id or not plant_name or plant_id in seen:
             raise web.HTTPBadRequest(text="PV-Anlagen benötigen eindeutige IDs und Namen.")
         seen.add(plant_id)
         power = plant.get("power_entity") or None
@@ -93,11 +93,11 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
     battery_sign = battery.get("power_sign", "discharge_positive")
     theme = payload.get("theme", "ha")
     period = payload.get("period", "day")
-    if grid_sign not in {"import_positive", "export_positive"}:
+    if not isinstance(grid_sign, str) or grid_sign not in {"import_positive", "export_positive"}:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Netzsensor.")
-    if battery_sign not in {"discharge_positive", "charge_positive"}:
+    if not isinstance(battery_sign, str) or battery_sign not in {"discharge_positive", "charge_positive"}:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
-    if theme not in THEMES or period not in PERIODS:
+    if not isinstance(theme, str) or theme not in THEMES or not isinstance(period, str) or period not in PERIODS:
         raise web.HTTPBadRequest(text="Ungültiges Design oder Zeitfilter.")
     return {
         "display_name": name, "plants": clean_plants,
