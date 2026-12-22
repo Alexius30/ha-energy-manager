@@ -94,6 +94,28 @@ class DailyAggregationTests(unittest.TestCase):
         update_daily_totals(data, {"pv_energy_entity": -1}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
         self.assertEqual(data["meter_baselines"]["pv_energy_entity"]["value"], 100.0)
 
+    def test_multiple_pv_meters_keep_independent_baselines(self):
+        from datetime import datetime, timezone
+        data = {
+            "daily_totals": {},
+            "meter_baselines": {
+                "pv_energy_entity:roof": {"value": 100.0, "timestamp": "2026-12-22T09:00:00+00:00"},
+                "pv_energy_entity:garage": {"value": 50.0, "timestamp": "2026-12-22T09:00:00+00:00"},
+            },
+        }
+        update_daily_totals(data, {
+            "pv_energy_entity:roof": 101.0,
+            "pv_energy_entity:garage": 55.0,
+        }, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
+        self.assertAlmostEqual(data["daily_totals"]["2026-12-22"]["pv_production_kwh"], 6.0)
+        update_daily_totals(data, {
+            "pv_energy_entity:roof": 0.3,
+            "pv_energy_entity:garage": 60.0,
+        }, datetime(2026, 12, 22, 11, tzinfo=timezone.utc))
+        self.assertAlmostEqual(data["daily_totals"]["2026-12-22"]["pv_production_kwh"], 11.3)
+        self.assertEqual(data["meter_baselines"]["pv_energy_entity:roof"]["value"], 0.3)
+        self.assertEqual(data["meter_baselines"]["pv_energy_entity:garage"]["value"], 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()
