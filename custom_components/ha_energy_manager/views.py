@@ -79,18 +79,16 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
     battery = payload.get("battery") or {}
     if not isinstance(grid, dict) or not isinstance(battery, dict):
         raise web.HTTPBadRequest(text="Ungültige Zählerkonfiguration.")
-    grid_fields = {
-        "power_entity": ("W", grid.get("power_entity")),
-        "import_energy_entity": ("kWh", grid.get("import_energy_entity")),
-        "export_energy_entity": ("kWh", grid.get("export_energy_entity")),
-    }
-    battery_fields = {
-        "power_entity": ("W", battery.get("power_entity")),
-        "soc_entity": ("%", battery.get("soc_entity")),
-    }
-    for field, (unit, entity_id) in {**grid_fields, **battery_fields}.items():
-        if not _entity_is_valid(hass, entity_id, unit):
-            raise web.HTTPBadRequest(text=f"Sensor {field} muss die Einheit {unit} haben.")
+    for field, unit in (
+        ("power_entity", "W"),
+        ("import_energy_entity", "kWh"),
+        ("export_energy_entity", "kWh"),
+    ):
+        if not _entity_is_valid(hass, grid.get(field), unit):
+            raise web.HTTPBadRequest(text=f"Netzsensor {field} muss die Einheit {unit} haben.")
+    for field, unit in (("power_entity", "W"), ("soc_entity", "%")):
+        if not _entity_is_valid(hass, battery.get(field), unit):
+            raise web.HTTPBadRequest(text=f"Speichersensor {field} muss die Einheit {unit} haben.")
     grid_sign = grid.get("power_sign", "import_positive")
     battery_sign = battery.get("power_sign", "discharge_positive")
     theme = payload.get("theme", "ha")
