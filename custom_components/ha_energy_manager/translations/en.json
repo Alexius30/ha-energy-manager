@@ -2,40 +2,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up HA Energy Manager",
-        "description": "Select sensors with the exact expected unit. Multiple PV systems can be selected. Home consumption is calculated automatically.",
+        "title": "Add HA Energy Manager",
+        "description": "This step only creates the integration. PV systems, sensors and dashboard settings are managed inside the Energy Manager panel.",
         "data": {
-          "name": "Display name",
-          "pv_power_entities": "PV power from all systems (W, multi-select)",
-          "grid_power_entity": "Grid power (W)",
-          "battery_power_entity": "Battery power (W)",
-          "grid_power_sign": "Grid power sign",
-          "battery_power_sign": "Battery power sign",
-          "battery_soc_entity": "Battery state of charge (%)",
-          "pv_energy_entities": "PV energy meters from all systems (kWh, multi-select)",
-          "grid_import_energy_entity": "Grid import (kWh)",
-          "grid_export_energy_entity": "Grid export (kWh)"
+          "name": "Display name"
         }
       }
+    },
+    "abort": {
+      "single_instance_allowed": "HA Energy Manager is already configured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Manage sensors",
-        "description": "Sensors can be added or changed at any time. Only sensors with the matching unit are offered.",
-        "data": {
-          "name": "Display name",
-          "pv_power_entities": "PV power from all systems (W, multi-select)",
-          "grid_power_entity": "Grid power (W)",
-          "battery_power_entity": "Battery power (W)",
-          "grid_power_sign": "Grid power sign",
-          "battery_power_sign": "Battery power sign",
-          "battery_soc_entity": "Battery state of charge (%)",
-          "pv_energy_entities": "PV energy meters from all systems (kWh, multi-select)",
-          "grid_import_energy_entity": "Grid import (kWh)",
-          "grid_export_energy_entity": "Grid export (kWh)"
-        }
+        "title": "No sensor settings required",
+        "description": "Manage sensors and PV systems directly in the dashboard."
       }
     }
   }
