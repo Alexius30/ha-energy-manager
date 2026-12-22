@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.5b1 — 2026-12-22 (Beta)
+
+### Added
+- Graphical tariff-zone editor in the price-management panel instead of raw JSON editing.
+- Tariff zones can define name, import/feed-in direction, €/kWh price, time window, weekdays, validity dates and enabled status.
+- Authenticated price-history endpoint and panel table showing recorded tariff changes and price snapshots.
+
+### Changed
+- Removed the separate monthly base-fee field. The configured grid-import total price per kWh is treated as inclusive of fixed charges; no additional monthly fee is added to calculated costs.
+
+### Notes
+- Beta release for early testing. Verify tariff profile behavior and historical price tracking in a live Home Assistant instance before relying on it for billing.
+- Normal tariff edits do not rewrite previously recorded costs. Invoice reconciliation remains a separate adjustment workflow and does not silently alter historical tariff records.
+
 ## 0.9.4 — 2026-12-22
 
 ### Fixed
@@ -31,7 +45,6 @@
 ### Accuracy note
 - Cumulative meter deltas crossing a tariff change are time-weighted estimates, not exact interval metering. Cost records are flagged `estimated_time_weighted`.
 
-
 ## 0.9.2 — 2026-12-22
 
 ### Added
@@ -42,7 +55,6 @@
 
 ### Notes
 - This is the first settings/configuration step only. Time-based tariff schedules, interval cost accounting, cost sensors, and invoice reconciliation are not yet implemented.
-
 
 ## 0.9.1 — 2026-12-22
 
@@ -63,7 +75,6 @@
 - Improved statistics legends with exact date range, units, entity IDs and per-series totals; chart bars and points expose exact timestamps and values on hover.
 - Added energy-flow distribution and derived PV self-consumption / solar-coverage indicators alongside energy and power charts.
 - Fixed Recorder timestamp parsing for ISO date-time values.
-
 
 ## 0.8.0 — 2026-12-22
 
