@@ -27,7 +27,7 @@ If the integration was already installed, update it through HACS and restart Hom
   - energy counters: `kWh`
   - battery state of charge: `%`
 
-The panel only lists compatible units and validates assignments again on the server.
+The Home Assistant native searchable entity picker filters by these exact units; the server validates every assignment again before saving.
 
 ## Current functionality
 
