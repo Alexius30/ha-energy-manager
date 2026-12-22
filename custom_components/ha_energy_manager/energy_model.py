@@ -408,13 +408,7 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
 
 
 def _refresh_daily_derived(data: dict[str, Any]) -> None:
-    has_export_meter = any(
-        item.get("role") == "grid_export" and item.get("enabled", True)
-        for item in data.get("energy_sources", [])
-    )
-    for energy in data["daily_energy"].values():
-        if not has_export_meter:
-            energy["pv_self_consumption_kwh"] = None
+    """Refresh only derived financial net values; never rewrite historic energy."""
     for row in data["daily_financials"].values():
         cost = float(row.get("grid_import_cost_eur", 0))
         revenue = float(row.get("feed_in_revenue_eur", 0))
@@ -480,7 +474,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
     export_energy = energy_totals.get("grid_export_kwh", 0.0)
     has_export_meter = any(
-        item.get("role") == "grid_export" and item.get("enabled", True)
+        item.get("role") == "grid_export"
         for item in data.get("energy_sources", [])
     )
     if not self_consumption_complete:
