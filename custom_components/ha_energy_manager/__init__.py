@@ -17,6 +17,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION
 from .coordinator import EnergyDataCoordinator
+from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -155,6 +156,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "theme": "default", "period": "day",
         }
         await store.async_save(stored_data)
+
+    # Migrate the legacy ledgers additively into the canonical model. The
+    # original records remain in place for compatibility and auditability.
+    try:
+        migrated_data = migrate_legacy_energy_data(stored_data)
+        app_config = migrated_data.get("app_config", {})
+        migrated_data = sync_energy_sources(migrated_data, app_config)
+        price_config = app_config.get("price")
+        if isinstance(price_config, dict):
+            migrated_data = sync_tariff_versions(
+                migrated_data, price_config, datetime.now(timezone.utc)
+            )
+        if migrated_data != stored_data:
+            await store.async_save(migrated_data)
+            stored_data = migrated_data
+    except (TypeError, ValueError) as err:
+        raise ConfigEntryNotReady(
+            f"Das einheitliche Energieschema konnte nicht sicher migriert werden: {err}"
+        ) from err
 
     if stored_data.get("integration_version") != PANEL_VERSION:
         stored_data["integration_version"] = PANEL_VERSION
