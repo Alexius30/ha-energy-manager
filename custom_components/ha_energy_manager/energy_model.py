@@ -127,6 +127,31 @@ def make_energy_interval(
     }
 
 
+def integrate_power_interval(
+    source_id: str, asset_id: str, flow_type: str,
+    previous_time: datetime, current_time: datetime,
+    previous_power_w: float, current_power_w: float, *,
+    max_gap_seconds: int = 300,
+) -> dict[str, Any] | None:
+    """Integrate two power samples by trapezoidal rule; reject stale gaps."""
+    if current_time <= previous_time:
+        return None
+    seconds = (current_time - previous_time).total_seconds()
+    if seconds > max_gap_seconds or seconds <= 0:
+        return None
+    previous, current = float(previous_power_w), float(current_power_w)
+    if not isfinite(previous) or not isfinite(current) or previous < 0 or current < 0:
+        return None
+    energy = ((previous + current) / 2.0) * seconds / 3_600_000
+    if energy <= 0:
+        return None
+    return make_energy_interval(
+        source_id, asset_id, flow_type, previous_time, current_time, energy,
+        quality="estimated", provenance="trapezoidal_power_integration",
+        metadata={"sample_seconds": round(seconds, 3)},
+    )
+
+
 def make_energy_valuation(
     interval_id: str, segment_start: datetime | str, segment_end: datetime | str,
     direction: str, energy_kwh: float, price_eur_kwh: float, *,
