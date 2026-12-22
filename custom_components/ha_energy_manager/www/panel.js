@@ -475,6 +475,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       cost: 0, revenue: 0, avoided: 0, net: 0
     };
     let hasSelfConsumption = false;
+    let hasSelfConsumptionIncomplete = false;
     const rows = keys.map((key) => {
       const energy = daily[key] || legacy[key] || {};
       const old = legacy[key] || {};
@@ -482,6 +483,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       const pv = Number(energy.pv_generation_kwh ?? energy.pv_production_kwh ?? 0);
       const home = Number(energy.home_consumption_kwh || 0);
       const self = energy.pv_self_consumption_kwh;
+      const selfIncomplete = Array.isArray(energy.quality_flags) && energy.quality_flags.includes("pv_self_consumption_incomplete");
+      if (selfIncomplete) hasSelfConsumptionIncomplete = true;
       const imp = Number(energy.grid_import_kwh || 0);
       const exp = Number(energy.grid_export_kwh || 0);
       const cost = Number(money.grid_import_cost_eur || 0);
@@ -490,8 +493,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       const net = Number(money.net_energy_cost_eur ?? (cost - revenue));
       totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
       totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
-      if (typeof self === "number") { totals.self += self; hasSelfConsumption = true; }
-      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td></tr>`;
+      if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
+      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${selfIncomplete ? "Unvollständig" : typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td></tr>`;
     }).join("");
     if (snapshot) {
       totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
@@ -504,6 +507,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       totals.avoided = Number(snapshotFinance.avoided_grid_cost_eur || 0);
       totals.net = totals.cost - totals.revenue;
       hasSelfConsumption = typeof snapshotEnergy.pv_self_consumption_kwh === "number";
+      hasSelfConsumptionIncomplete = (snapshot.report?.quality_flags || []).includes("pv_self_consumption_incomplete");
     }
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
     const metric = (name, value, unit = "") => `<article><span>${name}</span><strong>${value}${unit ? " " + unit : ""}</strong></article>`;
@@ -523,7 +527,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       <div class="history-summary">
         ${metric("PV-Erzeugung", this._format(totals.pv), "kWh")}
         ${metric("Hausverbrauch", this._format(totals.home), "kWh")}
-        ${metric("PV-Eigenverbrauch", hasSelfConsumption ? this._format(totals.self) : "Nicht ermittelbar", hasSelfConsumption ? "kWh" : "")}
+        ${metric("PV-Eigenverbrauch", hasSelfConsumptionIncomplete ? "Unvollständig" : hasSelfConsumption ? this._format(totals.self) : "Nicht ermittelbar", hasSelfConsumption && !hasSelfConsumptionIncomplete ? "kWh" : "")}
         ${metric("Netzbezug", this._format(totals.import), "kWh")}
         ${metric("Netzeinspeisung", this._format(totals.export), "kWh")}
         ${metric("Bezugskosten", this._format(totals.cost), "€")}
