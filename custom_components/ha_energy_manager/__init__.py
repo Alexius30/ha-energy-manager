@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 
 from homeassistant.components import frontend
@@ -67,6 +69,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if "app_config" in stored_data and not isinstance(stored_data["app_config"], dict):
         raise ConfigEntryNotReady("Die gespeicherte Konfiguration ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
 
+    # Before code-version changes, keep a separate durable snapshot of all
+    # user-entered records. Never replace this snapshot during ordinary restarts.
+    if stored_data.get("integration_version") != PANEL_VERSION and stored_data.get("integration_version") is not None:
+        backup_store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_backup_{entry.entry_id}")
+        try:
+            await backup_store.async_save({
+                "source_version": stored_data.get("integration_version"),
+                "backup_created_at": datetime.now(timezone.utc).isoformat(),
+                "data": deepcopy(stored_data),
+            })
+        except Exception as err:
+            raise ConfigEntryNotReady(f"Datensicherung vor Update fehlgeschlagen: {err}") from err
+
     # Migrate existing 0.6.0 sensor selections into the panel-owned settings.
     if "app_config" not in stored_data:
         old = {**entry.data, **entry.options}
@@ -104,6 +119,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "theme": "ha", "period": "day",
         }
         await store.async_save(stored_data)
+
+    if stored_data.get("integration_version") != PANEL_VERSION:
+        stored_data["integration_version"] = PANEL_VERSION
+        try:
+            await store.async_save(stored_data)
+        except Exception as err:
+            raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
         for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass)):
