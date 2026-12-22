@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.8.0 */
+/* HA Energy Manager — panel shell, version 0.9.0 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -296,7 +296,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="year" ${period === "year" ? "selected" : ""}>Jährlich</option>
           <option value="custom" ${period === "custom" ? "selected" : ""}>Benutzerdefiniert</option>
         </select></label>
-        ${period !== "custom" ? `<label class="field"><span>${period === "day" ? "Tag auswählen" : period === "month" ? "Monat auswählen" : "Jahr auswählen"}</span><input id="history-date" type="date" value="${date}"></label>` : `
+        ${period !== "custom" ? `<label class="field"><span>${period === "day" ? "Tag auswählen" : period === "month" ? "Monat auswählen" : "Jahr auswählen"}</span><input id="history-date" type="${period === "month" ? "month" : period === "year" ? "number" : "date"}" ${period === "year" ? 'min="2000" max="2100"' : ""} value="${period === "month" ? date.slice(0, 7) : period === "year" ? date.slice(0, 4) : date}"></label>` : `
           <label class="field"><span>Von</span><input id="custom-start" type="date" value="${this._customStart}"></label>
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
@@ -606,8 +606,13 @@ class HaEnergyManagerPanel extends HTMLElement {
       const label = date.toLocaleString("de-AT", kind === "line" ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit" });
       svg += '<text x="' + x(index) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="11">' + this._escape(label) + '</text>';
     }
-    const totals = this._seriesTotals(sourceMap, series, valueKey);
-    const legend = totals.map((item, index) => '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · ' + this._format(item.total, 2) + ' ' + unit + ' im Zeitraum</small></span></div>').join("");
+    const legend = series.map((item, index) => {
+      const values = (sourceMap?.[item.entity] || []).map((row) => Number(row[valueKey])).filter(Number.isFinite);
+      const total = values.length ? values.reduce((sum, value) => sum + value, 0) : 0;
+      const shown = valueKey === "mean" && values.length ? total / values.length : total;
+      const label = valueKey === "mean" ? "Durchschnitt" : "Summe im Zeitraum";
+      return '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · ' + label + ': ' + this._format(shown, 2) + ' ' + unit + '</small></span></div>';
+    }).join("");
     return '<section class="chart-panel">' + heading + '<div class="chart-meta"><span>Zeitraum: ' + this._escape(rangeLabel) + '</span><span>' + points.length + ' Messpunkte · lokale Zeit</span></div><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div><p class="chart-hint">Mauszeiger über einen Balken oder Messpunkt bewegen, um den exakten Wert mit Datum und Uhrzeit zu sehen.</p></section>';
   }
 
