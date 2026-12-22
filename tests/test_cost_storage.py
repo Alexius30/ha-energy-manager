@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from custom_components.ha_energy_manager.cost_storage import append_cost_interval, reconcile_invoice
+import sys\nfrom pathlib import Path\nMODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager"\nsys.path.insert(0, str(MODULE_DIR))\nfrom cost_storage import append_cost_interval, reconcile_invoice
 
 
 class CostStorageTests(unittest.TestCase):
