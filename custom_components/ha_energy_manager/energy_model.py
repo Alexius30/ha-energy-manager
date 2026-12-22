@@ -460,6 +460,8 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     while cursor <= end:
         key = cursor.isoformat()
         daily_energy = data.get("daily_energy", {}).get(key, {})
+        if "pv_self_consumption_incomplete" in daily_energy.get("quality_flags", []):
+            self_consumption_complete = False
         if float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
             self_consumption_complete = False
             flags.add("pv_self_consumption_incomplete")
@@ -481,6 +483,8 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         item.get("role") == "grid_export" and item.get("enabled", True)
         for item in data.get("energy_sources", [])
     )
+    if not self_consumption_complete:
+        energy_totals.pop("pv_self_consumption_kwh", None)
     return {
         "period_start": start_date, "period_end": end_date,
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
