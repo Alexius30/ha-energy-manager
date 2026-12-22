@@ -98,7 +98,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       },
       theme: config.theme === "ha" ? "default" : (config.theme || "default"),
       period: config.period || "day",
-      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), monthly_fee: Number(config.price?.monthly_fee ?? 0), price_entity: config.price?.price_entity || "", tariff_profiles: Array.isArray(config.price?.tariff_profiles) ? config.price.tariff_profiles.map((p, i) => ({ id: p.id || "tariff-" + (i + 1), name: p.name || "Tarif " + (i + 1), direction: p.direction || "import", price_eur_kwh: Number(p.price_eur_kwh ?? 0), weekdays_text: Array.isArray(p.weekdays) ? p.weekdays.join(",") : "0,1,2,3,4,5,6", start_time: p.start_time || "00:00", end_time: p.end_time || "23:59", valid_from: p.valid_from || "", valid_to: p.valid_to || "", enabled: p.enabled !== false })) : [], tariff_profiles_json: JSON.stringify(config.price?.tariff_profiles || [], null, 2) }
+      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), price_entity: config.price?.price_entity || "", tariff_profiles: Array.isArray(config.price?.tariff_profiles) ? config.price.tariff_profiles.map((p, i) => ({ id: p.id || "tariff-" + (i + 1), name: p.name || "Tarif " + (i + 1), direction: p.direction || "import", price_eur_kwh: Number(p.price_eur_kwh ?? 0), weekdays_text: Array.isArray(p.weekdays) ? p.weekdays.join(",") : "0,1,2,3,4,5,6", start_time: p.start_time || "00:00", end_time: p.end_time || "23:59", valid_from: p.valid_from || "", valid_to: p.valid_to || "", enabled: p.enabled !== false })) : [], tariff_profiles_json: JSON.stringify(config.price?.tariff_profiles || [], null, 2) }
     };
   }
 
@@ -291,7 +291,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         </select></label>
         <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="${c.price.import_price}"></label>
         <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="${c.price.feedin_price}"></label>
-        <label class="field"><span>Monatliche Grundgebühr (€)</span><input type="number" min="0" max="10000" step="0.01" data-field="price.monthly_fee" value="${c.price.monthly_fee}"></label>
+        
         <label class="field"><span>Tarifprofile JSON (Wochentage, Zeitfenster, Preis und Gültigkeit)</span><textarea rows="10" data-field="price.tariff_profiles_json">${this._escape(c.price.tariff_profiles_json || "[]")}</textarea></label>
         ${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
         <p class="hint">Tarifprofile werden aktuell als JSON gepflegt. Kosten werden aus kumulativen Zählerdifferenzen zeitgewichtet geschätzt und im Verlauf gespeichert; Rechnungskorrekturen sind derzeit nur über die API verfügbar. Eine echte externe Preisquelle ist noch nicht angebunden.</p>
@@ -721,6 +721,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       try { payload.price.tariff_profiles = JSON.parse(payload.price.tariff_profiles_json || "[]"); }
       catch (_) { throw new Error("Tarifprofile sind kein gültiges JSON."); }
       delete payload.price.tariff_profiles_json;
+      delete payload.price.monthly_fee;
       const response = await this._api("/api/ha_energy_manager/config", {
         method: "POST", body: JSON.stringify(payload)
       });
