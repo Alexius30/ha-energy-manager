@@ -2,13 +2,14 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, configurable energy sensors, persistent energy and tariff history, and later automation capabilities.
 
-> **Project status:** Early development. The first sidebar-panel shell is committed, but it has not yet been installed or tested on a Home Assistant instance. It is not a stable release.
+> **Project status:** Early development. Sensor ingestion and unit normalization are implemented in source, but this build has not yet been installed or runtime-tested on Home Assistant. It is not a stable release.
 
 ## Goals
 
 - Run locally inside Home Assistant; no dependency on evcc.
-- Provide its own page in the Home Assistant sidebar — installed and updated together with the integration.
-- Select Home Assistant energy, power, battery, grid, PV, and consumption entities through the UI.
+- Install and update through HACS as a custom integration repository.
+- Provide its own page in the Home Assistant sidebar.
+- Select Home Assistant energy and power entities through the UI.
 - Provide a custom dashboard with live energy flow, historical charts, and configurable views.
 - Persist measurements, tariff values, monthly bill data, and feed-in remuneration so historical reports never change when current prices are edited.
 - Add energy-management and EV charging strategies in later phases, with configurable rules and safe manual overrides.
@@ -16,27 +17,29 @@ A custom Home Assistant energy-management integration with its own sidebar panel
 
 ## Target environment
 
-Home Assistant running as a virtual machine on Proxmox. The first implementation is designed for current Home Assistant releases and will be tested incrementally before being called stable.
+Home Assistant running as a virtual machine on Proxmox. Installation is intended to happen through HACS inside Home Assistant. No direct Proxmox, host OS, or Home Assistant base-system changes are part of the installation plan.
 
 ## Current implementation
 
-### 0.2.0 — dedicated panel shell
+### 0.3.0 — sensor data foundation
 
-- Custom integration scaffold and UI config flow.
-- Versioned persistent storage initialized by Home Assistant.
-- Own **Energiemanagement** entry in the Home Assistant sidebar.
-- First responsive panel with live display of up to six configured PV, grid, home-power, and energy sensors.
-- Sensor selections are passed from the integration configuration to the panel.
-- No device control, charging control, or tariff changes are performed.
+- Custom integration and dedicated **Energiemanagement** sidebar panel.
+- UI configuration for six optional PV, grid, home-power, and energy source sensors.
+- 30-second data coordinator.
+- Power values normalized from W/kW to W.
+- Energy values normalized from Wh/kWh to kWh.
+- Explicit quality status for unavailable, invalid, and unsupported sensor values.
+- Normalized read-only HA sensor entities.
+- No device control, charging control, or tariff changes.
 
 ## Planned phases
 
 1. **Integration and panel foundation** — config flow, storage, dedicated sidebar panel.
-2. **Energy dashboard MVP** — robust sensor validation, correct live power flow, daily/monthly/yearly aggregation.
-3. **Tariffs and billing** — time-based tariff configuration, month-specific price snapshots, invoice and feed-in entries.
+2. **Sensor data and energy accounting** — verified sign conventions, cumulative meter handling, daily/monthly/yearly aggregation and downtime behavior.
+3. **Tariffs and billing** — time-based tariff configuration, month-specific price snapshots, invoice and feed-in remuneration entries.
 4. **Dashboard refinement** — configurable cards/layouts, charts, and historical views.
 5. **Energy management** — configurable strategies and controls, added only after the monitoring/calculation base is reliable.
-6. **Testing and release** — installation guide, test checklist, backups/migrations, versioned releases.
+6. **HACS installation and release** — repository metadata, versioned release, installation guide, test checklist, backups and migrations.
 
 ## Important accounting principle
 
