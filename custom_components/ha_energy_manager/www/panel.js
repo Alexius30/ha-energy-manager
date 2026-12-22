@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.9.1 */
+/* HA Energy Manager — panel shell, version 0.9.2 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -97,7 +97,8 @@ class HaEnergyManagerPanel extends HTMLElement {
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
       theme: config.theme === "ha" ? "default" : (config.theme || "default"),
-      period: config.period || "day"
+      period: config.period || "day",
+      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), monthly_fee: Number(config.price?.monthly_fee ?? 0), price_entity: config.price?.price_entity || "" }
     };
   }
 
@@ -259,8 +260,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this._settingsOpen) return "";
     const c = this._config;
     return `<section class="settings panel">
-      <div class="section-head"><div><div class="eyebrow">Konfiguration</div><h2>Sensoren & Anlagen verwalten</h2></div><button id="close-settings" class="quiet" type="button">Schließen</button></div>
-      <p class="hint">Die Sensorzuordnung wird hier im Energy Manager gespeichert. Es ist kein Wechsel in die Home-Assistant-Integrationsverwaltung nötig.</p>
+      <div class="section-head"><div><div class="eyebrow">Konfiguration</div><h2>Einstellungen</h2></div><button id="close-settings" class="quiet" type="button">Schließen</button></div>
+      <h3>Sensorverwaltung</h3><p class="hint">Die Sensorzuordnung wird hier im Energy Manager gespeichert. Es ist kein Wechsel in die Home-Assistant-Integrationsverwaltung nötig.</p>
       <label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="${this._escape(c.display_name)}"></label>
       <div class="section-head compact"><h3>PV-Anlagen</h3><button id="add-plant" type="button" class="secondary">＋ PV-Anlage hinzufügen</button></div>
       <div class="plant-list">${c.plants.length ? c.plants.map((p, i) => this._plantEditor(p, i)).join("") : '<p class="empty">Noch keine PV-Anlage angelegt. Füge deine erste Anlage hinzu.</p>'}</div>
@@ -281,7 +282,20 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Darstellung</h3>${this._themeSelectorMarkup()}</div>
+      <div class="subsection"><h3>Preisverwaltung</h3>
+        <p class="hint">Gesamtpreis pro kWh inklusive Netzentgelten, Steuern und Abgaben. Bezugskosten und Einspeiseerlöse werden separat erfasst.</p>
+        <label class="field"><span>Preisquelle</span><select data-field="price.source">
+          <option value="manual" \${c.price.source === "manual" ? "selected" : ""}>Manuell</option>
+          <option value="ha_entity" \${c.price.source === "ha_entity" ? "selected" : ""}>Home-Assistant-Preissensor</option>
+          <option value="external" \${c.price.source === "external" ? "selected" : ""}>Externe Quelle (erweiterbar)</option>
+        </select></label>
+        <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="\${c.price.import_price}"></label>
+        <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="\${c.price.feedin_price}"></label>
+        <label class="field"><span>Monatliche Grundgebühr (€)</span><input type="number" min="0" max="10000" step="0.01" data-field="price.monthly_fee" value="\${c.price.monthly_fee}"></label>
+        \${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
+        <p class="hint">Tarifprofile mit Zeitfenstern, Wochentagen und Gültigkeitsdaten sowie Kostenberechnung werden als nächste Ausbaustufe ergänzt.</p>
+      </div>
+      <div class="subsection"><h3>Sonstiges</h3>\${this._themeSelectorMarkup()}</div>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
