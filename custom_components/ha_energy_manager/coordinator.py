@@ -1,11 +1,12 @@
 """Read, validate, and normalize configured energy sensors."""
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import timedelta
-from homeassistant.util import dt as dt_util
 import logging
 import math
 
+from homeassistant.util import dt as dt_util
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -63,12 +64,15 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 continue
             value, unit = normalized
             result[key] = {"entity_id": entity_id, "value": value, "unit": unit, "quality": "valid", "message": "Wert erfolgreich eingelesen", "source_unit": source_unit}
+
         energy_readings = {
             key: result.get(key, {}).get("value")
             for key in (CONF_PV_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY)
         }
+        before = deepcopy(self.stored_data)
         update_daily_totals(self.stored_data, energy_readings, dt_util.now())
-        self.store.async_delay_save(lambda: self.stored_data, 5)
+        if self.stored_data != before:
+            self.store.async_delay_save(lambda: self.stored_data, 5)
         return result
 
     @callback
