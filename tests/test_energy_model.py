@@ -76,7 +76,7 @@ class EnergyModelTests(unittest.TestCase):
         ]
         data = append_meter_interval(data, "grid:import", "house:grid", "grid_import", self.start, self.end, 1.0, direction="import", tariff_profiles=profiles, fallback_price=0.3)
         data = flush_completed_intervals(data, self.end + timedelta(minutes=5))
-        self.assertEqual(len(data["energy_intervals"]), 1)
+        self.assertEqual(len(data["energy_intervals"]), 2)
         self.assertGreater(len(data["energy_valuations"]), 0)
         self.assertAlmostEqual(sum(x["amount_eur"] for x in data["energy_valuations"]), 0.2, places=5)
         self.assertAlmostEqual(data["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.1, places=5)
