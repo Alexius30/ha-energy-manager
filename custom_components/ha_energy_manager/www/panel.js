@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.9.4 */
+/* HA Energy Manager — panel shell, version 0.9.5b2 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -391,7 +391,8 @@ class HaEnergyManagerPanel extends HTMLElement {
         this._config.theme = event.target.value;
         this._applySelectedTheme();
       });
-      this.shadowRoot.querySelector("#close-settings")?.addEventListener("click", () => { this._settingsOpen = false; this._render(); });\n      this.shadowRoot.querySelectorAll("[data-settings-jump]").forEach((button) => button.addEventListener("click", () => {
+      this.shadowRoot.querySelector("#close-settings")?.addEventListener("click", () => { this._settingsOpen = false; this._render(); });
+      this.shadowRoot.querySelectorAll("[data-settings-jump]").forEach((button) => button.addEventListener("click", () => {
         this._settingsPage = button.dataset.settingsJump;
         ["settings-sensors", "settings-price", "settings-other"].forEach((id) => {
           const section = this.shadowRoot.querySelector("#" + id);
