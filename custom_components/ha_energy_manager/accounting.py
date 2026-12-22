@@ -29,6 +29,22 @@ def normalize_measurement(value: float, unit: str, kind: str) -> tuple[float, st
     return None
 
 
+
+def calculate_home_power(
+    pv_power_w: float,
+    grid_signed_w: float,
+    battery_signed_w: float = 0.0,
+) -> float | None:
+    """Calculate house load using signed grid and battery power.
+
+    Positive grid power means import; negative means export.
+    Positive battery power means discharge; negative means charging.
+    """
+    values = (pv_power_w, grid_signed_w, battery_signed_w)
+    if not all(math.isfinite(value) for value in values):
+        return None
+    return round(max(0.0, pv_power_w + grid_signed_w + battery_signed_w), 3)
+
 def meter_increment(previous: float | None, current: float) -> tuple[float | None, str]:
     """Return a safe increment from a cumulative meter reading."""
     if not math.isfinite(current) or current < 0:
