@@ -32,8 +32,7 @@ def _entity_options(hass, expected_unit: str) -> list[dict[str, str]]:
     """Return only sensor entities with the exact expected unit."""
     options = []
     for state in hass.states.async_all("sensor"):
-        unit = state.attributes.get("unit_of_measurement")
-        if unit != expected_unit:
+        if state.attributes.get("unit_of_measurement") != expected_unit:
             continue
         friendly_name = state.attributes.get("friendly_name", state.entity_id)
         options.append({
@@ -43,82 +42,84 @@ def _entity_options(hass, expected_unit: str) -> list[dict[str, str]]:
     return sorted(options, key=lambda item: item["label"].casefold())
 
 
-def _single_entity_selector(hass, unit: str) -> selector.SelectSelector:
-    return selector.SelectSelector(
-        selector.SelectSelectorConfig(options=_entity_options(hass, unit))
+def _single_entity_selector(hass, unit: str, current: str | None):
+    """Build a single selector and retain a default only if its unit matches."""
+    options = _entity_options(hass, unit)
+    allowed = {item["value"] for item in options}
+    default = current if current in allowed else None
+    selector_instance = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=options)
     )
+    return selector_instance, default
 
 
-def _multi_entity_selector(hass, unit: str) -> selector.SelectSelector:
-    return selector.SelectSelector(
-        selector.SelectSelectorConfig(
-            options=_entity_options(hass, unit),
-            multiple=True,
-        )
+def _multi_entity_selector(hass, unit: str, current: list[str]):
+    """Build a multi-selector and retain only valid existing selections."""
+    options = _entity_options(hass, unit)
+    allowed = {item["value"] for item in options}
+    defaults = [entity_id for entity_id in current if entity_id in allowed]
+    selector_instance = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=options, multiple=True)
     )
+    return selector_instance, defaults
 
 
 def _options_schema(current: dict, hass) -> vol.Schema:
-    """Build unit-filtered selectors and preserve current selections."""
+    """Build unit-filtered selectors and preserve valid current selections."""
     pv_power = current.get(CONF_PV_POWER_ENTITIES)
     if pv_power is None:
         legacy = current.get(CONF_PV_POWER)
         pv_power = [legacy] if legacy else []
+    elif isinstance(pv_power, str):
+        pv_power = [pv_power]
 
     pv_energy = current.get(CONF_PV_ENERGY_ENTITIES)
     if pv_energy is None:
         legacy = current.get(CONF_PV_ENERGY)
         pv_energy = [legacy] if legacy else []
+    elif isinstance(pv_energy, str):
+        pv_energy = [pv_energy]
 
     schema: dict = {
         vol.Required(
             CONF_NAME, default=current.get(CONF_NAME, "Mein Energiemanagement")
         ): str,
-        vol.Optional(
-            CONF_PV_POWER_ENTITIES, default=pv_power
-        ): _multi_entity_selector(hass, POWER_UNIT),
-        (
-            vol.Optional(CONF_GRID_POWER, default=current[CONF_GRID_POWER])
-            if current.get(CONF_GRID_POWER) else vol.Optional(CONF_GRID_POWER)
-        ): _single_entity_selector(hass, POWER_UNIT),
-        (
-            vol.Optional(CONF_BATTERY_POWER_ENTITY, default=current[CONF_BATTERY_POWER_ENTITY])
-            if current.get(CONF_BATTERY_POWER_ENTITY) else vol.Optional(CONF_BATTERY_POWER_ENTITY)
-        ): _single_entity_selector(hass, POWER_UNIT),
-        vol.Optional(
-            CONF_GRID_POWER_SIGN,
-            default=current.get(CONF_GRID_POWER_SIGN, "import_positive"),
-        ): selector.SelectSelector(
-            selector.SelectSelectorConfig(options=[
-                {"label": "Positiver Wert = Netzbezug", "value": "import_positive"},
-                {"label": "Positiver Wert = Einspeisung", "value": "export_positive"},
-            ])
-        ),
-        vol.Optional(
-            CONF_BATTERY_POWER_SIGN,
-            default=current.get(CONF_BATTERY_POWER_SIGN, "discharge_positive"),
-        ): selector.SelectSelector(
-            selector.SelectSelectorConfig(options=[
-                {"label": "Positiver Wert = Entladen", "value": "discharge_positive"},
-                {"label": "Positiver Wert = Laden", "value": "charge_positive"},
-            ])
-        ),
-        (
-            vol.Optional(CONF_BATTERY_SOC_ENTITY, default=current[CONF_BATTERY_SOC_ENTITY])
-            if current.get(CONF_BATTERY_SOC_ENTITY) else vol.Optional(CONF_BATTERY_SOC_ENTITY)
-        ): _single_entity_selector(hass, SOC_UNIT),
-        vol.Optional(
-            CONF_PV_ENERGY_ENTITIES, default=pv_energy
-        ): _multi_entity_selector(hass, ENERGY_UNIT),
-        (
-            vol.Optional(CONF_GRID_IMPORT_ENERGY, default=current[CONF_GRID_IMPORT_ENERGY])
-            if current.get(CONF_GRID_IMPORT_ENERGY) else vol.Optional(CONF_GRID_IMPORT_ENERGY)
-        ): _single_entity_selector(hass, ENERGY_UNIT),
-        (
-            vol.Optional(CONF_GRID_EXPORT_ENERGY, default=current[CONF_GRID_EXPORT_ENERGY])
-            if current.get(CONF_GRID_EXPORT_ENERGY) else vol.Optional(CONF_GRID_EXPORT_ENERGY)
-        ): _single_entity_selector(hass, ENERGY_UNIT),
     }
+
+    for field, unit in (
+        (CONF_GRID_POWER, POWER_UNIT),
+        (CONF_BATTERY_POWER_ENTITY, POWER_UNIT),
+        (CONF_BATTERY_SOC_ENTITY, SOC_UNIT),
+        (CONF_GRID_IMPORT_ENERGY, ENERGY_UNIT),
+        (CONF_GRID_EXPORT_ENERGY, ENERGY_UNIT),
+    ):
+        entity_selector, default = _single_entity_selector(
+            hass, unit, current.get(field)
+        )
+        key = vol.Optional(field, default=default) if default else vol.Optional(field)
+        schema[key] = entity_selector
+
+    for field, unit, selected in (
+        (CONF_PV_POWER_ENTITIES, POWER_UNIT, pv_power),
+        (CONF_PV_ENERGY_ENTITIES, ENERGY_UNIT, pv_energy),
+    ):
+        entity_selector, defaults = _multi_entity_selector(hass, unit, selected)
+        schema[vol.Optional(field, default=defaults)] = entity_selector
+
+    schema[vol.Optional(
+        CONF_GRID_POWER_SIGN,
+        default=current.get(CONF_GRID_POWER_SIGN, "import_positive"),
+    )] = selector.SelectSelector(selector.SelectSelectorConfig(options=[
+        {"label": "Positiver Wert = Netzbezug", "value": "import_positive"},
+        {"label": "Positiver Wert = Einspeisung", "value": "export_positive"},
+    ]))
+    schema[vol.Optional(
+        CONF_BATTERY_POWER_SIGN,
+        default=current.get(CONF_BATTERY_POWER_SIGN, "discharge_positive"),
+    )] = selector.SelectSelector(selector.SelectSelectorConfig(options=[
+        {"label": "Positiver Wert = Entladen", "value": "discharge_positive"},
+        {"label": "Positiver Wert = Laden", "value": "charge_positive"},
+    ]))
     return vol.Schema(schema)
 
 
@@ -149,18 +150,15 @@ class HaEnergyManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class HaEnergyManagerOptionsFlow(config_entries.OptionsFlow):
-    """Manage sensor selections.
+    """Manage sensor selections using the current Home Assistant API.
 
     Home Assistant injects the config entry into the OptionsFlow instance.
-    Do not override __init__: newer Home Assistant releases instantiate this
-    flow without positional arguments.
+    Do not override __init__: this flow is instantiated without arguments.
     """
 
     async def async_step_init(self, user_input: dict | None = None):
         """Manage sensor selections."""
         if user_input is not None:
-            # Empty optional selectors are omitted by the frontend. Explicitly
-            # retain an existing value unless the user selected a replacement.
             current = {**self.config_entry.data, **self.config_entry.options}
             merged = {**current, **user_input}
             for field in (CONF_PV_POWER_ENTITIES, CONF_PV_ENERGY_ENTITIES):
