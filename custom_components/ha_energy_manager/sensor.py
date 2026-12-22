@@ -1,6 +1,8 @@
 """Sensors for HA Energy Manager."""
 from __future__ import annotations
 
+import calendar
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -101,7 +103,10 @@ class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
         if self.key == "effective_price_eur_kwh":
             energy = float(record.get("grid_import_kwh", 0))
             cost = float(record.get("grid_import_cost_eur", 0))
-            return round(cost / energy, 6) if energy > 0 else None
+            price_config = self.coordinator.stored_data.get("app_config", {}).get("price", {})
+            monthly_fee = float(price_config.get("monthly_fee", 0))
+            fixed_daily = monthly_fee / calendar.monthrange(dt_util.now().year, dt_util.now().month)[1]
+            return round((cost + fixed_daily) / energy, 6) if energy > 0 else None
         return round(float(record.get(self.key, 0)), 6)
 
     @property
