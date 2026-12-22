@@ -1,0 +1,57 @@
+"""Tests for tariff profile resolution and interval cost allocation."""
+from datetime import datetime, timedelta, timezone
+import unittest
+
+from custom_components.ha_energy_manager.tariff_engine import (
+    calculate_interval_cost, profile_matches, resolve_price, validate_tariff_profile,
+)
+
+
+class TariffEngineTests(unittest.TestCase):
+    def profile(self, **overrides):
+        data = {
+            "id": "night", "name": "Nacht", "direction": "import",
+            "price_eur_kwh": 0.22, "weekdays": list(range(7)),
+            "start_time": "22:00", "end_time": "06:00",
+            "valid_from": "2026-01-01", "valid_to": None, "enabled": True,
+        }
+        data.update(overrides)
+        return validate_tariff_profile(data)
+
+    def test_overnight_profile_matches_both_sides_of_midnight(self):
+        profile = self.profile()
+        self.assertTrue(profile_matches(profile, datetime(2026, 12, 22, 23, 30), "import"))
+        self.assertTrue(profile_matches(profile, datetime(2026, 12, 23, 5, 30), "import"))
+        self.assertFalse(profile_matches(profile, datetime(2026, 12, 23, 12, 0), "import"))
+
+    def test_weekday_and_validity_are_respected(self):
+        profile = self.profile(weekdays=[0], valid_to="2026-12-21")
+        self.assertFalse(profile_matches(profile, datetime(2026, 12, 22, 23, 0), "import"))
+        self.assertFalse(profile_matches(profile, datetime(2026, 12, 21, 23, 0), "feed_in"))
+
+    def test_later_matching_profile_wins(self):
+        night = self.profile()
+        day = self.profile(id="day", name="Tag", price_eur_kwh=0.31, start_time="06:01", end_time="21:59")
+        moment = datetime(2026, 12, 22, 12, 0)
+        self.assertEqual(resolve_price([night, day], moment, "import")[0], 0.31)
+
+    def test_interval_cost_is_split_by_time_and_price(self):
+        profiles = [
+            self.profile(id="cheap", price_eur_kwh=0.20, start_time="00:00", end_time="00:29"),
+            self.profile(id="expensive", price_eur_kwh=0.40, start_time="00:30", end_time="23:59"),
+        ]
+        start = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        end = start + timedelta(hours=1)
+        result = calculate_interval_cost(start, end, 2.0, profiles, max_step_minutes=30)
+        self.assertAlmostEqual(result["cost_eur"], 0.60, places=5)
+        self.assertEqual(result["quality"], "estimated_time_weighted")
+        self.assertEqual(len(result["segments"]), 2)
+
+    def test_rejects_negative_or_nan_prices(self):
+        for price in (-1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                self.profile(price_eur_kwh=price)
+
+
+if __name__ == "__main__":
+    unittest.main()
