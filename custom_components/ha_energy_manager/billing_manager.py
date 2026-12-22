@@ -25,7 +25,14 @@ def calculate_period_cost(stored_data: dict[str, Any], start_date: str, end_date
         import_cost = float(finance.get("grid_import_cost_eur", 0))
         revenue = float(finance.get("feed_in_revenue_eur", 0))
         import_kwh = float(energy.get("grid_import_kwh", 0))
-        fixed_cost = round(float(monthly_fee), 2)
+        fixed_cost = 0.0
+        cursor = start
+        while cursor <= end:
+            next_month = date(cursor.year + (cursor.month == 12), 1 if cursor.month == 12 else cursor.month + 1, 1)
+            days_in_month = (next_month - date(cursor.year, cursor.month, 1)).days
+            fixed_cost += float(monthly_fee) / days_in_month
+            cursor = date.fromordinal(cursor.toordinal() + 1)
+        fixed_cost = round(fixed_cost, 2)
         return {
             "period_start": start_date, "period_end": end_date,
             "grid_import_cost_eur": round(import_cost, 2),
