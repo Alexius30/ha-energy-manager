@@ -190,6 +190,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_profiles=price_config.get("tariff_profiles", []),
                             fallback_price=import_fallback,
                             tariff_versions=candidate.get("tariff_versions", []),
+                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:import" and item.get("enabled", True) and item.get("valid_to") is None), None),
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
@@ -203,6 +204,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_profiles=price_config.get("tariff_profiles", []),
                             fallback_price=float(price_config.get("feedin_price", 0)),
                             tariff_versions=candidate.get("tariff_versions", []),
+                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:export" and item.get("enabled", True) and item.get("valid_to") is None), None),
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate feed-in revenue for invalid meter interval")
@@ -222,7 +224,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     interval_start = datetime.fromisoformat(previous_time)
                     if interval_start >= timestamp:
                         continue
-                    configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation"), None)
+                    configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation" and item.get("enabled", True) and item.get("valid_to") is None), None)
                     source_id = configured.get("source_id") if configured else "pv:" + source["entity_id"]
                     asset_id = configured.get("asset_id") if configured else "pv:unmapped"
                     interval = make_energy_interval(source_id, asset_id, "pv_generation", interval_start, timestamp, delta, quality="measured", provenance="home_assistant_cumulative_meter")
@@ -246,6 +248,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_versions=candidate.get("tariff_versions", []),
                             interval_quality="estimated", valuation_quality="estimated", provenance="pv_generation_minus_grid_export",
                             valuation_type="avoided_cost",
+                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "derived:pv_self_consumption" and item.get("enabled", True) and item.get("valid_to") is None), None),
                         )
 
             # Integrate household and battery power using trapezoidal samples.
@@ -262,6 +265,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     interval = integrate_power_interval(
                         sample_id, asset_id, flow_type, previous_time, timestamp,
                         previous_power, power_w,
+                        source_version_id=next((item.get("source_version_id") for item in nonlocal_candidate[0].get("energy_sources", []) if item.get("source_id") == sample_id and item.get("enabled", True) and item.get("valid_to") is None), None),
                     )
                 except (KeyError, TypeError, ValueError):
                     return
