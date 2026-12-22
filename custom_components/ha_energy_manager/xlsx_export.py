@@ -42,7 +42,6 @@ def _column_name(index: int) -> str:
 def _cell(parent, reference: str, value) -> None:
     cell = ET.SubElement(parent, f"{{{_MAIN}}}c", {"r": reference})
     if value is None:
-        ET.SubElement(cell, f"{{{_MAIN}}}c")
         return
     if isinstance(value, bool):
         cell.set("t", "b")
