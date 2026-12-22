@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 — 2026-12-22
+
+### Improved
+- Replaced automatic theme inheritance with an explicit theme selector listing Home Assistant themes, including custom themes; selection applies only to the Energy Manager.
+- Moved sensor and PV configuration to a dedicated management page with live sensor values and availability indicators.
+- Improved statistics legends with exact date range, units, entity IDs and per-series totals; chart bars and points expose exact timestamps and values on hover.
+- Added energy-flow distribution and derived PV self-consumption / solar-coverage indicators alongside energy and power charts.
+- Fixed Recorder timestamp parsing for ISO date-time values.
+
+
 ## 0.8.0 — 2026-12-22
 
 ### Added
