@@ -7,24 +7,37 @@ import logging
 import math
 
 from homeassistant.util import dt as dt_util
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import normalize_measurement, update_daily_totals
 from .const import (
-    CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
-    CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN,
+    CONF_BATTERY_POWER_ENTITY,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_SOC_ENTITY,
+    CONF_GRID_EXPORT_ENERGY,
+    CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_POWER,
+    CONF_GRID_POWER_SIGN,
+    CONF_HOME_POWER,
+    CONF_PV_ENERGY,
+    CONF_PV_ENERGY_ENTITIES,
+    CONF_PV_POWER,
+    CONF_PV_POWER_ENTITIES,
+    DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 SENSOR_DEFINITIONS = {
-    CONF_PV_POWER: {"label": "PV-Leistung", "kind": "power", "unit": "W", "device_class": "power", "state_class": "measurement"},
-    CONF_GRID_POWER: {"label": "Netzleistung", "kind": "power", "unit": "W", "device_class": "power", "state_class": "measurement"},
-    CONF_HOME_POWER: {"label": "Hausverbrauch", "kind": "power", "unit": "W", "device_class": "power", "state_class": "measurement"},
-    CONF_PV_ENERGY: {"label": "PV-Energie", "kind": "energy", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
-    CONF_GRID_IMPORT_ENERGY: {"label": "Netzbezug", "kind": "energy", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
-    CONF_GRID_EXPORT_ENERGY: {"label": "Netzeinspeisung", "kind": "energy", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
+    CONF_PV_POWER_ENTITIES: {"label": "PV-Gesamtleistung", "unit": "W", "device_class": "power", "state_class": "measurement"},
+    CONF_GRID_POWER: {"label": "Netzleistung", "unit": "W", "device_class": "power", "state_class": "measurement"},
+    CONF_BATTERY_POWER_ENTITY: {"label": "Speicherleistung", "unit": "W", "device_class": "power", "state_class": "measurement"},
+    CONF_HOME_POWER: {"label": "Hausverbrauch (berechnet)", "unit": "W", "device_class": "power", "state_class": "measurement"},
+    CONF_BATTERY_SOC_ENTITY: {"label": "Speicher-Ladezustand", "unit": "%", "device_class": "battery", "state_class": "measurement"},
+    CONF_PV_ENERGY_ENTITIES: {"label": "PV-Energie", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
+    CONF_GRID_IMPORT_ENERGY: {"label": "Netzbezug", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
+    CONF_GRID_EXPORT_ENERGY: {"label": "Netzeinspeisung", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
 }
 
 
@@ -36,38 +49,105 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
         self.store = store
         self.stored_data = stored_data
         self.entities = {**entry.data, **entry.options}
+        if CONF_PV_POWER_ENTITIES not in self.entities:
+            legacy = self.entities.get(CONF_PV_POWER)
+            self.entities[CONF_PV_POWER_ENTITIES] = [legacy] if legacy else []
+        if CONF_PV_ENERGY_ENTITIES not in self.entities:
+            legacy = self.entities.get(CONF_PV_ENERGY)
+            self.entities[CONF_PV_ENERGY_ENTITIES] = [legacy] if legacy else []
+        self.entities[CONF_PV_POWER_ENTITIES] = self._as_list(self.entities.get(CONF_PV_POWER_ENTITIES))
+        self.entities[CONF_PV_ENERGY_ENTITIES] = self._as_list(self.entities.get(CONF_PV_ENERGY_ENTITIES))
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(seconds=30))
 
-    async def _async_update_data(self) -> dict:
-        """Read current sensor states and return normalized values with quality."""
-        result: dict = {}
-        for key, definition in SENSOR_DEFINITIONS.items():
-            entity_id = self.entities.get(key)
-            if not entity_id:
-                result[key] = {"entity_id": None, "value": None, "unit": definition["unit"], "quality": "not_configured", "message": "Kein Sensor ausgewählt"}
-                continue
-            state = self.hass.states.get(entity_id)
-            if state is None or state.state in ("unknown", "unavailable"):
-                result[key] = {"entity_id": entity_id, "value": None, "unit": definition["unit"], "quality": "unavailable", "message": "Sensorwert ist nicht verfügbar"}
-                continue
-            try:
-                raw_value = float(state.state)
-            except (TypeError, ValueError):
-                raw_value = math.nan
-            source_unit = state.attributes.get("unit_of_measurement", "")
-            if not math.isfinite(raw_value):
-                result[key] = {"entity_id": entity_id, "value": None, "unit": definition["unit"], "quality": "invalid_value", "message": "Sensor liefert keinen gültigen Zahlenwert", "source_unit": source_unit}
-                continue
-            normalized = normalize_measurement(raw_value, source_unit, definition["kind"])
-            if normalized is None:
-                result[key] = {"entity_id": entity_id, "value": None, "unit": definition["unit"], "quality": "unsupported_unit", "message": f"Einheit '{source_unit or 'nicht angegeben'}' wird nicht unterstützt", "source_unit": source_unit}
-                continue
-            value, unit = normalized
-            result[key] = {"entity_id": entity_id, "value": value, "unit": unit, "quality": "valid", "message": "Wert erfolgreich eingelesen", "source_unit": source_unit}
+    @staticmethod
+    def _as_list(value) -> list[str]:
+        if not value:
+            return []
+        if isinstance(value, str):
+            return [value]
+        return [item for item in value if isinstance(item, str)]
 
+    def _read_one(self, entity_id: str | None, expected_unit: str) -> dict:
+        if not entity_id:
+            return {"entity_id": None, "value": None, "unit": expected_unit, "quality": "not_configured", "message": "Kein Sensor ausgewählt"}
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unknown", "unavailable"):
+            return {"entity_id": entity_id, "value": None, "unit": expected_unit, "quality": "unavailable", "message": "Sensorwert ist nicht verfügbar"}
+        source_unit = state.attributes.get("unit_of_measurement", "")
+        if source_unit != expected_unit:
+            return {"entity_id": entity_id, "value": None, "unit": expected_unit, "quality": "unsupported_unit", "message": f"Erwartet wird {expected_unit}, Sensor liefert {source_unit or 'keine Einheit'}", "source_unit": source_unit}
+        try:
+            raw_value = float(state.state)
+        except (TypeError, ValueError):
+            raw_value = math.nan
+        if not math.isfinite(raw_value):
+            return {"entity_id": entity_id, "value": None, "unit": expected_unit, "quality": "invalid_value", "message": "Sensor liefert keinen gültigen Zahlenwert", "source_unit": source_unit}
+        return {"entity_id": entity_id, "value": raw_value, "unit": expected_unit, "quality": "valid", "message": "Wert erfolgreich eingelesen", "source_unit": source_unit}
+
+    def _read_many(self, entity_ids: list[str], expected_unit: str) -> dict:
+        if not entity_ids:
+            return {"entity_id": [], "value": None, "unit": expected_unit, "quality": "not_configured", "message": "Kein Sensor ausgewählt"}
+        readings = [self._read_one(entity_id, expected_unit) for entity_id in entity_ids]
+        invalid = [item for item in readings if item["quality"] != "valid"]
+        if invalid:
+            return {
+                "entity_id": entity_ids, "value": None, "unit": expected_unit,
+                "quality": invalid[0]["quality"],
+                "message": "Nicht alle zugeordneten Sensoren liefern gültige Werte: " + "; ".join(item["message"] for item in invalid),
+                "sources": readings,
+            }
+        return {
+            "entity_id": entity_ids,
+            "value": round(sum(item["value"] for item in readings), 3),
+            "unit": expected_unit, "quality": "valid",
+            "message": f"{len(readings)} Sensor(en) erfolgreich summiert",
+            "sources": readings,
+        }
+
+    async def _async_update_data(self) -> dict:
+        """Read source entities and calculate the house load from the energy balance."""
+        result = {
+            CONF_PV_POWER_ENTITIES: self._read_many(self.entities.get(CONF_PV_POWER_ENTITIES, []), "W"),
+            CONF_GRID_POWER: self._read_one(self.entities.get(CONF_GRID_POWER), "W"),
+            CONF_BATTERY_POWER_ENTITY: self._read_one(self.entities.get(CONF_BATTERY_POWER_ENTITY), "W"),
+            CONF_BATTERY_SOC_ENTITY: self._read_one(self.entities.get(CONF_BATTERY_SOC_ENTITY), "%"),
+            CONF_PV_ENERGY_ENTITIES: self._read_many(self.entities.get(CONF_PV_ENERGY_ENTITIES, []), "kWh"),
+            CONF_GRID_IMPORT_ENERGY: self._read_one(self.entities.get(CONF_GRID_IMPORT_ENERGY), "kWh"),
+            CONF_GRID_EXPORT_ENERGY: self._read_one(self.entities.get(CONF_GRID_EXPORT_ENERGY), "kWh"),
+        }
+
+        pv = result[CONF_PV_POWER_ENTITIES]
+        grid = result[CONF_GRID_POWER]
+        battery = result[CONF_BATTERY_POWER_ENTITY]
+        battery_configured = bool(self.entities.get(CONF_BATTERY_POWER_ENTITY))
+        if pv["quality"] == "valid" and grid["quality"] == "valid" and (
+            not battery_configured or battery["quality"] == "valid"
+        ):
+            grid_value = grid["value"]
+            if self.entities.get(CONF_GRID_POWER_SIGN, "import_positive") == "export_positive":
+                grid_value = -grid_value
+            battery_value = battery["value"] if battery_configured else 0.0
+            if battery_configured and self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
+                battery_value = -battery_value
+            home_value = pv["value"] + grid_value + battery_value
+            result[CONF_HOME_POWER] = {
+                "entity_id": None, "value": round(max(0.0, home_value), 3),
+                "unit": "W", "quality": "valid",
+                "message": "Berechnet: PV + Netzleistung + Speicherleistung",
+                "calculation": "PV + grid_signed + battery_signed",
+            }
+        else:
+            result[CONF_HOME_POWER] = {
+                "entity_id": None, "value": None, "unit": "W",
+                "quality": "incomplete_sources",
+                "message": "Für den Hausverbrauch werden gültige PV- und Netzleistungssensoren benötigt; ein konfigurierter Speicher muss ebenfalls verfügbar sein.",
+            }
+
+        pv_energy = result[CONF_PV_ENERGY_ENTITIES]
         energy_readings = {
-            key: result.get(key, {}).get("value")
-            for key in (CONF_PV_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY)
+            CONF_PV_ENERGY: pv_energy.get("value") if pv_energy.get("quality") == "valid" else None,
+            CONF_GRID_IMPORT_ENERGY: result[CONF_GRID_IMPORT_ENERGY].get("value") if result[CONF_GRID_IMPORT_ENERGY].get("quality") == "valid" else None,
+            CONF_GRID_EXPORT_ENERGY: result[CONF_GRID_EXPORT_ENERGY].get("value") if result[CONF_GRID_EXPORT_ENERGY].get("quality") == "valid" else None,
         }
         before = deepcopy(self.stored_data)
         update_daily_totals(self.stored_data, energy_readings, dt_util.now())
@@ -75,10 +155,13 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             self.store.async_delay_save(lambda: self.stored_data, 5)
         return result
 
-    @callback
     def get_sensor(self, key: str) -> dict:
         """Return a normalized sensor result."""
         if self.data and key in self.data:
             return self.data[key]
         definition = SENSOR_DEFINITIONS[key]
-        return {"entity_id": self.entities.get(key), "value": None, "unit": definition["unit"], "quality": "pending", "message": "Erste Sensorabfrage läuft"}
+        return {
+            "entity_id": self.entities.get(key), "value": None,
+            "unit": definition["unit"], "quality": "pending",
+            "message": "Erste Sensorabfrage läuft",
+        }
