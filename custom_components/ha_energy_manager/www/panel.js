@@ -21,7 +21,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   set hass(value) {
     this._hass = value;
     if (!this._loading && !this._config) this._loadInitial();
-    else if (!this._settingsOpen || !this.shadowRoot.activeElement) this._render();
+    else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA"].includes(this.shadowRoot.activeElement.tagName)) this._render();
   }
 
   set panel(value) {
