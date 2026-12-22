@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.7.0 */
+/* HA Energy Manager — panel shell, version 0.8.0 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
