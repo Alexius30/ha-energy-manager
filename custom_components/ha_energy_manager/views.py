@@ -126,6 +126,25 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
     if not isinstance(theme, str) or not theme.strip() or len(theme) > 128 or any(ord(char) < 32 for char in theme) or not isinstance(period, str) or period not in PERIODS:
         raise web.HTTPBadRequest(text="Ungültiges Theme oder Zeitfilter.")
+    price = payload.get("price") or {}
+    if not isinstance(price, dict):
+        raise web.HTTPBadRequest(text="Ungültige Preisverwaltung.")
+    price_source = price.get("source", "manual")
+    if price_source not in {"manual", "ha_entity", "external"}:
+        raise web.HTTPBadRequest(text="Ungültige Preisquelle.")
+    clean_price = {}
+    for field in ("import_price", "feedin_price", "monthly_fee"):
+        try:
+            value = float(price.get(field, 0))
+        except (TypeError, ValueError):
+            raise web.HTTPBadRequest(text=f"Preisfeld '{field}' muss eine Zahl sein.")
+        if not 0 <= value <= (10000 if field == "monthly_fee" else 100):
+            raise web.HTTPBadRequest(text=f"Preisfeld '{field}' liegt außerhalb des erlaubten Bereichs.")
+        clean_price[field] = round(value, 6)
+    price_entity = price.get("price_entity") or None
+    if price_source == "ha_entity" and price_entity and not _entity_is_valid(hass, price_entity, "€/kWh"):
+        raise web.HTTPBadRequest(text="Der Preis-Sensor muss die Einheit €/kWh haben.")
+    clean_price.update({"source": price_source, "price_entity": price_entity})
     return {
         "display_name": name, "plants": clean_plants,
         "grid": {
@@ -139,7 +158,7 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
             "soc_entity": battery.get("soc_entity") or None,
             "power_sign": battery_sign,
         },
-        "theme": theme, "period": period,
+        "theme": theme, "period": period, "price": clean_price,
     }
 
 
