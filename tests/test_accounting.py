@@ -94,6 +94,22 @@ class DailyAggregationTests(unittest.TestCase):
         update_daily_totals(data, {"pv_energy_entity": -1}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
         self.assertEqual(data["meter_baselines"]["pv_energy_entity"]["value"], 100.0)
 
+    def test_daily_accounting_preserves_configuration_and_other_records(self):
+        from datetime import datetime, timezone
+        data = {
+            "app_config": {"display_name": "Hausenergie", "plants": [{"id": "roof"}]},
+            "tariff_history": [{"month": "2026-12", "price": 0.28}],
+            "feed_in_history": [{"month": "2026-12", "price": 0.08}],
+            "invoices": [{"id": "invoice-1", "total": 123.45}],
+            "daily_totals": {},
+            "meter_baselines": {},
+        }
+        update_daily_totals(data, {"grid_import_energy_entity": 100.0}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
+        self.assertEqual(data["app_config"]["display_name"], "Hausenergie")
+        self.assertEqual(data["tariff_history"], [{"month": "2026-12", "price": 0.28}])
+        self.assertEqual(data["feed_in_history"], [{"month": "2026-12", "price": 0.08}])
+        self.assertEqual(data["invoices"], [{"id": "invoice-1", "total": 123.45}])
+
     def test_multiple_pv_meters_keep_independent_baselines(self):
         from datetime import datetime, timezone
         data = {

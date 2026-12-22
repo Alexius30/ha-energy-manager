@@ -44,10 +44,11 @@ SENSOR_DEFINITIONS = {
 class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
     """Coordinator for normalized Home Assistant energy sensor data."""
 
-    def __init__(self, hass: HomeAssistant, entry, store, stored_data: dict) -> None:
+    def __init__(self, hass: HomeAssistant, entry, store, stored_data: dict, storage_lock) -> None:
         self.entry = entry
         self.store = store
         self.stored_data = stored_data
+        self.storage_lock = storage_lock
         self.entities = {**entry.data, **entry.options}
         if CONF_PV_POWER_ENTITIES not in self.entities:
             legacy = self.entities.get(CONF_PV_POWER)
@@ -153,10 +154,19 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
         for source in pv_energy.get("sources", []):
             if source.get("quality") == "valid":
                 energy_readings[f"pv_energy_entity:{source['entity_id']}"] = source["value"]
-        before = deepcopy(self.stored_data)
-        update_daily_totals(self.stored_data, energy_readings, dt_util.now())
-        if self.stored_data != before:
-            self.store.async_delay_save(lambda: self.stored_data, 5)
+        # Persist a private candidate under one lock. A failed disk write must
+        # never leave the in-memory store ahead of the durable copy.
+        async with self.storage_lock:
+            candidate = deepcopy(self.stored_data)
+            update_daily_totals(candidate, energy_readings, dt_util.now())
+            if candidate != self.stored_data:
+                try:
+                    await self.store.async_save(candidate)
+                except Exception:
+                    _LOGGER.exception("Unable to persist energy accounting data; keeping the previous durable state")
+                else:
+                    self.stored_data.clear()
+                    self.stored_data.update(candidate)
         return result
 
     def get_sensor(self, key: str) -> dict:

@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.7.0 */
+/* HA Energy Manager — panel shell, version 0.8.0 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -6,12 +6,15 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._hass = null;
     this._panel = null;
     this._config = null;
-    this._entities = [];
     this._storedPayload = null;
     this._settingsOpen = false;
     this._dataVisible = false;
     this._busy = false;
     this._loading = false;
+    this._loadAttempted = false;
+    this._statisticsPayload = null;
+    this._statisticsLoading = false;
+    this._statisticsRequestId = 0;
     const today = new Date();
     this._historyDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     this._customStart = this._historyDate;
@@ -21,8 +24,8 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   set hass(value) {
     this._hass = value;
-    if (!this._loading && !this._config) this._loadInitial();
-    else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA"].includes(this.shadowRoot.activeElement.tagName)) this._render();
+    if (!this._loading && !this._config && !this._loadAttempted) this._loadInitial();
+    else if (!this._settingsOpen && (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA", "HA-ENTITY-PICKER"].includes(this.shadowRoot.activeElement.tagName))) this._render();
   }
 
   set panel(value) {
@@ -59,16 +62,13 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (this._loading || !this._hass) return;
     this._loading = true;
     try {
-      const [configResponse, entitiesResponse] = await Promise.all([
-        this._api("/api/ha_energy_manager/config"),
-        this._api("/api/ha_energy_manager/entities")
-      ]);
+      this._loadAttempted = true;
+      const configResponse = await this._api("/api/ha_energy_manager/config");
       const configPayload = await configResponse.json();
-      const entitiesPayload = await entitiesResponse.json();
-      this._entities = entitiesPayload.entities || [];
       this._config = this._normalizeConfig(configPayload.config || {});
       this._render();
     } catch (error) {
+      this._loadAttempted = true;
       this._loadError = error.message;
       this._render();
     } finally {
@@ -96,7 +96,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         soc_entity: config.battery?.soc_entity || "",
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
-      theme: config.theme || "ha",
+      theme: "ha",
       period: config.period || "day"
     };
   }
@@ -156,17 +156,10 @@ class HaEnergyManagerPanel extends HTMLElement {
     </article>`;
   }
 
-  _entityOptions(unit, selected, label = "Nicht ausgewählt") {
-    const options = this._entities.filter((item) => item.unit === unit);
-    return `<option value="">${label}</option>` + options.map((item) =>
-      `<option value="${this._escape(item.entity_id)}" ${item.entity_id === selected ? "selected" : ""}>${this._escape(item.name)} · ${this._escape(item.entity_id)}</option>`
-    ).join("");
+  _field(label, field, unit, selected) {
+    const encodedUnit = JSON.stringify([unit]).replace(/"/g, "&quot;");
+    return '<div class="field"><ha-entity-picker data-field="' + field + '" label="' + this._escape(label) + '" include-domains=\'["sensor"]\' include-unit-of-measurement="' + encodedUnit + '" show-entity-id value="' + this._escape(selected || "") + '"></ha-entity-picker></div>';
   }
-
-  _field(label, field, unit, selected, extra = "") {
-    return `<label class="field"><span>${label}</span><select data-field="${field}" ${extra}>${this._entityOptions(unit, selected)}</select></label>`;
-  }
-
   _plantEditor(plant, index) {
     return `<article class="plant-edit">
       <div class="plant-head"><strong>PV-Anlage ${index + 1}</strong><button type="button" class="danger small" data-remove-plant="${index}">Entfernen</button></div>
@@ -202,15 +195,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Dashboard-Design</h3>
-        <label class="field"><span>Farbschema</span><select data-field="theme">
-          <option value="ha" ${c.theme === "ha" ? "selected" : ""}>Home Assistant (automatisch)</option>
-          <option value="dark" ${c.theme === "dark" ? "selected" : ""}>Dunkel</option>
-          <option value="light" ${c.theme === "light" ? "selected" : ""}>Hell</option>
-          <option value="blue" ${c.theme === "blue" ? "selected" : ""}>Blau</option>
-          <option value="green" ${c.theme === "green" ? "selected" : ""}>Grün</option>
-        </select></label>
-      </div>
+      <div class="subsection"><h3>Darstellung</h3><p class="hint">Das Dashboard übernimmt automatisch das aktuell in Home Assistant aktive Theme – einschließlich eigener Custom Themes.</p></div>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
@@ -249,6 +234,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
       <div class="history-summary"><article><span>PV-Erzeugung</span><strong>${this._format(totals.pv)} kWh</strong></article><article><span>Netzbezug</span><strong>${this._format(totals.import)} kWh</strong></article><article><span>Einspeisung</span><strong>${this._format(totals.export)} kWh</strong></article></div>
+      ${this._statisticsChartsMarkup()}
       <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Für diesen Zeitraum sind noch keine lokalen Tageswerte vorhanden.</td></tr>'}</tbody></table></div>
       <p class="hint">Diese Ansicht nutzt aktuell die lokal gespeicherten Tagesaggregate. Die InfluxDB-Historie wird bewusst erst in einer späteren Entwicklungsphase ergänzt.</p>
     </section>`;
@@ -258,12 +244,11 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     if (!this._config) {
       this.shadowRoot.innerHTML = `<main class="page"><section class="panel"><h2>HA Energy Manager</h2><p>${this._escape(this._loadError || "Konfiguration wird geladen …")}</p><button id="retry-load" type="button">Erneut versuchen</button></section></main>`;
-      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click", () => { this._loadError = ""; this._loadInitial(); });
+      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click", () => { this._loadError = ""; this._loadAttempted = false; this._loadInitial(); });
       return;
     }
     const m = this._powerMetrics();
     const available = [m.pv, m.grid, m.battery, m.home, m.soc, m.pvEnergy].filter((x) => !x.missing).length;
-    const theme = this._config.theme;
     const plants = m.plantMetrics.map((p) => `<article class="plant-card"><div class="plant-title">☀ ${this._escape(p.name)}</div><div class="plant-values"><div><span>Leistung</span><strong>${p.power.missing ? this._escape(p.power.value) : this._format(p.power.value) + " W"}</strong></div><div><span>Energiezähler</span><strong>${p.energy.missing ? this._escape(p.energy.value) : this._format(p.energy.value) + " kWh"}</strong></div></div></article>`).join("");
     this.shadowRoot.innerHTML = `
       <style>
@@ -275,7 +260,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         .hero{margin-bottom:22px}.status,.hint{color:var(--secondary-text-color);font-size:13px}.status{border:1px solid var(--divider-color);border-radius:99px;padding:8px 13px}
         .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--success-color,#43a047);margin-right:7px}
         .section-title{font-size:17px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
-        .metric,.panel,.plant-card{border:1px solid var(--divider-color);border-radius:16px;background:var(--card-background-color,var(--secondary-background-color));box-shadow:var(--ha-card-box-shadow,none)}
+        .metric,.panel,.plant-card{border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));border-radius:var(--ha-card-border-radius,16px);background:var(--ha-card-background,var(--card-background-color,var(--secondary-background-color)));box-shadow:var(--ha-card-box-shadow,none)}
         .metric{padding:17px;min-width:0}.metric-top{display:flex;gap:8px;align-items:center;color:var(--secondary-text-color);font-size:13px}.icon{color:var(--primary-color);font-size:18px}
         .value{font-size:clamp(21px,2.2vw,29px);font-weight:650;margin-top:16px;overflow-wrap:anywhere}.value small{font-size:12px;color:var(--secondary-text-color);font-weight:500}.entity{font-size:11px;color:var(--secondary-text-color);margin-top:7px;overflow-wrap:anywhere}.muted .value{font-size:14px;color:var(--secondary-text-color);font-weight:500}
         .panel{padding:19px;margin-top:18px}.plants{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}.plant-card{padding:15px}.plant-title{font-weight:650}.plant-values{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.plant-values span,.history-summary span{display:block;color:var(--secondary-text-color);font-size:12px}.plant-values strong{display:block;margin-top:5px;font-size:17px;overflow-wrap:anywhere}
@@ -285,14 +270,9 @@ class HaEnergyManagerPanel extends HTMLElement {
         .actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px}#save-status{font-size:13px;color:var(--secondary-text-color)}.empty{color:var(--secondary-text-color);font-size:13px}
         .filters{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.filters .field{min-width:190px}.history-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}.history-summary article{padding:13px;border-radius:11px;background:var(--secondary-background-color)}.history-summary strong{display:block;font-size:20px;margin-top:5px}
         .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--divider-color);white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:var(--secondary-text-color);font-weight:600}
-        .theme-dark{--primary-background-color:#111827;--card-background-color:#1f2937;--secondary-background-color:#172033;--primary-text-color:#f3f4f6;--secondary-text-color:#aab4c4;--divider-color:#374151}
-        .theme-light{--primary-background-color:#f5f7fa;--card-background-color:#fff;--secondary-background-color:#edf1f5;--primary-text-color:#1f2937;--secondary-text-color:#64748b;--divider-color:#dbe2ea}
-        .theme-blue{--primary-background-color:#101d31;--card-background-color:#192c46;--secondary-background-color:#14243a;--primary-text-color:#edf5ff;--secondary-text-color:#a9bfd8;--divider-color:#304762;--primary-color:#4b9be8}
-        .theme-green{--primary-background-color:#12221d;--card-background-color:#1b332a;--secondary-background-color:#172a23;--primary-text-color:#edf8f1;--secondary-text-color:#b1c9ba;--divider-color:#345344;--primary-color:#52ad78}
-        .theme-dark{--primary-color:#60a5fa}.theme-light{--primary-color:#2879c7}
         @media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:540px){.grid{grid-template-columns:1fr}.page{padding:14px}.history-summary{grid-template-columns:1fr}.plant-values{grid-template-columns:1fr 1fr}}
       </style>
-      <main class="page theme-${theme}">
+      <main class="page">
         <header class="hero"><div><div class="eyebrow">Dein Energie-Dashboard</div><h1>${this._escape(this._config.display_name)}</h1></div><div class="status"><span class="dot"></span> Integration geladen · ${available}/6 Messwerte verfügbar</div></header>
         <section><h2 class="section-title">Energie in Echtzeit</h2><div class="grid">
           ${this._card(m.pv,"☀")}${this._card(m.grid,"↔")}${this._card(m.battery,"▣")}${this._card(m.home,"⌂")}
@@ -324,28 +304,181 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._config.plants.splice(Number(button.dataset.removePlant), 1); this._render();
     }));
     this.shadowRoot.querySelectorAll("[data-field]").forEach((field) => {
-      const update = () => this._setField(field.dataset.field, field.value);
-      field.addEventListener(field.tagName === "INPUT" ? "input" : "change", update);
+      if (field.tagName === "HA-ENTITY-PICKER") {
+        field.addEventListener("value-changed", (event) => this._setField(field.dataset.field, event.detail?.value || ""));
+      } else {
+        const inputEvent = field.tagName === "INPUT" ? "input" : "change";
+        field.addEventListener(inputEvent, () => this._setField(field.dataset.field, field.value));
+      }
     });
     this.shadowRoot.querySelector("#save-config")?.addEventListener("click", () => this._saveConfig());
     this.shadowRoot.querySelector("#history-button")?.addEventListener("click", async () => {
       this._dataVisible = !this._dataVisible;
-      if (this._dataVisible && !this._storedPayload) await this._loadStoredData();
+      if (this._dataVisible) {
+        if (!this._storedPayload) await this._loadStoredData();
+        await this._loadStatistics();
+      }
       this._render();
     });
-    this.shadowRoot.querySelector("#period-select")?.addEventListener("change", (event) => {
-      this._config.period = event.target.value; this._saveConfig(true);
+    this.shadowRoot.querySelector("#period-select")?.addEventListener("change", async (event) => {
+      this._config.period = event.target.value;
+      await this._saveConfig(true);
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#history-date")?.addEventListener("change", (event) => {
-      this._historyDate = event.target.value; this._render();
+    this.shadowRoot.querySelector("#history-date")?.addEventListener("change", async (event) => {
+      this._historyDate = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#custom-start")?.addEventListener("change", (event) => {
-      this._customStart = event.target.value; this._render();
+    this.shadowRoot.querySelector("#custom-start")?.addEventListener("change", async (event) => {
+      this._customStart = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
-    this.shadowRoot.querySelector("#custom-end")?.addEventListener("change", (event) => {
-      this._customEnd = event.target.value; this._render();
+    this.shadowRoot.querySelector("#custom-end")?.addEventListener("change", async (event) => {
+      this._customEnd = event.target.value;
+      await this._loadStatistics();
+      this._render();
     });
     this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
+  }
+
+
+  _statisticsRange() {
+    const period = this._config.period;
+    let start, end;
+    if (period === "custom") {
+      start = new Date(this._customStart + "T00:00:00");
+      end = new Date(this._customEnd + "T00:00:00");
+      end.setDate(end.getDate() + 1);
+    } else if (period === "month") {
+      const parts = this._historyDate.split("-").map(Number);
+      start = new Date(parts[0], parts[1] - 1, 1);
+      end = new Date(parts[0], parts[1], 1);
+    } else if (period === "year") {
+      const year = Number(this._historyDate.slice(0, 4));
+      start = new Date(year, 0, 1);
+      end = new Date(year + 1, 0, 1);
+    } else {
+      start = new Date(this._historyDate + "T00:00:00");
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+    }
+    return { start, end };
+  }
+
+  async _loadStatistics() {
+    if (!this._hass?.callWS || !this._config) return;
+    const requestId = ++this._statisticsRequestId;
+    const energyIds = [...this._config.plants.map((p) => p.energy_entity), this._config.grid.import_energy_entity, this._config.grid.export_energy_entity].filter(Boolean);
+    const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity].filter(Boolean);
+    if (!energyIds.length && !powerIds.length) {
+      this._statisticsPayload = { energy: {}, power: {}, error: "Bitte zuerst Sensoren zuordnen." };
+      this._statisticsLoading = false;
+      return;
+    }
+    this._statisticsLoading = true;
+    this._render();
+    try {
+      const range = this._statisticsRange();
+      const start = range.start, end = range.end;
+      if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) throw new Error("Der ausgewählte Zeitraum ist ungültig.");
+      const days = (end - start) / 86400000;
+      const energyPeriod = this._config.period === "day" ? "hour" : this._config.period === "month" ? "day" : this._config.period === "year" ? "month" : days <= 7 ? "hour" : days <= 100 ? "day" : "month";
+      const recentWindow = end.getTime() >= Date.now() - 7 * 86400000;
+      const powerPeriod = days <= 7 && recentWindow ? "5minute" : days <= 31 ? "hour" : "day";
+      const energyPromise = energyIds.length ? this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [...new Set(energyIds)], period: energyPeriod, types: ["change"]
+      }) : Promise.resolve({});
+      const powerPromise = powerIds.length ? this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [...new Set(powerIds)], period: powerPeriod, types: ["mean"]
+      }) : Promise.resolve({});
+      const results = await Promise.all([energyPromise, powerPromise]);
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsPayload = { energy: results[0], power: results[1], error: "" };
+      }
+    } catch (error) {
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsPayload = { energy: {}, power: {}, error: error.message || "Statistiken konnten nicht geladen werden." };
+      }
+    } finally {
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsLoading = false;
+        this._render();
+      }
+    }
+  }
+
+  _chartMarkup(title, sourceMap, series, valueKey, unit, kind) {
+    const merged = new Map();
+    for (const item of series) {
+      for (const row of sourceMap?.[item.entity] || []) {
+        const value = Number(row[valueKey]);
+        if (!Number.isFinite(value)) continue;
+        const key = Number(row.start);
+        if (!merged.has(key)) merged.set(key, { start: key, values: {} });
+        merged.get(key).values[item.entity] = value;
+      }
+    }
+    const points = [...merged.values()].sort((a, b) => a.start - b.start);
+    if (!points.length) return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-empty">Für diese Sensoren sind keine Home-Assistant-Statistiken vorhanden. Prüfe unter Entwicklerwerkzeuge → Statistik, ob die Sensoren Langzeitstatistiken liefern.</div></section>';
+    const width = 820, height = 250, left = 48, right = 18, top = 16, bottom = 38;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const values = points.flatMap((p) => series.map((item) => p.values[item.entity]).filter(Number.isFinite));
+    const min = kind === "bar" ? 0 : Math.min(0, ...values);
+    const max = Math.max(1, ...values);
+    const y = (v) => top + (max - v) / (max - min || 1) * plotH;
+    const x = (i) => left + (points.length <= 1 ? plotW / 2 : i * plotW / (points.length - 1));
+    const colors = ["var(--energy-solar-color,var(--success-color,#43a047))", "var(--energy-grid-consumption-color,var(--warning-color,#d99b20))", "var(--energy-battery-out-color,var(--info-color,#3985c6))", "var(--primary-color)"];
+    let svg = "";
+    for (let i = 0; i < 5; i++) {
+      const value = max - (max - min) * i / 4, yy = top + plotH * i / 4;
+      svg += '<line x1="' + left + '" y1="' + yy + '" x2="' + (width - right) + '" y2="' + yy + '" stroke="var(--divider-color)"/><text x="' + (left - 8) + '" y="' + (yy + 4) + '" text-anchor="end" fill="var(--secondary-text-color)" font-size="10">' + this._format(value) + '</text>';
+    }
+    if (kind === "bar") {
+      const group = plotW / points.length;
+      const barWidth = Math.max(2, Math.min(18, group * .72 / Math.max(1, series.length)));
+      points.forEach((point, index) => series.forEach((item, seriesIndex) => {
+        const value = point.values[item.entity];
+        if (!Number.isFinite(value)) return;
+        const bx = x(index) - group * .36 + seriesIndex * barWidth, by = y(Math.max(0, value));
+        svg += '<rect x="' + bx + '" y="' + by + '" width="' + (barWidth - 1) + '" height="' + Math.max(1, top + plotH - by) + '" rx="2" fill="' + colors[seriesIndex % colors.length] + '"><title>' + this._escape(item.label) + ': ' + this._format(value) + ' ' + unit + '</title></rect>';
+      }));
+    } else {
+      series.forEach((item, seriesIndex) => {
+        const coords = points.map((point, index) => Number.isFinite(point.values[item.entity]) ? x(index) + "," + y(point.values[item.entity]) : null).filter(Boolean).join(" ");
+        svg += '<polyline points="' + coords + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+      });
+    }
+    const indexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    for (const i of indexes) {
+      const label = new Date(points[i].start).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit" });
+      svg += '<text x="' + x(i) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="10">' + label + '</text>';
+    }
+    const legend = series.map((item, i) => '<span class="legend-item"><i class="legend-dot" style="background:' + colors[i % colors.length] + '"></i>' + this._escape(item.label) + '</span>').join("");
+    return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div></section>';
+  }
+
+  _statisticsChartsMarkup() {
+    if (this._statisticsLoading) return '<div class="chart-empty">Home-Assistant-Statistiken werden geladen …</div>';
+    const data = this._statisticsPayload;
+    if (!data) return '<div class="chart-empty">Statistiken werden beim Öffnen der Historie geladen.</div>';
+    const energy = [
+      ...this._config.plants.filter((p) => p.energy_entity).map((p) => ({ entity: p.energy_entity, label: p.name })),
+      ...(this._config.grid.import_energy_entity ? [{ entity: this._config.grid.import_energy_entity, label: "Netzbezug" }] : []),
+      ...(this._config.grid.export_energy_entity ? [{ entity: this._config.grid.export_energy_entity, label: "Netzeinspeisung" }] : [])
+    ];
+    const power = [
+      ...this._config.plants.filter((p) => p.power_entity).map((p) => ({ entity: p.power_entity, label: p.name })),
+      ...(this._config.grid.power_entity ? [{ entity: this._config.grid.power_entity, label: "Netzleistung" }] : []),
+      ...(this._config.battery.power_entity ? [{ entity: this._config.battery.power_entity, label: "Speicherleistung" }] : [])
+    ];
+    return (data.error ? '<p class="chart-error">' + this._escape(data.error) + '</p>' : '') +
+      (energy.length ? this._chartMarkup("Energieverlauf", data.energy, energy, "change", "kWh", "bar") : '') +
+      (power.length ? this._chartMarkup("Leistungsverlauf", data.power, power, "mean", "W", "line") : '');
   }
 
   _setField(path, value) {
@@ -368,6 +501,10 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._saveMessage = silent ? "" : "Einstellungen gespeichert.";
       this._loadError = "";
       if (!silent) this._settingsOpen = true;
+      if (this._dataVisible && !silent) {
+        this._statisticsPayload = null;
+        await this._loadStatistics();
+      }
       this._render();
     } catch (error) {
       if (status) status.textContent = error.message || "Speichern fehlgeschlagen.";

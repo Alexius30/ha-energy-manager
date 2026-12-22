@@ -1,12 +1,35 @@
 # Changelog
 
+## 0.8.0 — 2026-12-22
+
+### Added
+- Home Assistant theme inheritance: the panel now uses the active HA theme and its CSS variables, including custom themes.
+- Home Assistant's native searchable entity picker for all sensor assignments, filtered by exact unit (W, kWh, %).
+- Recorder statistics charts for energy counters and live-power sensors, using Home Assistant short-term and long-term statistics.
+- Transactional, serialized storage writes; changed meter totals are persisted immediately instead of relying on a delayed save.
+- Storage integrity checks that stop setup instead of overwriting malformed or newer stored data.
+- A separate persistent snapshot of all existing user data before each integration-version upgrade; normal restarts do not overwrite that snapshot.
+
+### Changed
+- Removed the custom sensor-list endpoint and hand-built sensor dropdowns in favor of Home Assistant's own entity picker.
+- Removed the independent color-scheme selector; the dashboard now follows the active Home Assistant theme automatically.
+- Failed initial panel loading no longer triggers repeated API requests on every Home Assistant state update; retry is user-initiated.
+
+### Preserved
+- Existing 0.7.0 settings and daily records remain in the same Home Assistant Store key and storage version.
+- Existing 0.6.0 configuration migration remains in place.
+- InfluxDB 1.x remains deferred to a separate phase.
+
+### Notes
+- Statistics charts require source entities to have valid Home Assistant Recorder statistics. Sensors excluded from Recorder or lacking a supported state class cannot provide historical chart data.
+- The current daily accounting table remains available alongside Recorder-backed charts.
+
 ## 0.7.0 — 2026-12-22
 
 ### Added
 - In-panel management for named PV plants and their individual power and energy sensors.
 - In-panel assignment for grid power, import/export counters, battery power and state of charge.
 - Exact-unit filtering and server-side validation for W, kWh and % entities.
-- Dashboard theme choices: Home Assistant automatic, dark, light, blue and green.
 - Daily, monthly, yearly and custom date-range history filters.
 - Authenticated API endpoints for settings and eligible Home Assistant sensors.
 - Independent cumulative-meter baselines for each PV energy meter.

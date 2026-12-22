@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
-> **Version 0.7.0 — preview.** Automated Python, JavaScript, accounting, JSON, HACS and Home Assistant hassfest checks pass. Live testing on a Home Assistant instance is still required.
+> **Version 0.8.0 — preview.** Includes Home Assistant theme inheritance, native searchable entity selection, Recorder statistics charts and safer persistent storage. Automated checks and live Home Assistant testing are required before release.
 
 ## Installation via HACS
 
@@ -27,7 +27,7 @@ If the integration was already installed, update it through HACS and restart Hom
   - energy counters: `kWh`
   - battery state of charge: `%`
 
-The panel only lists compatible units and validates assignments again on the server.
+The Home Assistant native searchable entity picker filters by these exact units; the server validates every assignment again before saving.
 
 ## Current functionality
 
@@ -35,17 +35,17 @@ The panel only lists compatible units and validates assignments again on the ser
 - Grid power, import counter, export counter and configurable power sign.
 - Battery power, state of charge and configurable power sign.
 - Calculated instantaneous household power.
-- Dashboard theme selection: Home Assistant automatic, dark, light, blue or green.
-- Daily, monthly, yearly and custom date-range history filters.
-- Locally stored daily energy totals and authenticated Excel export.
+- Automatic inheritance of the active Home Assistant theme, including custom themes.
+- Daily, monthly, yearly and custom date-range filters with Recorder-backed energy and power charts.
+- Locally stored daily energy totals, authenticated Excel export and an automatic pre-upgrade data snapshot.
 - Existing 0.6.0 sensor assignments are migrated automatically.
 
 ## Historical data and InfluxDB
 
-The current history view uses locally stored daily aggregates. **InfluxDB is deliberately not connected in version 0.7.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
+Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.8.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
 ## Safety and scope
 
-Version 0.7.0 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
+Version 0.8.0 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.

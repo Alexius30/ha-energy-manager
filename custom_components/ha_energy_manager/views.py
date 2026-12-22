@@ -142,8 +142,17 @@ class EnergyConfigView(HomeAssistantView):
             raise web.HTTPBadRequest(text="Ungültiges JSON.")
         config = _validate_config(self.hass, payload)
         data = entry["stored_data"]
-        data["app_config"] = config
-        await entry["store"].async_save(data)
+        async with entry["storage_lock"]:
+            candidate = json.loads(json.dumps(data))
+            candidate["app_config"] = config
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(
+                    text="Konfiguration konnte nicht dauerhaft gespeichert werden. Die bisherige Konfiguration bleibt erhalten."
+                ) from err
+            data.clear()
+            data.update(candidate)
         coordinator = entry.get("coordinator")
         if coordinator:
             plants = config["plants"]
@@ -160,32 +169,6 @@ class EnergyConfigView(HomeAssistantView):
             })
             await coordinator.async_request_refresh()
         return self.json({"saved": True, "config": config})
-
-
-class EnergyEntitiesView(HomeAssistantView):
-    """List selectable HA sensor entities grouped by exact unit."""
-
-    url = "/api/ha_energy_manager/entities"
-    name = "api:ha_energy_manager:entities"
-    requires_auth = True
-
-    def __init__(self, hass: HomeAssistant) -> None:
-        self.hass = hass
-
-    async def get(self, request: web.Request) -> web.Response:
-        entities = []
-        for state in self.hass.states.async_all("sensor"):
-            unit = state.attributes.get("unit_of_measurement")
-            if unit not in {"W", "kWh", "%"}:
-                continue
-            entities.append({
-                "entity_id": state.entity_id,
-                "name": state.attributes.get("friendly_name", state.entity_id),
-                "unit": unit,
-                "state": state.state,
-            })
-        entities.sort(key=lambda item: (item["unit"], item["name"].casefold()))
-        return self.json({"entities": entities})
 
 
 class EnergyDataView(HomeAssistantView):
