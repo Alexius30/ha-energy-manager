@@ -145,10 +145,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
 
         pv_energy = result[CONF_PV_ENERGY_ENTITIES]
         energy_readings = {
-            CONF_PV_ENERGY: pv_energy.get("value") if pv_energy.get("quality") == "valid" else None,
             CONF_GRID_IMPORT_ENERGY: result[CONF_GRID_IMPORT_ENERGY].get("value") if result[CONF_GRID_IMPORT_ENERGY].get("quality") == "valid" else None,
             CONF_GRID_EXPORT_ENERGY: result[CONF_GRID_EXPORT_ENERGY].get("value") if result[CONF_GRID_EXPORT_ENERGY].get("quality") == "valid" else None,
         }
+        # Keep a separate baseline for each PV meter so one meter reset does
+        # not corrupt the delta of the other plants.
+        for source in pv_energy.get("sources", []):
+            if source.get("quality") == "valid":
+                energy_readings[f"pv_energy_entity:{source['entity_id']}"] = source["value"]
         before = deepcopy(self.stored_data)
         update_daily_totals(self.stored_data, energy_readings, dt_util.now())
         if self.stored_data != before:
