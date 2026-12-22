@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
+from .tariff_engine import validate_tariff_profile
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
@@ -145,6 +146,21 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
     if price_source == "ha_entity" and price_entity and not _entity_is_valid(hass, price_entity, "€/kWh"):
         raise web.HTTPBadRequest(text="Der Preis-Sensor muss die Einheit €/kWh haben.")
     clean_price.update({"source": price_source, "price_entity": price_entity})
+    tariff_profiles = price.get("tariff_profiles", [])
+    if not isinstance(tariff_profiles, list) or len(tariff_profiles) > 100:
+        raise web.HTTPBadRequest(text="Es sind höchstens 100 Tarifprofile erlaubt.")
+    clean_profiles = []
+    profile_ids = set()
+    for profile in tariff_profiles:
+        try:
+            clean_profile = validate_tariff_profile(profile)
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        if not clean_profile["id"] or clean_profile["id"] in profile_ids:
+            raise web.HTTPBadRequest(text="Jedes Tarifprofil benötigt eine eindeutige ID.")
+        profile_ids.add(clean_profile["id"])
+        clean_profiles.append(clean_profile)
+    clean_price["tariff_profiles"] = clean_profiles
     return {
         "display_name": name, "plants": clean_plants,
         "grid": {
