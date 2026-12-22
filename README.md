@@ -7,7 +7,7 @@ A custom Home Assistant energy-management integration with its own sidebar panel
 ## Goals
 
 - Run locally inside Home Assistant; no dependency on evcc.
-- Install and update through HACS as a custom integration repository.
+- Install and update through the built-in Home Assistant Marketplace as a custom integration repository.
 - Provide its own page in the Home Assistant sidebar.
 - Select Home Assistant energy and power entities through the UI.
 - Provide a custom dashboard with live energy flow, historical charts, and configurable views.
@@ -17,7 +17,7 @@ A custom Home Assistant energy-management integration with its own sidebar panel
 
 ## Target environment
 
-Home Assistant running as a virtual machine on Proxmox. Installation is intended to happen through HACS inside Home Assistant. No direct Proxmox, host OS, or Home Assistant base-system changes are part of the installation plan.
+Home Assistant 2026.12.2 running as a virtual machine on Proxmox. Installation is intended to happen through **Settings → Marketplace** as a custom integration. The Marketplace only reads public GitHub repositories, so the repository must be made public before it can be added. No direct Proxmox, host OS, or Home Assistant base-system changes are part of the installation plan.
 
 ## Current implementation
 
@@ -39,7 +39,7 @@ Home Assistant running as a virtual machine on Proxmox. Installation is intended
 3. **Tariffs and billing** — time-based tariff configuration, month-specific price snapshots, invoice and feed-in remuneration entries.
 4. **Dashboard refinement** — configurable cards/layouts, charts, and historical views.
 5. **Energy management** — configurable strategies and controls, added only after the monitoring/calculation base is reliable.
-6. **HACS installation and release** — repository metadata, versioned release, installation guide, test checklist, backups and migrations.
+6. **Marketplace installation and release** — public release repository, versioned release, installation guide, test checklist, backups and migrations.
 
 ## Important accounting principle
 
