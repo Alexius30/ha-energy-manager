@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, configurable energy sensors, persistent energy and tariff history, and later automation capabilities.
 
-> **Project status:** Early development. Sensor ingestion and unit normalization are implemented in source, but this build has not yet been installed or runtime-tested on Home Assistant. It is not a stable release.
+ > **Project status:** Preview build 0.5.0. Automated source checks and Home Assistant hassfest validation pass. It has not yet been installed or runtime-tested on a live Home Assistant instance; treat it as an early preview, not a stable release.
 
 ## Goals
 
@@ -21,16 +21,21 @@ Home Assistant 2026.12.2 running as a virtual machine on Proxmox. Installation i
 
 ## Current implementation
 
-### 0.3.0 — sensor data foundation
+### 0.5.0 — read-only monitoring preview
 
 - Custom integration and dedicated **Energiemanagement** sidebar panel.
 - UI configuration for six optional PV, grid, home-power, and energy source sensors.
-- 30-second data coordinator.
+- 30-second read-only data coordinator.
+- Private integration-owned JSON storage through Home Assistant Store.
+- Daily aggregation from cumulative energy meter differences; unchanged readings do not trigger repeat storage writes.
+- Authenticated data inspection endpoint and dashboard view of stored records and serialized JSON size.
+- Authenticated Excel export of the integration-owned data.
 - Power values normalized from W/kW to W.
 - Energy values normalized from Wh/kWh to kWh.
 - Explicit quality status for unavailable, invalid, and unsupported sensor values.
 - Normalized read-only HA sensor entities.
 - No device control, charging control, or tariff changes.
+- No writes to source entities or other integrations.
 
 ## Planned phases
 
