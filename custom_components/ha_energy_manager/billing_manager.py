@@ -3,6 +3,11 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+try:
+    from .energy_model import summarize_period
+except ImportError:
+    from energy_model import summarize_period
+
 
 def calculate_period_cost(stored_data: dict[str, Any], start_date: str, end_date: str, monthly_fee: float = 0.0) -> dict[str, Any]:
     """Sum daily tariff costs/revenues and prorate fixed monthly charges."""
@@ -13,6 +18,30 @@ def calculate_period_cost(stored_data: dict[str, Any], start_date: str, end_date
         raise ValueError("Rechnungszeitraum muss YYYY-MM-DD sein.") from None
     if end < start:
         raise ValueError("Rechnungsende liegt vor Rechnungsbeginn.")
+    if stored_data.get("energy_model_version", 0) >= 1:
+        report = summarize_period(stored_data, start_date, end_date)
+        energy = report["energy_kwh"]
+        finance = report["financial_eur"]
+        import_cost = float(finance.get("grid_import_cost_eur", 0))
+        revenue = float(finance.get("feed_in_revenue_eur", 0))
+        import_kwh = float(energy.get("grid_import_kwh", 0))
+        fixed_cost = round(float(monthly_fee), 2)
+        return {
+            "period_start": start_date, "period_end": end_date,
+            "grid_import_cost_eur": round(import_cost, 2),
+            "feed_in_revenue_eur": round(revenue, 2),
+            "avoided_grid_cost_eur": round(float(finance.get("avoided_grid_cost_eur", 0)), 2),
+            "fixed_cost_eur": fixed_cost,
+            "calculated_total_eur": round(import_cost - revenue + fixed_cost, 2),
+            "grid_import_kwh": round(import_kwh, 3),
+            "grid_export_kwh": round(float(energy.get("grid_export_kwh", 0)), 3),
+            "pv_generation_kwh": round(float(energy.get("pv_generation_kwh", 0)), 3),
+            "pv_self_consumption_kwh": round(float(energy.get("pv_self_consumption_kwh", 0)), 3),
+            "home_consumption_kwh": round(float(energy.get("home_consumption_kwh", 0)), 3),
+            "effective_price_eur_kwh": round((import_cost + fixed_cost) / import_kwh, 6) if import_kwh > 0 else None,
+            "quality_flags": report["quality_flags"],
+            "energy_model_version": stored_data.get("energy_model_version"),
+        }
     daily = stored_data.get("daily_costs", {})
     import_cost = 0.0
     revenue = 0.0
