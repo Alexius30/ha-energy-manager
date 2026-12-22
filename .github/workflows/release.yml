@@ -1,0 +1,75 @@
+name: Publish Marketplace version
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read and validate integration version
+        id: version
+        run: |
+          VERSION="$(python -c 'import json; print(json.load(open("custom_components/ha_energy_manager/manifest.json"))["version"])')"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([ab][0-9]+|rc[0-9]+)?$ ]]; then
+            echo "Invalid Marketplace version in manifest: $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Manifest version: $VERSION"
+
+      - name: Compare with published releases
+        id: compare
+        env:
+          GH_TOKEN: \${{ github.token }}
+          VERSION: \${{ steps.version.outputs.version }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isPrerelease > releases.json
+          python - <<'PY'
+          import json, os, sys
+          from packaging.version import Version
+
+          current = Version(os.environ["VERSION"].removeprefix("v"))
+          releases = json.load(open("releases.json", encoding="utf-8"))
+          published = []
+          for release in releases:
+              tag = release["tagName"].removeprefix("v")
+              try:
+                  published.append(Version(tag))
+              except Exception:
+                  print(f"Skipping non-version release tag: {release['tagName']}")
+          if current in published:
+              print(f"{current} is already published; no release needed.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("publish=false\n")
+              sys.exit(0)
+          if published and current <= max(published):
+              print(f"Manifest version {current} must be greater than latest release {max(published)}.")
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("publish=true\n")
+          print(f"Will publish {current}.")
+          PY
+
+      - name: Create GitHub release for HACS / Marketplace
+        if: steps.compare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: \${{ github.token }}
+          VERSION: \${{ steps.version.outputs.version }}
+        run: |
+          ARGS=("$VERSION" --target "$GITHUB_SHA" --title "HA Energy Manager $VERSION" --generate-notes)
+          if [[ "$VERSION" =~ (a[0-9]+|b[0-9]+|rc[0-9]+)$ ]]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "\${ARGS[@]}" --repo "$GITHUB_REPOSITORY"
