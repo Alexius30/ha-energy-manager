@@ -1,0 +1,129 @@
+/* HA Energy Manager — first panel shell, version 0.2.0 */
+class HaEnergyManagerPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._hass = null;
+    this._panel = null;
+    this._narrow = false;
+  }
+
+  set hass(value) {
+    this._hass = value;
+    this._render();
+  }
+
+  set panel(value) {
+    this._panel = value;
+    this._render();
+  }
+
+  set narrow(value) {
+    this._narrow = value;
+    this._render();
+  }
+
+  _escape(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+  }
+
+  _sensor(entityId, label, unitFallback = "") {
+    if (!entityId) {
+      return { label, value: "Noch nicht konfiguriert", unit: "", missing: true };
+    }
+    const state = this._hass?.states?.[entityId];
+    if (!state) {
+      return { label, value: "Sensor nicht verfügbar", unit: "", missing: true };
+    }
+    const value = state.state === "unknown" || state.state === "unavailable"
+      ? "Nicht verfügbar"
+      : state.state;
+    return {
+      label,
+      value,
+      unit: state.attributes?.unit_of_measurement || unitFallback,
+      entity: entityId,
+      missing: false
+    };
+  }
+
+  _card(item, icon) {
+    return `
+      <article class="metric ${item.missing ? "muted" : ""}">
+        <div class="metric-top"><span class="icon">${icon}</span><span>${this._escape(item.label)}</span></div>
+        <div class="value">${this._escape(item.value)} <small>${this._escape(item.unit)}</small></div>
+        ${item.entity ? `<div class="entity">${this._escape(item.entity)}</div>` : ""}
+      </article>`;
+  }
+
+  _render() {
+    if (!this.shadowRoot || !this._hass || !this._panel) return;
+    const config = this._panel.config || {};
+    const entities = config.entities || {};
+    const cards = [
+      this._sensor(entities.pv_power_entity, "PV-Leistung", "W"),
+      this._sensor(entities.grid_power_entity, "Netzleistung", "W"),
+      this._sensor(entities.home_power_entity, "Hausverbrauch", "W"),
+      this._sensor(entities.pv_energy_entity, "PV-Energie heute", "kWh"),
+      this._sensor(entities.grid_import_energy_entity, "Netzbezug", "kWh"),
+      this._sensor(entities.grid_export_energy_entity, "Netzeinspeisung", "kWh")
+    ];
+    const configured = cards.filter((item) => !item.missing).length;
+    const title = this._escape(config.display_name || "HA Energy Manager");
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display:block; min-height:100%; color:var(--primary-text-color); background:var(--primary-background-color); }
+        * { box-sizing:border-box; }
+        .page { max-width:1440px; margin:0 auto; padding:clamp(18px,3vw,34px); }
+        .hero { display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:26px; }
+        .eyebrow { color:var(--secondary-text-color); font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+        h1 { margin:5px 0 0; font-size:clamp(26px,3vw,36px); font-weight:650; letter-spacing:-.03em; }
+        .status { display:flex; align-items:center; gap:9px; border:1px solid var(--divider-color); border-radius:999px; padding:9px 14px; color:var(--secondary-text-color); font-size:13px; }
+        .dot { width:8px; height:8px; border-radius:50%; background:var(--success-color,#43a047); }
+        .section-title { margin:0 0 13px; font-size:17px; font-weight:600; }
+        .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+        .metric { min-width:0; border:1px solid var(--divider-color); border-radius:16px; padding:18px; background:var(--card-background-color,var(--secondary-background-color)); box-shadow:var(--ha-card-box-shadow,none); }
+        .metric-top { display:flex; align-items:center; gap:9px; color:var(--secondary-text-color); font-size:13px; }
+        .icon { color:var(--primary-color); font-size:18px; }
+        .value { margin-top:17px; font-size:clamp(21px,2.4vw,30px); font-weight:650; letter-spacing:-.03em; overflow-wrap:anywhere; }
+        .value small { color:var(--secondary-text-color); font-size:13px; font-weight:500; letter-spacing:0; }
+        .entity { margin-top:9px; color:var(--secondary-text-color); font-size:11px; overflow-wrap:anywhere; }
+        .muted .value { color:var(--secondary-text-color); font-size:15px; font-weight:500; letter-spacing:0; }
+        .notice { margin-top:24px; padding:18px 20px; border:1px solid var(--divider-color); border-radius:16px; background:var(--secondary-background-color); }
+        .notice h2 { margin:0 0 7px; font-size:15px; }
+        .notice p { margin:0; color:var(--secondary-text-color); font-size:13px; line-height:1.55; }
+        .footer { margin-top:22px; color:var(--secondary-text-color); font-size:12px; }
+        @media(max-width:850px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:520px) { .page { padding:16px; } .grid { grid-template-columns:1fr; } .metric { padding:16px; } }
+      </style>
+      <main class="page">
+        <header class="hero">
+          <div><div class="eyebrow">Dein Energie-Dashboard</div><h1>${title}</h1></div>
+          <div class="status"><span class="dot"></span> Integration geladen · ${configured}/6 Sensoren verbunden</div>
+        </header>
+        <section>
+          <h2 class="section-title">Energie in Echtzeit</h2>
+          <div class="grid">
+            ${this._card(cards[0], "☀")}
+            ${this._card(cards[1], "↔")}
+            ${this._card(cards[2], "⌂")}
+            ${this._card(cards[3], "▤")}
+            ${this._card(cards[4], "↓")}
+            ${this._card(cards[5], "↑")}
+          </div>
+        </section>
+        <section class="notice">
+          <h2>Grundversion ist aktiv</h2>
+          <p>Die Oberfläche ist eingerichtet und liest die ausgewählten Home-Assistant-Sensoren direkt aus. Als Nächstes folgen die korrekte Energiefluss-Berechnung, Tages- und Monatswerte, Tarifverwaltung und Kostenhistorie. In dieser Version werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
+        </section>
+        <div class="footer">HA Energy Manager 0.2.0 · Datenquelle: Home Assistant</div>
+      </main>`;
+  }
+}
+
+if (!customElements.get("ha-energy-manager-panel")) {
+  customElements.define("ha-energy-manager-panel", HaEnergyManagerPanel);
+}
