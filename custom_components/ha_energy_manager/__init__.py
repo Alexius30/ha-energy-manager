@@ -35,7 +35,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}")
+    store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}", atomic_writes=True)
     store_file_exists = await hass.async_add_executor_job(Path(store.path).exists)
     try:
         stored_data = await store.async_load()
@@ -100,7 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Before code-version changes, keep a separate durable snapshot of all
     # user-entered records. Never replace this snapshot during ordinary restarts.
     if not is_new_store and stored_data.get("integration_version") != PANEL_VERSION:
-        backup_store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_backup_{entry.entry_id}")
+        backup_store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_backup_{entry.entry_id}", atomic_writes=True)
         try:
             await backup_store.async_save({
                 "source_version": stored_data.get("integration_version"),
