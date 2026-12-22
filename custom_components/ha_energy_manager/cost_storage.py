@@ -4,7 +4,7 @@ from datetime import datetime
 from copy import deepcopy
 from typing import Any
 
-from .tariff_engine import calculate_interval_cost
+try:\n    from .tariff_engine import calculate_interval_cost\nexcept ImportError:  # standalone pure-helper tests\n    from tariff_engine import calculate_interval_cost
 
 
 def append_cost_interval(
