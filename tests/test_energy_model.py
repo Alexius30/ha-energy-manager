@@ -164,6 +164,27 @@ class EnergyModelTests(unittest.TestCase):
         data = ensure_closed_period_snapshots(data, date(2026, 12, 2), self.end + timedelta(days=1))
         self.assertEqual(len([item for item in data["billing_periods"] if item["period_id"] == "month:2026-11"]), 1)
 
+    def test_source_assignment_changes_create_a_new_version(self):
+        first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        second = first + timedelta(days=1)
+        original = {
+            "plants": [{"id": "roof", "name": "Dach", "power_entity": "sensor.pv_power", "energy_entity": "sensor.pv_energy"}],
+            "grid": {}, "battery": {},
+        }
+        changed = {
+            "plants": [{"id": "roof", "name": "Dach", "power_entity": "sensor.pv_power", "energy_entity": "sensor.pv_energy_new"}],
+            "grid": {}, "battery": {},
+        }
+        data = sync_energy_sources({}, original, first)
+        old_version = next(item for item in data["energy_sources"] if item["role"] == "pv_generation")
+        data = sync_energy_sources(data, changed, second)
+        versions = [item for item in data["energy_sources"] if item["source_id"] == old_version["source_id"]]
+        self.assertEqual(len(versions), 2)
+        self.assertNotEqual(versions[0]["source_version_id"], versions[1]["source_version_id"])
+        self.assertEqual(sum(1 for item in versions if item["enabled"]), 1)
+        retired = next(item for item in versions if not item["enabled"])
+        self.assertEqual(retired["valid_to"], second.isoformat())
+
     def test_tariff_versions_are_immutable_and_idempotent(self):
         data = ensure_energy_schema({})
         price = {"import_price": 0.28, "feedin_price": 0.08, "source": "manual", "tariff_profiles": []}
