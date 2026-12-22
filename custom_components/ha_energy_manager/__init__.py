@@ -1,16 +1,40 @@
 """HA Energy Manager integration."""
 from __future__ import annotations
 
+from pathlib import Path
+
+from homeassistant.components import frontend
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, PLATFORMS, STORAGE_VERSION
+from .const import (
+    CONF_GRID_EXPORT_ENERGY,
+    CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_POWER,
+    CONF_HOME_POWER,
+    CONF_PV_ENERGY,
+    CONF_PV_POWER,
+    DOMAIN,
+    PLATFORMS,
+    STORAGE_VERSION,
+)
+
+PANEL_PATH = "energy-manager"
+PANEL_COMPONENT = "ha-energy-manager-panel"
+PANEL_VERSION = "0.2.0"
+STATIC_URL = f"/{DOMAIN}"
+STATIC_DIR = Path(__file__).parent / "www"
+PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the integration domain."""
+    """Set up static frontend files."""
     hass.data.setdefault(DOMAIN, {})
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC_URL, str(STATIC_DIR), False)]
+    )
     return True
 
 
@@ -33,9 +57,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "store": store,
         "stored_data": stored_data,
     }
+
+    _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
+
+
+def _register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register the dedicated sidebar panel."""
+    settings = {**entry.data, **entry.options}
+    entities = {
+        CONF_PV_POWER: settings.get(CONF_PV_POWER),
+        CONF_GRID_POWER: settings.get(CONF_GRID_POWER),
+        CONF_HOME_POWER: settings.get(CONF_HOME_POWER),
+        CONF_PV_ENERGY: settings.get(CONF_PV_ENERGY),
+        CONF_GRID_IMPORT_ENERGY: settings.get(CONF_GRID_IMPORT_ENERGY),
+        CONF_GRID_EXPORT_ENERGY: settings.get(CONF_GRID_EXPORT_ENERGY),
+    }
+    frontend.async_register_built_in_panel(
+        hass,
+        component_name="custom",
+        frontend_url_path=PANEL_PATH,
+        sidebar_title="Energiemanagement",
+        sidebar_icon="mdi:home-lightning-bolt",
+        require_admin=False,
+        config={
+            "_panel_custom": {
+                "name": PANEL_COMPONENT,
+                "embed_iframe": False,
+                "trust_external": False,
+                "module_url": PANEL_MODULE_URL,
+                "handle_safe_area": False,
+            },
+            "entities": entities,
+            "display_name": settings.get("name", entry.title),
+        },
+    )
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -48,4 +106,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
     return unload_ok
