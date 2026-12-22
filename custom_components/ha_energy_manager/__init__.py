@@ -42,6 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady(f"Datenspeicher konnte nicht sicher gelesen werden: {err}") from err
     if stored_data is not None and not isinstance(stored_data, dict):
         raise ConfigEntryNotReady("Der vorhandene Datenspeicher hat ein ungültiges Format. Er wird nicht überschrieben.")
+    is_new_store = stored_data is None
     if stored_data is None:
         stored_data = {
             "schema_version": STORAGE_VERSION, "created_at": None,
@@ -71,7 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Before code-version changes, keep a separate durable snapshot of all
     # user-entered records. Never replace this snapshot during ordinary restarts.
-    if stored_data.get("integration_version") != PANEL_VERSION and stored_data.get("integration_version") is not None:
+    if not is_new_store and stored_data.get("integration_version") != PANEL_VERSION:
         backup_store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_backup_{entry.entry_id}")
         try:
             await backup_store.async_save({
