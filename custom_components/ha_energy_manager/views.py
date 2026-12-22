@@ -11,6 +11,8 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
+from .tariff_engine import validate_tariff_profile
+from .billing_manager import calculate_period_cost, create_invoice_record
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
@@ -126,6 +128,40 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
     if not isinstance(theme, str) or not theme.strip() or len(theme) > 128 or any(ord(char) < 32 for char in theme) or not isinstance(period, str) or period not in PERIODS:
         raise web.HTTPBadRequest(text="Ungültiges Theme oder Zeitfilter.")
+    price = payload.get("price") or {}
+    if not isinstance(price, dict):
+        raise web.HTTPBadRequest(text="Ungültige Preisverwaltung.")
+    price_source = price.get("source", "manual")
+    if price_source not in {"manual", "ha_entity", "external"}:
+        raise web.HTTPBadRequest(text="Ungültige Preisquelle.")
+    clean_price = {}
+    for field in ("import_price", "feedin_price", "monthly_fee"):
+        try:
+            value = float(price.get(field, 0))
+        except (TypeError, ValueError):
+            raise web.HTTPBadRequest(text=f"Preisfeld '{field}' muss eine Zahl sein.")
+        if not 0 <= value <= (10000 if field == "monthly_fee" else 100):
+            raise web.HTTPBadRequest(text=f"Preisfeld '{field}' liegt außerhalb des erlaubten Bereichs.")
+        clean_price[field] = round(value, 6)
+    price_entity = price.get("price_entity") or None
+    if price_source == "ha_entity" and price_entity and not _entity_is_valid(hass, price_entity, "€/kWh"):
+        raise web.HTTPBadRequest(text="Der Preis-Sensor muss die Einheit €/kWh haben.")
+    clean_price.update({"source": price_source, "price_entity": price_entity})
+    tariff_profiles = price.get("tariff_profiles", [])
+    if not isinstance(tariff_profiles, list) or len(tariff_profiles) > 100:
+        raise web.HTTPBadRequest(text="Es sind höchstens 100 Tarifprofile erlaubt.")
+    clean_profiles = []
+    profile_ids = set()
+    for profile in tariff_profiles:
+        try:
+            clean_profile = validate_tariff_profile(profile)
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        if not clean_profile["id"] or clean_profile["id"] in profile_ids:
+            raise web.HTTPBadRequest(text="Jedes Tarifprofil benötigt eine eindeutige ID.")
+        profile_ids.add(clean_profile["id"])
+        clean_profiles.append(clean_profile)
+    clean_price["tariff_profiles"] = clean_profiles
     return {
         "display_name": name, "plants": clean_plants,
         "grid": {
@@ -139,7 +175,7 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
             "soc_entity": battery.get("soc_entity") or None,
             "power_sign": battery_sign,
         },
-        "theme": theme, "period": period,
+        "theme": theme, "period": period, "price": clean_price,
     }
 
 
@@ -214,6 +250,56 @@ class EnergyDataView(HomeAssistantView):
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
         data = entry["stored_data"]
         return self.json({"summary": _data_summary(data), "data": data})
+
+
+class EnergyInvoiceView(HomeAssistantView):
+    """Authenticated invoice reconciliation endpoint."""
+    url = "/api/ha_energy_manager/invoices"
+    name = "api:ha_energy_manager:invoices"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        return self.json({"invoices": entry["stored_data"].get("invoices", [])})
+
+    async def post(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        try:
+            payload = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            raise web.HTTPBadRequest(text="Ungültiges JSON.")
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text="Rechnung muss ein Objekt sein.")
+        start = payload.get("period_start")
+        end = payload.get("period_end")
+        app_config = entry["stored_data"].get("app_config", {})
+        monthly_fee = float(app_config.get("price", {}).get("monthly_fee", 0))
+        try:
+            calculation = calculate_period_cost(entry["stored_data"], start, end, monthly_fee)
+            invoice = create_invoice_record(payload, calculation)
+        except (TypeError, ValueError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        data = entry["stored_data"]
+        async with entry["storage_lock"]:
+            candidate = json.loads(json.dumps(data))
+            invoices = candidate.setdefault("invoices", [])
+            if any(item.get("id") == invoice["id"] for item in invoices):
+                raise web.HTTPConflict(text="Diese Rechnungs-ID ist bereits gespeichert.")
+            invoices.append(invoice)
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(text="Rechnungsabgleich konnte nicht gespeichert werden.") from err
+            data.clear()
+            data.update(candidate)
+        return self.json({"saved": True, "invoice": invoice})
 
 
 class EnergyExportView(HomeAssistantView):

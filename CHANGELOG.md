@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.9.3 — 2026-12-22
+
+### Added
+- Settings navigation groups Sensorverwaltung, Preisverwaltung, and Sonstiges.
+- Universal tariff profile validation and editable JSON profile configuration (import/feed-in, price, weekdays, time windows, validity dates, enabled flag).
+- Optional live Home Assistant price entity (€/kWh) used as the manual base-price fallback.
+- Effective average import price sensor includes a pro-rata daily share of the monthly base fee.
+- Pure tariff engine supports overnight windows, profile precedence, validity filtering, and time-weighted cost segmentation.
+- Coordinator now writes independent cumulative-meter cost/revenue intervals to the durable ledger, including daily totals split over date boundaries.
+- New daily sensors for grid import costs, feed-in revenue, net energy cost, and effective average import price.
+- Invoice reconciliation API stores actual-versus-calculated invoice differences and calculation details without rewriting past interval data; fixed monthly fees are prorated over the invoice period.
+- Store schema extended with cost intervals and daily cost totals, with validation for existing data.
+- Added tariff and cost-storage unit tests.
+
+### Accuracy note
+- Cumulative meter deltas crossing a tariff change are time-weighted estimates, not exact interval metering. Cost records are flagged `estimated_time_weighted`.
+
+
+## 0.9.2 — 2026-12-22
+
+### Added
+- Split Energy Manager settings into Sensorverwaltung, Preisverwaltung, and Sonstiges sections.
+- Added persistent price configuration for manual pricing, an optional Home Assistant price sensor, total grid-import price per kWh, feed-in remuneration, and monthly base fee.
+- Validate price source and numeric price fields server-side; price sensor must report €/kWh.
+- Added initial price-management requirements and implementation roadmap in `docs/PRICE_MANAGEMENT.md`.
+
+### Notes
+- This is the first settings/configuration step only. Time-based tariff schedules, interval cost accounting, cost sensors, and invoice reconciliation are not yet implemented.
+
+
 ## 0.9.1 — 2026-12-22
 
 ### Fixed

@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.9.1 */
+/* HA Energy Manager — panel shell, version 0.9.3 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -97,7 +97,8 @@ class HaEnergyManagerPanel extends HTMLElement {
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
       theme: config.theme === "ha" ? "default" : (config.theme || "default"),
-      period: config.period || "day"
+      period: config.period || "day",
+      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), monthly_fee: Number(config.price?.monthly_fee ?? 0), price_entity: config.price?.price_entity || "", tariff_profiles: Array.isArray(config.price?.tariff_profiles) ? config.price.tariff_profiles.map((p, i) => ({ id: p.id || "tariff-" + (i + 1), name: p.name || "Tarif " + (i + 1), direction: p.direction || "import", price_eur_kwh: Number(p.price_eur_kwh ?? 0), weekdays_text: Array.isArray(p.weekdays) ? p.weekdays.join(",") : "0,1,2,3,4,5,6", start_time: p.start_time || "00:00", end_time: p.end_time || "23:59", valid_from: p.valid_from || "", valid_to: p.valid_to || "", enabled: p.enabled !== false })) : [], tariff_profiles_json: JSON.stringify(config.price?.tariff_profiles || [], null, 2) }
     };
   }
 
@@ -259,8 +260,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this._settingsOpen) return "";
     const c = this._config;
     return `<section class="settings panel">
-      <div class="section-head"><div><div class="eyebrow">Konfiguration</div><h2>Sensoren & Anlagen verwalten</h2></div><button id="close-settings" class="quiet" type="button">Schließen</button></div>
-      <p class="hint">Die Sensorzuordnung wird hier im Energy Manager gespeichert. Es ist kein Wechsel in die Home-Assistant-Integrationsverwaltung nötig.</p>
+      <div class="section-head"><div><div class="eyebrow">Konfiguration</div><h2>Einstellungen</h2></div><button id="close-settings" class="quiet" type="button">Schließen</button></div>
+      <nav class="settings-nav"><button type="button" data-settings-jump="settings-sensors">Sensorverwaltung</button><button type="button" class="secondary" data-settings-jump="settings-price">Preisverwaltung</button><button type="button" class="secondary" data-settings-jump="settings-other">Sonstiges</button></nav><section id="settings-sensors"><h3>Sensorverwaltung</h3><p class="hint">Die Sensorzuordnung wird hier im Energy Manager gespeichert. Es ist kein Wechsel in die Home-Assistant-Integrationsverwaltung nötig.</p>
       <label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="${this._escape(c.display_name)}"></label>
       <div class="section-head compact"><h3>PV-Anlagen</h3><button id="add-plant" type="button" class="secondary">＋ PV-Anlage hinzufügen</button></div>
       <div class="plant-list">${c.plants.length ? c.plants.map((p, i) => this._plantEditor(p, i)).join("") : '<p class="empty">Noch keine PV-Anlage angelegt. Füge deine erste Anlage hinzu.</p>'}</div>
@@ -281,7 +282,21 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Darstellung</h3>${this._themeSelectorMarkup()}</div>
+      </section><section id="settings-price"><div class="subsection"><h3>Preisverwaltung</h3>
+        <p class="hint">Gesamtpreis pro kWh inklusive Netzentgelten, Steuern und Abgaben. Bezugskosten und Einspeiseerlöse werden separat erfasst.</p>
+        <label class="field"><span>Preisquelle</span><select data-field="price.source">
+          <option value="manual" ${c.price.source === "manual" ? "selected" : ""}>Manuell</option>
+          <option value="ha_entity" ${c.price.source === "ha_entity" ? "selected" : ""}>Home-Assistant-Preissensor</option>
+          <option value="external" ${c.price.source === "external" ? "selected" : ""}>Externe Quelle (noch nicht angebunden)</option>
+        </select></label>
+        <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="${c.price.import_price}"></label>
+        <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="${c.price.feedin_price}"></label>
+        <label class="field"><span>Monatliche Grundgebühr (€)</span><input type="number" min="0" max="10000" step="0.01" data-field="price.monthly_fee" value="${c.price.monthly_fee}"></label>
+        <label class="field"><span>Tarifprofile JSON (Wochentage, Zeitfenster, Preis und Gültigkeit)</span><textarea rows="10" data-field="price.tariff_profiles_json">${this._escape(c.price.tariff_profiles_json || "[]")}</textarea></label>
+        ${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
+        <p class="hint">Tarifprofile werden aktuell als JSON gepflegt. Kosten werden aus kumulativen Zählerdifferenzen zeitgewichtet geschätzt und im Verlauf gespeichert; Rechnungskorrekturen sind derzeit nur über die API verfügbar. Eine echte externe Preisquelle ist noch nicht angebunden.</p>
+      </div>
+      </div></section><section id="settings-other"><div class="subsection"><h3>Sonstiges</h3>${this._themeSelectorMarkup()}</div></section>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
@@ -335,13 +350,14 @@ class HaEnergyManagerPanel extends HTMLElement {
     }
     this._applySelectedTheme();
     if (this._settingsOpen) {
-      this.shadowRoot.innerHTML = '<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color)}.page{max-width:1440px;margin:auto;padding:28px}.sensor-setting{display:flex;flex-direction:column;gap:8px;min-width:0}.sensor-live{display:flex;align-items:center;gap:9px;padding:10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--secondary-background-color);font-size:12px}.sensor-live strong{margin-left:auto;white-space:nowrap}.sensor-live small{display:block;color:var(--secondary-text-color);margin-top:3px}.live-entity{min-width:0;overflow-wrap:anywhere}.live-dot{width:9px;height:9px;border-radius:50%;background:var(--disabled-text-color,#999);flex:none}.sensor-live.ok .live-dot{background:var(--success-color,#43a047)}.sensor-live.error .live-dot{background:var(--error-color,#db4437)}.settings .subsection{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.settings .subsection h3{grid-column:1/-1}.settings .plant-edit{display:flex;flex-direction:column;gap:12px}.settings .plant-head{display:flex;justify-content:space-between;align-items:center}.settings .field{display:flex;flex-direction:column;gap:7px}.settings input,.settings select{width:100%;min-height:40px;padding:8px;border:1px solid var(--divider-color);border-radius:9px;background:var(--secondary-background-color);color:var(--primary-text-color)}button{border:0;border-radius:9px;padding:10px 14px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;cursor:pointer}.quiet{background:transparent;color:var(--primary-text-color);border:1px solid var(--divider-color)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)}.actions{display:flex;justify-content:space-between;gap:12px;margin-top:20px;align-items:center}.hint{color:var(--secondary-text-color);font-size:13px}.settings.panel{padding:22px;border:1px solid var(--divider-color);border-radius:16px;background:var(--ha-card-background,var(--card-background-color,var(--secondary-background-color)));box-shadow:var(--ha-card-box-shadow,none)}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.section-head.compact{margin:22px 0 12px}.plant-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.plant-edit{padding:15px;border:1px solid var(--divider-color);border-radius:12px;background:var(--secondary-background-color)}.plant-head{margin-bottom:12px}.subsection{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;border-top:1px solid var(--divider-color);margin-top:20px;padding-top:18px}.subsection h3{grid-column:1/-1}.field{display:flex;flex-direction:column;gap:7px;min-width:0;color:var(--secondary-text-color);font-size:13px}.field small{line-height:1.45;color:var(--secondary-text-color)}.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}.plant-edit input,.settings select{width:100%;min-height:40px;padding:8px 10px;border:1px solid var(--divider-color);border-radius:9px;background:var(--secondary-background-color);color:var(--primary-text-color)}.settings .hint{line-height:1.5}.settings .empty{color:var(--secondary-text-color);font-size:13px}</style><main class="page">' +
+      this.shadowRoot.innerHTML = '<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color)}.page{max-width:1440px;margin:auto;padding:28px}.sensor-setting{display:flex;flex-direction:column;gap:8px;min-width:0}.sensor-live{display:flex;align-items:center;gap:9px;padding:10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--secondary-background-color);font-size:12px}.sensor-live strong{margin-left:auto;white-space:nowrap}.sensor-live small{display:block;color:var(--secondary-text-color);margin-top:3px}.live-entity{min-width:0;overflow-wrap:anywhere}.live-dot{width:9px;height:9px;border-radius:50%;background:var(--disabled-text-color,#999);flex:none}.sensor-live.ok .live-dot{background:var(--success-color,#43a047)}.sensor-live.error .live-dot{background:var(--error-color,#db4437)}.settings-nav{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}.settings section{scroll-margin-top:20px}.settings .subsection{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.settings .subsection h3{grid-column:1/-1}.settings .plant-edit{display:flex;flex-direction:column;gap:12px}.settings .plant-head{display:flex;justify-content:space-between;align-items:center}.settings .field{display:flex;flex-direction:column;gap:7px}.settings input,.settings select{width:100%;min-height:40px;padding:8px;border:1px solid var(--divider-color);border-radius:9px;background:var(--secondary-background-color);color:var(--primary-text-color)}button{border:0;border-radius:9px;padding:10px 14px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;cursor:pointer}.quiet{background:transparent;color:var(--primary-text-color);border:1px solid var(--divider-color)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)}.actions{display:flex;justify-content:space-between;gap:12px;margin-top:20px;align-items:center}.hint{color:var(--secondary-text-color);font-size:13px}.settings.panel{padding:22px;border:1px solid var(--divider-color);border-radius:16px;background:var(--ha-card-background,var(--card-background-color,var(--secondary-background-color)));box-shadow:var(--ha-card-box-shadow,none)}.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.section-head.compact{margin:22px 0 12px}.plant-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}.plant-edit{padding:15px;border:1px solid var(--divider-color);border-radius:12px;background:var(--secondary-background-color)}.plant-head{margin-bottom:12px}.subsection{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;border-top:1px solid var(--divider-color);margin-top:20px;padding-top:18px}.subsection h3{grid-column:1/-1}.field{display:flex;flex-direction:column;gap:7px;min-width:0;color:var(--secondary-text-color);font-size:13px}.field small{line-height:1.45;color:var(--secondary-text-color)}.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}.plant-edit input,.settings select{width:100%;min-height:40px;padding:8px 10px;border:1px solid var(--divider-color);border-radius:9px;background:var(--secondary-background-color);color:var(--primary-text-color)}.settings .hint{line-height:1.5}.settings .empty{color:var(--secondary-text-color);font-size:13px}</style><main class="page">' +
         this._settingsMarkup() + '</main>';
       this.shadowRoot.querySelector("#theme-select")?.addEventListener("change", (event) => {
         this._config.theme = event.target.value;
         this._applySelectedTheme();
       });
       this.shadowRoot.querySelector("#close-settings")?.addEventListener("click", () => { this._settingsOpen = false; this._render(); });
+      this.shadowRoot.querySelectorAll("[data-settings-jump]").forEach((button) => button.addEventListener("click", () => this.shadowRoot.querySelector("#" + button.dataset.settingsJump)?.scrollIntoView({ behavior: "smooth", block: "start" })));
       this.shadowRoot.querySelector("#add-plant")?.addEventListener("click", () => {
         this._config.plants.push({ id: "pv-" + Date.now(), name: "PV-Anlage " + (this._config.plants.length + 1), power_entity: "", energy_entity: "" });
         this._render();
@@ -701,8 +717,12 @@ class HaEnergyManagerPanel extends HTMLElement {
     const status = this.shadowRoot.querySelector("#save-status") || this.shadowRoot.querySelector("#global-status");
     if (status) status.textContent = "Speichere …";
     try {
+      const payload = JSON.parse(JSON.stringify(this._config));
+      try { payload.price.tariff_profiles = JSON.parse(payload.price.tariff_profiles_json || "[]"); }
+      catch (_) { throw new Error("Tarifprofile sind kein gültiges JSON."); }
+      delete payload.price.tariff_profiles_json;
       const response = await this._api("/api/ha_energy_manager/config", {
-        method: "POST", body: JSON.stringify(this._config)
+        method: "POST", body: JSON.stringify(payload)
       });
       const result = await response.json();
       this._config = this._normalizeConfig(result.config);
