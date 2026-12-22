@@ -265,20 +265,30 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
 
             # The PV self-consumption energy is generation minus export. Only
             # create an avoided-cost valuation when the cumulative intervals align.
-            if pv_deltas and export_delta is not None and export_quality == "normal" and export_previous.get("timestamp") and pv_bounds:
-                if all(item == pv_bounds[0] for item in pv_bounds) and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]:
+            if pv_deltas:
+                aligned = (
+                    export_delta is not None
+                    and export_quality == "normal"
+                    and bool(export_previous.get("timestamp"))
+                    and bool(pv_bounds)
+                    and all(item == pv_bounds[0] for item in pv_bounds)
+                    and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]
+                )
+                if aligned:
                     self_consumed = max(0.0, sum(pv_deltas) - export_delta)
-                    if self_consumed >= 0:
-                        candidate = append_meter_interval(
-                            candidate, "derived:pv_self_consumption", "house:pv", "pv_self_consumption",
-                            pv_bounds[0][0], timestamp, self_consumed, direction="import",
-                            tariff_profiles=price_config.get("tariff_profiles", []),
-                            fallback_price=import_fallback,
-                            tariff_versions=candidate.get("tariff_versions", []),
-                            interval_quality="estimated", valuation_quality="estimated", provenance="pv_generation_minus_grid_export",
-                            valuation_type="avoided_cost",
-                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "derived:pv_self_consumption" and item.get("enabled", True) and item.get("valid_to") is None), None),
-                        )
+                    candidate = append_meter_interval(
+                        candidate, "derived:pv_self_consumption", "house:pv", "pv_self_consumption",
+                        pv_bounds[0][0], timestamp, self_consumed, direction="import",
+                        tariff_profiles=price_config.get("tariff_profiles", []),
+                        fallback_price=import_fallback,
+                        tariff_versions=candidate.get("tariff_versions", []),
+                        interval_quality="estimated", valuation_quality="estimated",
+                        provenance="pv_generation_minus_grid_export",
+                        valuation_type="avoided_cost",
+                        source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "derived:pv_self_consumption" and item.get("enabled", True) and item.get("valid_to") is None), None),
+                    )
+                else:
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
 
             # Integrate household and battery power using trapezoidal samples.
             nonlocal_candidate = [candidate]
