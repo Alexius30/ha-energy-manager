@@ -29,6 +29,15 @@ class TariffEngineTests(unittest.TestCase):
         self.assertTrue(profile_matches(profile, datetime(2026, 12, 23, 5, 30), "import"))
         self.assertFalse(profile_matches(profile, datetime(2026, 12, 23, 12, 0), "import"))
 
+    def test_overnight_early_morning_uses_start_day_weekday_and_validity(self):
+        monday_night = self.profile(weekdays=[0], valid_from="2026-12-21", valid_to="2026-12-21")
+        # Monday 22:00–Tuesday 06:00 is one tariff window; Tuesday morning
+        # must still match Monday's weekday and validity date.
+        self.assertTrue(profile_matches(monday_night, datetime(2026, 12, 22, 5, 30), "import"))
+        self.assertFalse(profile_matches(monday_night, datetime(2026, 12, 22, 6, 1), "import"))
+        tuesday_night = self.profile(weekdays=[1], valid_from="2026-12-22", valid_to="2026-12-22")
+        self.assertFalse(profile_matches(tuesday_night, datetime(2026, 12, 22, 5, 30), "import"))
+
     def test_weekday_and_validity_are_respected(self):
         profile = self.profile(weekdays=[0], valid_to="2026-12-21")
         self.assertFalse(profile_matches(profile, datetime(2026, 12, 22, 23, 0), "import"))
@@ -51,6 +60,15 @@ class TariffEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["cost_eur"], 0.60, places=5)
         self.assertEqual(result["quality"], "estimated_time_weighted")
         self.assertEqual(len(result["segments"]), 2)
+
+    def test_cost_segments_are_split_at_midnight(self):
+        start = datetime(2026, 12, 22, 23, 55, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 23, 0, 5, tzinfo=timezone.utc)
+        result = calculate_interval_cost(start, end, 1.0, [], fallback_price=0.3)
+        self.assertEqual(len(result["segments"]), 2)
+        self.assertEqual(result["segments"][0]["end"], "2026-12-23T00:00:00+00:00")
+        self.assertEqual(result["segments"][1]["start"], "2026-12-23T00:00:00+00:00")
+        self.assertAlmostEqual(sum(segment["energy_kwh"] for segment in result["segments"]), 1.0)
 
     def test_rejects_negative_or_nan_prices(self):
         for price in (-1, float("nan"), float("inf")):
