@@ -10,7 +10,7 @@ MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manage
 sys.path.insert(0, str(MODULE_DIR))
 from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
-    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality,
+    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality, flush_completed_intervals,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
     sync_tariff_versions, ensure_closed_period_snapshots,
 )
@@ -75,6 +75,7 @@ class EnergyModelTests(unittest.TestCase):
             {"id": "night", "direction": "import", "price_eur_kwh": 0.2, "start_time": "00:00", "end_time": "23:59", "weekdays": list(range(7)), "enabled": True}
         ]
         data = append_meter_interval(data, "grid:import", "house:grid", "grid_import", self.start, self.end, 1.0, direction="import", tariff_profiles=profiles, fallback_price=0.3)
+        data = flush_completed_intervals(data, self.end + timedelta(minutes=5))
         self.assertEqual(len(data["energy_intervals"]), 1)
         self.assertGreater(len(data["energy_valuations"]), 0)
         self.assertAlmostEqual(sum(x["amount_eur"] for x in data["energy_valuations"]), 0.2, places=5)
@@ -122,6 +123,7 @@ class EnergyModelTests(unittest.TestCase):
         data = ensure_energy_schema({})
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
         data = append_energy_interval(data, interval)
+        data = flush_completed_intervals(data, self.end + timedelta(minutes=5))
         repository = HomeAssistantStoreHistoryProvider()
         found = repository.query_intervals(data, self.start + timedelta(minutes=2), self.end + timedelta(minutes=1))
         self.assertEqual(len(found), 1)
@@ -140,6 +142,7 @@ class EnergyModelTests(unittest.TestCase):
             direction="import", tariff_profiles=[], fallback_price=0.4,
             tariff_versions=data["tariff_versions"],
         )
+        data = flush_completed_intervals(data, first + timedelta(hours=1))
         self.assertAlmostEqual(sum(item["amount_eur"] for item in data["energy_valuations"]), 0.6)
         versions = {item["tariff_version_id"] for item in data["energy_valuations"]}
         self.assertEqual(len(versions), 2)
