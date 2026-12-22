@@ -493,74 +493,161 @@ class HaEnergyManagerPanel extends HTMLElement {
     }
   }
 
-  _chartMarkup(title, sourceMap, series, valueKey, unit, kind) {
+  _rangeLabel() {
+    const period = this._config.period;
+    let start, end;
+    if (period === "custom") {
+      start = new Date(this._customStart + "T00:00:00");
+      end = new Date(this._customEnd + "T00:00:00");
+      end.setDate(end.getDate() + 1);
+    } else if (period === "month") {
+      const parts = this._historyDate.split("-").map(Number);
+      start = new Date(parts[0], parts[1] - 1, 1);
+      end = new Date(parts[0], parts[1], 1);
+    } else if (period === "year") {
+      const year = Number(this._historyDate.slice(0, 4));
+      start = new Date(year, 0, 1);
+      end = new Date(year + 1, 0, 1);
+    } else {
+      start = new Date(this._historyDate + "T00:00:00");
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+    }
+    const last = new Date(end.getTime() - 1);
+    const fmt = (date) => date.toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return fmt(start) + " – " + fmt(last);
+  }
+
+  _timestamp(value) {
+    if (typeof value === "number") return value < 1000000000000 ? value * 1000 : value;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+
+  _seriesTotals(sourceMap, series, key) {
+    return series.map((item) => ({
+      ...item,
+      total: (sourceMap?.[item.entity] || []).reduce((sum, row) => {
+        const value = Number(row[key]);
+        return sum + (Number.isFinite(value) ? value : 0);
+      }, 0)
+    }));
+  }
+
+  _chartMarkup(title, description, sourceMap, series, valueKey, unit, kind, rangeLabel) {
     const merged = new Map();
     for (const item of series) {
       for (const row of sourceMap?.[item.entity] || []) {
         const value = Number(row[valueKey]);
-        if (!Number.isFinite(value)) continue;
-        const key = typeof row.start === "number" ? (row.start < 1000000000000 ? row.start * 1000 : row.start) : Date.parse(row.start);
-        if (!Number.isFinite(key)) continue;
-        if (!merged.has(key)) merged.set(key, { start: key, values: {} });
-        merged.get(key).values[item.entity] = value;
+        const start = this._timestamp(row.start);
+        if (!Number.isFinite(value) || !Number.isFinite(start)) continue;
+        if (!merged.has(start)) merged.set(start, { start, values: {} });
+        merged.get(start).values[item.entity] = value;
       }
     }
     const points = [...merged.values()].sort((a, b) => a.start - b.start);
-    if (!points.length) return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-empty">Für diese Sensoren sind keine Home-Assistant-Statistiken vorhanden. Prüfe unter Entwicklerwerkzeuge → Statistik, ob die Sensoren Langzeitstatistiken liefern.</div></section>';
-    const width = 820, height = 250, left = 48, right = 18, top = 16, bottom = 38;
+    const heading = '<div class="chart-heading"><div><h3>' + this._escape(title) + '</h3><p>' + this._escape(description) + '</p></div><span class="chart-unit">' + unit + '</span></div>';
+    if (!points.length) return '<section class="chart-panel">' + heading + '<div class="chart-meta">' + this._escape(rangeLabel) + '</div><div class="chart-empty">Für diesen Zeitraum liegen keine passenden Home-Assistant-Statistiken vor. Prüfe unter Entwicklerwerkzeuge → Statistik, ob die Sensoren Langzeitstatistiken liefern.</div></section>';
+    const width = 900, height = 270, left = 58, right = 18, top = 18, bottom = 42;
     const plotW = width - left - right, plotH = height - top - bottom;
-    const values = points.flatMap((p) => series.map((item) => p.values[item.entity]).filter(Number.isFinite));
+    const values = points.flatMap((point) => series.map((item) => point.values[item.entity]).filter(Number.isFinite));
     const min = kind === "bar" ? 0 : Math.min(0, ...values);
     const max = Math.max(1, ...values);
-    const y = (v) => top + (max - v) / (max - min || 1) * plotH;
-    const x = (i) => left + (points.length <= 1 ? plotW / 2 : i * plotW / (points.length - 1));
-    const colors = ["var(--energy-solar-color,var(--success-color,#43a047))", "var(--energy-grid-consumption-color,var(--warning-color,#d99b20))", "var(--energy-battery-out-color,var(--info-color,#3985c6))", "var(--primary-color)"];
+    const y = (value) => top + (max - value) / (max - min || 1) * plotH;
+    const x = (index) => left + (points.length <= 1 ? plotW / 2 : index * plotW / (points.length - 1));
+    const colors = ["var(--energy-solar-color,var(--success-color,#43a047))", "var(--energy-grid-consumption-color,var(--warning-color,#d99b20))", "var(--energy-grid-return-color,var(--info-color,#3985c6))", "var(--primary-color)", "var(--accent-color,#9c6ade)"];
     let svg = "";
     for (let i = 0; i < 5; i++) {
       const value = max - (max - min) * i / 4, yy = top + plotH * i / 4;
-      svg += '<line x1="' + left + '" y1="' + yy + '" x2="' + (width - right) + '" y2="' + yy + '" stroke="var(--divider-color)"/><text x="' + (left - 8) + '" y="' + (yy + 4) + '" text-anchor="end" fill="var(--secondary-text-color)" font-size="10">' + this._format(value) + '</text>';
+      svg += '<line x1="' + left + '" y1="' + yy + '" x2="' + (width - right) + '" y2="' + yy + '" stroke="var(--divider-color)"/><text x="' + (left - 8) + '" y="' + (yy + 4) + '" text-anchor="end" fill="var(--secondary-text-color)" font-size="11">' + this._format(value) + '</text>';
     }
     if (kind === "bar") {
       const group = plotW / points.length;
-      const barWidth = Math.max(2, Math.min(18, group * .72 / Math.max(1, series.length)));
+      const barWidth = Math.max(2, Math.min(20, group * .72 / Math.max(1, series.length)));
       points.forEach((point, index) => series.forEach((item, seriesIndex) => {
         const value = point.values[item.entity];
         if (!Number.isFinite(value)) return;
         const bx = x(index) - group * .36 + seriesIndex * barWidth, by = y(Math.max(0, value));
-        svg += '<rect x="' + bx + '" y="' + by + '" width="' + (barWidth - 1) + '" height="' + Math.max(1, top + plotH - by) + '" rx="2" fill="' + colors[seriesIndex % colors.length] + '"><title>' + this._escape(item.label) + ': ' + this._format(value) + ' ' + unit + '</title></rect>';
+        const stamp = new Date(point.start).toLocaleString("de-AT");
+        svg += '<rect x="' + bx + '" y="' + by + '" width="' + (barWidth - 1) + '" height="' + Math.max(1, top + plotH - by) + '" rx="2" fill="' + colors[seriesIndex % colors.length] + '"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 3) + ' ' + unit + '</title></rect>';
       }));
     } else {
       series.forEach((item, seriesIndex) => {
-        const coords = points.map((point, index) => Number.isFinite(point.values[item.entity]) ? x(index) + "," + y(point.values[item.entity]) : null).filter(Boolean).join(" ");
-        svg += '<polyline points="' + coords + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+        let coords = "";
+        points.forEach((point, index) => {
+          const value = point.values[item.entity];
+          if (!Number.isFinite(value)) return;
+          const px = x(index), py = y(value);
+          coords += px + "," + py + " ";
+          const stamp = new Date(point.start).toLocaleString("de-AT");
+          svg += '<circle cx="' + px + '" cy="' + py + '" r="3.5" fill="' + colors[seriesIndex % colors.length] + '" stroke="var(--card-background-color,var(--primary-background-color))" stroke-width="1.5"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 2) + ' ' + unit + '</title></circle>';
+        });
+        svg += '<polyline points="' + coords.trim() + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>';
       });
     }
     const indexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
-    for (const i of indexes) {
-      const label = new Date(points[i].start).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit" });
-      svg += '<text x="' + x(i) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="10">' + label + '</text>';
+    for (const index of indexes) {
+      const date = new Date(points[index].start);
+      const label = date.toLocaleString("de-AT", kind === "line" ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit" });
+      svg += '<text x="' + x(index) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="11">' + this._escape(label) + '</text>';
     }
-    const legend = series.map((item, i) => '<span class="legend-item"><i class="legend-dot" style="background:' + colors[i % colors.length] + '"></i>' + this._escape(item.label) + '</span>').join("");
-    return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div></section>';
+    const totals = this._seriesTotals(sourceMap, series, valueKey);
+    const legend = totals.map((item, index) => '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · ' + this._format(item.total, 2) + ' ' + unit + ' im Zeitraum</small></span></div>').join("");
+    return '<section class="chart-panel">' + heading + '<div class="chart-meta"><span>Zeitraum: ' + this._escape(rangeLabel) + '</span><span>' + points.length + ' Messpunkte · lokale Zeit</span></div><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div><p class="chart-hint">Mauszeiger über einen Balken oder Messpunkt bewegen, um den exakten Wert mit Datum und Uhrzeit zu sehen.</p></section>';
+  }
+
+  _donutMarkup(series, rangeLabel) {
+    const valid = series.filter((item) => Number.isFinite(item.value) && item.value > 0);
+    const total = valid.reduce((sum, item) => sum + item.value, 0);
+    const heading = '<div class="chart-heading"><div><h3>Energieflüsse im Überblick</h3><p>Verteilung der erfassten Energiezähler im ausgewählten Zeitraum.</p></div><span class="chart-unit">kWh</span></div>';
+    if (!total) return '<section class="chart-panel">' + heading + '<div class="chart-meta">' + this._escape(rangeLabel) + '</div><div class="chart-empty">Für diesen Zeitraum liegen keine positiven Energiezähleränderungen vor.</div></section>';
+    const colors = ["var(--energy-solar-color,var(--success-color,#43a047))", "var(--energy-grid-consumption-color,var(--warning-color,#d99b20))", "var(--energy-grid-return-color,var(--info-color,#3985c6))"];
+    const radius = 72, circumference = 2 * Math.PI * radius;
+    let offset = 0;
+    const arcs = valid.map((item, index) => {
+      const length = item.value / total * circumference;
+      const arc = '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="' + colors[index % colors.length] + '" stroke-width="24" stroke-dasharray="' + length + ' ' + (circumference - length) + '" stroke-dashoffset="' + (-offset) + '" transform="rotate(-90 100 100)"><title>' + this._escape(item.label) + ': ' + this._format(item.value, 2) + ' kWh (' + this._format(item.value / total * 100, 1) + ' %)</title></circle>';
+      offset += length;
+      return arc;
+    }).join("");
+    const legend = valid.map((item, index) => '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._format(item.value, 2) + ' kWh · ' + this._format(item.value / total * 100, 1) + ' %</small></span></div>').join("");
+    return '<section class="chart-panel">' + heading + '<div class="chart-meta">Zeitraum: ' + this._escape(rangeLabel) + '</div><div class="donut-layout"><svg viewBox="0 0 200 200" class="donut-chart" role="img" aria-label="Energieflüsse">' + arcs + '<text x="100" y="96" text-anchor="middle" class="donut-total">' + this._format(total, 1) + '</text><text x="100" y="116" text-anchor="middle" class="donut-unit">kWh gesamt</text></svg><div class="chart-legend">' + legend + '</div></div><p class="chart-hint">Die Grafik zeigt die Summe der erfassten Zähleränderungen, nicht den Hausverbrauch.</p></section>';
   }
 
   _statisticsChartsMarkup() {
     if (this._statisticsLoading) return '<div class="chart-empty">Home-Assistant-Statistiken werden geladen …</div>';
     const data = this._statisticsPayload;
     if (!data) return '<div class="chart-empty">Statistiken werden beim Öffnen der Historie geladen.</div>';
+    if (data.error) return '<p class="chart-error">' + this._escape(data.error) + '</p>';
     const energy = [
       ...this._config.plants.filter((p) => p.energy_entity).map((p) => ({ entity: p.energy_entity, label: p.name })),
       ...(this._config.grid.import_energy_entity ? [{ entity: this._config.grid.import_energy_entity, label: "Netzbezug" }] : []),
       ...(this._config.grid.export_energy_entity ? [{ entity: this._config.grid.export_energy_entity, label: "Netzeinspeisung" }] : [])
     ];
     const power = [
-      ...this._config.plants.filter((p) => p.power_entity).map((p) => ({ entity: p.power_entity, label: p.name })),
+      ...this._config.plants.filter((p) => p.power_entity).map((p) => ({ entity: p.power_entity, label: p.name + " · PV-Leistung" })),
       ...(this._config.grid.power_entity ? [{ entity: this._config.grid.power_entity, label: "Netzleistung" }] : []),
       ...(this._config.battery.power_entity ? [{ entity: this._config.battery.power_entity, label: "Speicherleistung" }] : [])
     ];
-    return (data.error ? '<p class="chart-error">' + this._escape(data.error) + '</p>' : '') +
-      (energy.length ? this._chartMarkup("Energieverlauf", data.energy, energy, "change", "kWh", "bar") : '') +
-      (power.length ? this._chartMarkup("Leistungsverlauf", data.power, power, "mean", "W", "line") : '');
+    const range = this._rangeLabel();
+    const totals = this._seriesTotals(data.energy, energy, "change");
+    const pv = totals.filter((item) => this._config.plants.some((plant) => plant.energy_entity === item.entity)).reduce((sum, item) => sum + Math.max(0, item.total), 0);
+    const imported = Math.max(0, totals.find((item) => item.entity === this._config.grid.import_energy_entity)?.total || 0);
+    const exported = Math.max(0, totals.find((item) => item.entity === this._config.grid.export_energy_entity)?.total || 0);
+    const ownUse = Math.max(0, pv - exported);
+    const ownUseRate = pv > 0 ? ownUse / pv * 100 : null;
+    const estimatedLoad = ownUse + imported;
+    const solarCoverage = estimatedLoad > 0 ? ownUse / estimatedLoad * 100 : null;
+    const summary = '<div class="stats-summary">' +
+      '<article><span>☀ PV-Erzeugung</span><strong>' + this._format(pv, 2) + ' <small>kWh</small></strong><em>Summe der PV-Energiezähler</em></article>' +
+      '<article><span>↙ Netzbezug</span><strong>' + this._format(imported, 2) + ' <small>kWh</small></strong><em>Bezug aus dem öffentlichen Netz</em></article>' +
+      '<article><span>↗ Netzeinspeisung</span><strong>' + this._format(exported, 2) + ' <small>kWh</small></strong><em>Abgabe an das öffentliche Netz</em></article>' +
+      '<article><span>⌂ PV-Eigenverbrauchsanteil</span><strong>' + this._format(ownUseRate, 1) + ' <small>' + (ownUseRate == null ? "" : "%") + '</small></strong><em>Anteil der PV-Erzeugung, der nicht eingespeist wurde</em></article>' +
+      '<article><span>⚡ Rechnerischer Solar-Anteil</span><strong>' + this._format(solarCoverage, 1) + ' <small>' + (solarCoverage == null ? "" : "%") + '</small></strong><em>Näherung aus PV-Eigenverbrauch und Netzbezug</em></article></div>';
+    const energyChart = energy.length ? this._chartMarkup("Energieverlauf", "Zeigt die Energieänderung je Zeitabschnitt. Die Balkenhöhe entspricht der in diesem Abschnitt erfassten Energiemenge.", data.energy, energy, "change", "kWh", "bar", range) : "";
+    const powerChart = power.length ? this._chartMarkup("Leistungsverlauf", "Zeigt die mittlere Leistung der ausgewählten Sensoren. So lassen sich Erzeugungs- und Netzlastspitzen im Verlauf erkennen.", data.power, power, "mean", "W", "line", range) : "";
+    const donut = this._donutMarkup([{ label: "PV-Erzeugung", value: pv }, { label: "Netzbezug", value: imported }, { label: "Netzeinspeisung", value: exported }], range);
+    return summary + energyChart + powerChart + donut;
   }
 
   _setField(path, value) {
