@@ -240,15 +240,19 @@ def append_energy_interval(
 ) -> dict[str, Any]:
     """Append interval and immutable valuations idempotently; update daily rollups."""
     candidate = ensure_energy_schema(data)
-    if any(item.get("id") == interval["id"] for item in candidate["energy_intervals"]):
+    try:
+        from .history_provider import HomeAssistantStoreHistoryProvider
+    except ImportError:
+        from history_provider import HomeAssistantStoreHistoryProvider
+    repository = HomeAssistantStoreHistoryProvider()
+    already_exists = any(item.get("id") == interval["id"] for item in candidate["energy_intervals"])
+    before_valuations = {item.get("id") for item in candidate["energy_valuations"]}
+    candidate = repository.append_records(candidate, deepcopy(interval), deepcopy(valuations or []))
+    if already_exists:
         return candidate
-    candidate["energy_intervals"].append(deepcopy(interval))
     _add_daily_energy(candidate["daily_energy"], interval)
-    existing = {item.get("id") for item in candidate["energy_valuations"]}
     for valuation in valuations or []:
-        if valuation["id"] not in existing:
-            candidate["energy_valuations"].append(deepcopy(valuation))
-            existing.add(valuation["id"])
+        if valuation["id"] not in before_valuations:
             _add_daily_valuation(candidate["daily_financials"], valuation)
     _refresh_daily_derived(candidate)
     return candidate
