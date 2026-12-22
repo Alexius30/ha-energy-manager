@@ -2,40 +2,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "HA Energy Manager einrichten",
-        "description": "Wähle Sensoren mit exakt passender Einheit. Mehrere PV-Anlagen können gemeinsam ausgewählt werden. Der Hausverbrauch wird automatisch berechnet.",
+        "title": "HA Energy Manager hinzufügen",
+        "description": "Hier wird nur die Integration angelegt. Alle PV-Anlagen, Sensoren und Dashboard-Einstellungen verwaltest du später direkt im Energy Manager.",
         "data": {
-          "name": "Anzeigename",
-          "pv_power_entities": "PV-Leistung aller Anlagen (W, Mehrfachauswahl)",
-          "grid_power_entity": "Netzleistung (W)",
-          "battery_power_entity": "Speicherleistung (W)",
-          "grid_power_sign": "Vorzeichen Netzleistung",
-          "battery_power_sign": "Vorzeichen Speicherleistung",
-          "battery_soc_entity": "Speicher-Ladezustand (%)",
-          "pv_energy_entities": "PV-Energiezähler aller Anlagen (kWh, Mehrfachauswahl)",
-          "grid_import_energy_entity": "Netzbezug (kWh)",
-          "grid_export_energy_entity": "Netzeinspeisung (kWh)"
+          "name": "Anzeigename"
         }
       }
+    },
+    "abort": {
+      "single_instance_allowed": "HA Energy Manager ist bereits eingerichtet."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Sensoren verwalten",
-        "description": "Sensoren können jederzeit ergänzt oder geändert werden. Es werden nur Sensoren mit passender Einheit angeboten.",
-        "data": {
-          "name": "Anzeigename",
-          "pv_power_entities": "PV-Leistung aller Anlagen (W, Mehrfachauswahl)",
-          "grid_power_entity": "Netzleistung (W)",
-          "battery_power_entity": "Speicherleistung (W)",
-          "grid_power_sign": "Vorzeichen Netzleistung",
-          "battery_power_sign": "Vorzeichen Speicherleistung",
-          "battery_soc_entity": "Speicher-Ladezustand (%)",
-          "pv_energy_entities": "PV-Energiezähler aller Anlagen (kWh, Mehrfachauswahl)",
-          "grid_import_energy_entity": "Netzbezug (kWh)",
-          "grid_export_energy_entity": "Netzeinspeisung (kWh)"
-        }
+        "title": "Keine Sensor-Einstellungen erforderlich",
+        "description": "Sensoren und Anlagen werden direkt im Dashboard verwaltet."
       }
     }
   }
