@@ -225,6 +225,8 @@ def sync_energy_sources(data: dict[str, Any], config: dict[str, Any]) -> dict[st
             assets[asset_id] = {"asset_id": asset_id, "asset_type": "grid_connection", "name": "Netzanschluss"}
         elif asset_id == "house:battery":
             assets[asset_id] = {"asset_id": asset_id, "asset_type": "storage", "name": "Hausbatterie"}
+        elif asset_id == "house:pv":
+            assets[asset_id] = {"asset_id": asset_id, "asset_type": "energy_aggregate", "name": "PV-Eigenverbrauch"}
         elif asset_id.startswith("pv:"):
             plant_id = asset_id.split(":", 1)[1]
             plant = next((item for item in config.get("plants", []) if item.get("id") == plant_id), {})
