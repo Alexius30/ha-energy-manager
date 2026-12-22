@@ -3,16 +3,15 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from custom_components.ha_energy_manager.energy_model import (
-    append_energy_interval,
-    append_meter_interval,
-    ensure_energy_schema,
-    make_energy_interval,
-    make_energy_source,
-    make_energy_valuation,
-    migrate_legacy_energy_data,
-    summarize_period,
-    sync_energy_sources,
+import sys
+from pathlib import Path
+
+MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager"
+sys.path.insert(0, str(MODULE_DIR))
+from energy_model import (
+    append_energy_interval, append_meter_interval, ensure_energy_schema,
+    make_energy_interval, make_energy_source, make_energy_valuation,
+    migrate_legacy_energy_data, summarize_period, sync_energy_sources,
     sync_tariff_versions,
 )
 
