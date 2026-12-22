@@ -244,7 +244,7 @@ class EnergyConfigView(HomeAssistantView):
                         "recorded_at": recorded_at, "change_type": "tariff_update",
                     })
             candidate["app_config"] = config
-            candidate = sync_energy_sources(candidate, config)
+            candidate = sync_energy_sources(candidate, config, recorded_at)
             if previous_price != new_price:
                 live_price = None
                 if new_price.get("source") == "ha_entity" and new_price.get("price_entity"):
