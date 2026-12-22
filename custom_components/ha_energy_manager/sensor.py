@@ -91,7 +91,7 @@ class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_{key}_daily"
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
-        self._attr_device_class = "monetary" if unit == "€" else None
+        # Custom currency unit is intentionally not assigned a monetary device class.
         self._attr_icon = "mdi:cash"
 
     @property
