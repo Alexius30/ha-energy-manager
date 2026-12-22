@@ -182,6 +182,17 @@ class EnergyModelTests(unittest.TestCase):
         data = ensure_closed_period_snapshots(data, date(2026, 12, 2), self.end + timedelta(days=1))
         self.assertEqual(len([item for item in data["billing_periods"] if item["period_id"] == "month:2026-11"]), 1)
 
+    def test_removing_export_sensor_does_not_rewrite_historical_self_consumption(self):
+        config = {"plants": [{"id": "roof", "name": "Dach", "power_entity": "sensor.pv_power", "energy_entity": "sensor.pv_energy"}], "grid": {"export_energy_entity": "sensor.export"}, "battery": {}}
+        data = sync_energy_sources({}, config, self.start)
+        source = next(item for item in data["energy_sources"] if item["source_id"] == "derived:pv_self_consumption")
+        interval = make_energy_interval("derived:pv_self_consumption", "house:pv", "pv_self_consumption", self.start, self.end, 1.5, quality="estimated", source_version_id=source["source_version_id"])
+        data = append_energy_interval(data, interval)
+        historical = data["daily_energy"]["2026-12-22"]["pv_self_consumption_kwh"]
+        changed = {"plants": config["plants"], "grid": {}, "battery": {}}
+        data = sync_energy_sources(data, changed, self.end)
+        self.assertEqual(data["daily_energy"]["2026-12-22"]["pv_self_consumption_kwh"], historical)
+
     def test_source_assignment_changes_create_a_new_version(self):
         first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
         second = first + timedelta(days=1)
