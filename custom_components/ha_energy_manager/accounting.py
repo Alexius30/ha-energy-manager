@@ -47,20 +47,14 @@ def update_daily_totals(
     readings: dict[str, float | None],
     timestamp: datetime,
 ) -> dict:
-    """Update persisted cumulative-meter baselines and daily energy totals.
+    """Aggregate changed cumulative readings without rewriting unchanged baselines.
 
-    Deltas are assigned to the date of the current sample. If samples span
-    midnight, the affected day is flagged because the exact split is unknown.
+    Only meter deltas are accumulated. An unchanged meter value leaves its
+    baseline timestamp untouched, allowing the coordinator to avoid disk writes.
     """
     baselines = stored_data.setdefault("meter_baselines", {})
     daily = stored_data.setdefault("daily_totals", {})
     day_key = timestamp.date().isoformat()
-    day = daily.setdefault(day_key, {
-        "pv_production_kwh": 0.0,
-        "grid_import_kwh": 0.0,
-        "grid_export_kwh": 0.0,
-        "quality_flags": [],
-    })
 
     for source_key, output_key in METER_FIELDS.items():
         current = readings.get(source_key)
@@ -77,15 +71,22 @@ def update_daily_totals(
 
         if quality == "invalid":
             continue
+        if quality == "normal" and delta == 0:
+            continue
 
         baselines[source_key] = {
             "value": current_value,
             "timestamp": timestamp.isoformat(),
         }
-
         if quality == "baseline":
             continue
 
+        day = daily.setdefault(day_key, {
+            "pv_production_kwh": 0.0,
+            "grid_import_kwh": 0.0,
+            "grid_export_kwh": 0.0,
+            "quality_flags": [],
+        })
         day[output_key] = round(float(day.get(output_key, 0.0)) + float(delta or 0.0), 6)
         if quality == "reset_detected":
             flag = f"{source_key}:meter_reset_detected"
