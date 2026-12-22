@@ -1,8 +1,11 @@
 import importlib.util
 import unittest
 from pathlib import Path
+import sys
 
-MODULE_PATH = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager" / "billing_manager.py"
+MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager"
+sys.path.insert(0, str(MODULE_DIR))
+MODULE_PATH = MODULE_DIR / "billing_manager.py"
 SPEC = importlib.util.spec_from_file_location("ha_energy_manager_billing", MODULE_PATH)
 BILLING = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BILLING)
