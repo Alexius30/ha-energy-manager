@@ -371,13 +371,14 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   async _loadStatistics() {
     if (!this._hass?.callWS || !this._config) return;
+    const requestId = ++this._statisticsRequestId;
     const energyIds = [...this._config.plants.map((p) => p.energy_entity), this._config.grid.import_energy_entity, this._config.grid.export_energy_entity].filter(Boolean);
     const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity].filter(Boolean);
     if (!energyIds.length && !powerIds.length) {
       this._statisticsPayload = { energy: {}, power: {}, error: "Bitte zuerst Sensoren zuordnen." };
+      this._statisticsLoading = false;
       return;
     }
-    const requestId = ++this._statisticsRequestId;
     this._statisticsLoading = true;
     this._render();
     try {
