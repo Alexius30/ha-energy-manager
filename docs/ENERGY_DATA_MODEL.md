@@ -35,7 +35,7 @@ Supported flow types:
 - `battery_discharge`
 - `pv_self_consumption`
 
-Cumulative meter increments are measured energy. Household and battery energy derived from power samples use trapezoidal integration and are estimated. Gaps longer than five minutes are not interpolated.
+Cumulative meter increments are measured energy. Household and battery energy derived from power samples use trapezoidal integration and are estimated. Gaps longer than five minutes are not interpolated. The coordinator updates daily rollups at its normal sample cadence but buffers raw samples into compact five-minute immutable history intervals, reducing Home Assistant Store growth.
 
 ### TariffVersion and EnergyValuation
 
