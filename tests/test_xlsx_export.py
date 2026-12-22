@@ -32,7 +32,8 @@ class XlsxExportTests(TestCase):
                 "Einspeiseverguetung", "Rechnungen", "Anlagen", "Messquellen",
                 "Energieintervalle", "Energiebewertungen", "Tarifversionen",
                 "Tagesenergie", "Tagesfinanzen", "Verbraucher",
-                "Energiezuordnungen", "Abrechnungsperioden",
+                "Energiezuordnungen", "Laufende Energieintervalle",
+                "History-Deduplizierung", "Abrechnungsperioden",
                 "Legacy-Kostenintervalle", "Legacy-Tageskosten",
             ])
             baseline = ET.fromstring(archive.read("xl/worksheets/sheet3.xml"))
