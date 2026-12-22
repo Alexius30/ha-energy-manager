@@ -180,7 +180,15 @@ class HaEnergyManagerPanel extends HTMLElement {
         .backup { margin-top:18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
         .backup button { border:0; border-radius:10px; padding:11px 16px; background:var(--primary-color); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
         .backup button:disabled { opacity:.6; cursor:wait; }
-        #backup-status { color:var(--secondary-text-color); font-size:13px; }\n        .data-toggle { margin-top:18px; border:1px solid var(--divider-color); border-radius:10px; padding:10px 14px; background:var(--card-background-color); color:var(--primary-text-color); font:inherit; cursor:pointer; }\n        .data-panel { margin-top:14px; }\n        .data-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }\n        .data-group { margin-top:12px; border:1px solid var(--divider-color); border-radius:12px; padding:14px 16px; background:var(--card-background-color); }\n        .data-group summary { cursor:pointer; font-weight:600; }\n        .data-group summary span { float:right; color:var(--secondary-text-color); font-size:12px; font-weight:400; }\n        .data-group pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; font-size:12px; line-height:1.5; color:var(--secondary-text-color); }\n        .data-footnote { color:var(--secondary-text-color); font-size:12px; }
+        #backup-status { color:var(--secondary-text-color); font-size:13px; }
+        .data-toggle { margin-top:18px; border:1px solid var(--divider-color); border-radius:10px; padding:10px 14px; background:var(--card-background-color); color:var(--primary-text-color); font:inherit; cursor:pointer; }
+        .data-panel { margin-top:14px; }
+        .data-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+        .data-group { margin-top:12px; border:1px solid var(--divider-color); border-radius:12px; padding:14px 16px; background:var(--card-background-color); }
+        .data-group summary { cursor:pointer; font-weight:600; }
+        .data-group summary span { float:right; color:var(--secondary-text-color); font-size:12px; font-weight:400; }
+        .data-group pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; font-size:12px; line-height:1.5; color:var(--secondary-text-color); }
+        .data-footnote { color:var(--secondary-text-color); font-size:12px; }
         .footer { margin-top:22px; color:var(--secondary-text-color); font-size:12px; }
         @media(max-width:850px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:520px) { .page { padding:16px; } .grid { grid-template-columns:1fr; } .metric { padding:16px; } }
@@ -205,13 +213,27 @@ class HaEnergyManagerPanel extends HTMLElement {
           <button id="backup-button" type="button">Excel-Backup herunterladen</button>
           <span id="backup-status" role="status">Sichert den aktuell gespeicherten Datenstand als .xlsx.</span>
         </section>
-        <section>\n          <button class="data-toggle" id="data-toggle" type="button">${this._dataVisible ? "Gespeicherte Daten ausblenden" : "Gespeicherte Daten anzeigen"}</button>\n          <div class="data-panel" id="stored-data-content" ${this._dataVisible ? "" : "hidden"}></div>\n          <p id="data-status" role="status" class="footer">${this._dataVisible ? "Datenübersicht wird geladen." : ""}</p>\n        </section>\n        <section class="notice">
+        <section>
+          <button class="data-toggle" id="data-toggle" type="button">${this._dataVisible ? "Gespeicherte Daten ausblenden" : "Gespeicherte Daten anzeigen"}</button>
+          <div class="data-panel" id="stored-data-content" ${this._dataVisible ? "" : "hidden"}></div>
+          <p id="data-status" role="status" class="footer">${this._dataVisible ? "Datenübersicht wird geladen." : ""}</p>
+        </section>
+        <section class="notice">
           <h2>Grundversion ist aktiv</h2>
           <p>Die Oberfläche ist eingerichtet und liest die ausgewählten Home-Assistant-Sensoren direkt aus. Als Nächstes folgen die korrekte Energiefluss-Berechnung, Tages- und Monatswerte, Tarifverwaltung und Kostenhistorie. In dieser Version werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
         </section>
         <div class="footer">HA Energy Manager · Datenquelle: Home Assistant</div>
       </main>`;
-    this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());\n    this.shadowRoot.querySelector("#data-toggle")?.addEventListener("click", () => {\n      this._dataVisible = !this._dataVisible;\n      this._render();\n      if (this._dataVisible) {\n        if (this._storedPayload) this._renderStoredData();\n        else this._loadStoredData();\n      }\n    });\n    if (this._dataVisible && this._storedPayload) this._renderStoredData();
+    this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
+    this.shadowRoot.querySelector("#data-toggle")?.addEventListener("click", () => {
+      this._dataVisible = !this._dataVisible;
+      this._render();
+      if (this._dataVisible) {
+        if (this._storedPayload) this._renderStoredData();
+        else this._loadStoredData();
+      }
+    });
+    if (this._dataVisible && this._storedPayload) this._renderStoredData();
   }
 }
 
