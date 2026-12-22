@@ -88,6 +88,8 @@ def build_energy_export(data: dict, exported_at: datetime | None = None) -> byte
         ("Tagesfinanzen", _records(data.get("daily_financials")), "Noch keine kanonischen Tagesfinanzen gespeichert"),
         ("Verbraucher", _records(data.get("energy_consumers")), "Noch keine Verbraucher registriert"),
         ("Energiezuordnungen", _records(data.get("energy_allocations")), "Noch keine Energiezuordnungen gespeichert"),
+        ("Laufende Energieintervalle", _records(data.get("energy_interval_buffers")), "Keine offenen Fünf-Minuten-Intervalle vorhanden"),
+        ("History-Deduplizierung", _records(data.get("energy_processed_interval_ids")), "Keine Eingangs-IDs gespeichert"),
         ("Abrechnungsperioden", _records(data.get("billing_periods")), "Noch keine Abrechnungsperioden gespeichert"),
         ("Legacy-Kostenintervalle", _records(data.get("cost_intervals")), "Keine alten Kostenintervalle vorhanden"),
         ("Legacy-Tageskosten", _records(data.get("daily_costs")), "Keine alten Tageskosten vorhanden"),
