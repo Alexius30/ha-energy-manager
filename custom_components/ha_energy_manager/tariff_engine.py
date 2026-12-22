@@ -71,6 +71,12 @@ def profile_matches(profile: dict[str, Any], moment: datetime, direction: str) -
     """
     if not profile.get("enabled", True) or profile.get("direction") != direction:
         return False
+    effective_at = profile.get("effective_at")
+    effective_to = profile.get("effective_to")
+    if effective_at and moment < datetime.fromisoformat(effective_at):
+        return False
+    if effective_to and moment >= datetime.fromisoformat(effective_to):
+        return False
     current = moment.strftime("%H:%M")
     start = profile.get("start_time", "00:00")
     end = profile.get("end_time", "23:59")
@@ -130,9 +136,18 @@ def calculate_interval_cost(
     cost = 0.0
     weighted_price = 0.0
     segments = []
+    effective_boundaries = []
+    for profile in profiles:
+        for field in ("effective_at", "effective_to"):
+            value = profile.get(field)
+            if value:
+                boundary = datetime.fromisoformat(value)
+                if start < boundary < end:
+                    effective_boundaries.append(boundary)
     while cursor < end:
         next_midnight = datetime.combine(cursor.date() + timedelta(days=1), time.min, tzinfo=cursor.tzinfo)
-        next_point = min(end, cursor + step, next_midnight)
+        next_effective = min((value for value in effective_boundaries if value > cursor), default=end)
+        next_point = min(end, cursor + step, next_midnight, next_effective)
         seconds = (next_point - cursor).total_seconds()
         portion = energy_kwh * seconds / total_seconds
         price, profile_id = resolve_price(profiles, cursor, direction, fallback_price)
