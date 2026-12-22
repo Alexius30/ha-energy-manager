@@ -35,7 +35,11 @@ jobs:
           import yaml
 
           for path in Path(".github/workflows").glob("*.yml"):
-              yaml.safe_load(path.read_text(encoding="utf-8"))
+              content = path.read_text(encoding="utf-8")
+              yaml.safe_load(content)
+              if path.name == "release.yml":
+                  assert r"\${{" not in content, "GitHub expressions must not be escaped with a backslash"
+                  assert r"\${ARGS[@]}" not in content, "Bash array expansion must not be escaped"
               print(f"OK: {path}")
           PY
 
