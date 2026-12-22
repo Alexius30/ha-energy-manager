@@ -145,6 +145,8 @@ class HaEnergyManagerDailyMetricSensor(CoordinatorEntity, SensorEntity):
     def native_value(self):
         day = dt_util.now().date().isoformat()
         record = self.coordinator.stored_data.get(self.store_key, {}).get(day, {})
+        if "pv_self_consumption_incomplete" in record.get("quality_flags", []):
+            return None
         if self.key == "pv_self_consumption_ratio":
             generation = record.get("pv_generation_kwh")
             self_consumption = record.get("pv_self_consumption_kwh")
