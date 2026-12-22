@@ -35,8 +35,8 @@ jobs:
       - name: Compare with published releases
         id: compare
         env:
-          GH_TOKEN: \${{ github.token }}
-          VERSION: \${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isPrerelease > releases.json
           python - <<'PY'
@@ -68,8 +68,8 @@ jobs:
       - name: Create GitHub release for HACS / Marketplace
         if: steps.compare.outputs.publish == 'true'
         env:
-          GH_TOKEN: \${{ github.token }}
-          VERSION: \${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           ARGS=("$VERSION" --target "$GITHUB_SHA" --title "HA Energy Manager $VERSION" --generate-notes)
           if [[ "$VERSION" =~ (a[0-9]+|b[0-9]+|rc[0-9]+)$ ]]; then
