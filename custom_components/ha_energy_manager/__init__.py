@@ -69,6 +69,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     stored_data.setdefault("invoices", [])
     if "app_config" in stored_data and not isinstance(stored_data["app_config"], dict):
         raise ConfigEntryNotReady("Die gespeicherte Konfiguration ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+    for day, record in stored_data["daily_totals"].items():
+        if not isinstance(record, dict):
+            raise ConfigEntryNotReady(f"Gespeicherter Tagesdatensatz '{day}' ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+        if not isinstance(record.get("quality_flags", []), list):
+            raise ConfigEntryNotReady(f"Qualitätsangaben für '{day}' sind beschädigt. Vorhandene Daten werden nicht überschrieben.")
+        for field in ("pv_production_kwh", "grid_import_kwh", "grid_export_kwh"):
+            if field in record and not isinstance(record[field], (int, float)):
+                raise ConfigEntryNotReady(f"Messwert '{field}' für '{day}' ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+    if any(not isinstance(value, dict) for value in stored_data["meter_baselines"].values()):
+        raise ConfigEntryNotReady("Mindestens ein Zähler-Ausgangswert ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+    for key in ("tariff_history", "feed_in_history", "invoices"):
+        if any(not isinstance(record, dict) for record in stored_data[key]):
+            raise ConfigEntryNotReady(f"Datensätze in '{key}' sind beschädigt. Vorhandene Daten werden nicht überschrieben.")
+    if "app_config" in stored_data:
+        app_config = stored_data["app_config"]
+        if not isinstance(app_config.get("plants", []), list):
+            raise ConfigEntryNotReady("Die gespeicherte PV-Anlagenliste ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+        if any(not isinstance(plant, dict) for plant in app_config.get("plants", [])):
+            raise ConfigEntryNotReady("Mindestens eine gespeicherte PV-Anlage ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+        if not isinstance(app_config.get("grid", {}), dict) or not isinstance(app_config.get("battery", {}), dict):
+            raise ConfigEntryNotReady("Die gespeicherte Netz- oder Speicherkonfiguration ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
 
     # Before code-version changes, keep a separate durable snapshot of all
     # user-entered records. Never replace this snapshot during ordinary restarts.
