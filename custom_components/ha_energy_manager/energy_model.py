@@ -532,6 +532,7 @@ def append_meter_interval(
     interval_quality: str = "measured", valuation_quality: str = "estimated",
     provenance: str = "home_assistant_cumulative_meter",
     valuation_type: str | None = None,
+    source_version_id: str | None = None,
 ) -> dict[str, Any]:
     """Create one canonical interval and immutable per-price-segment valuations."""
     try:
@@ -541,6 +542,7 @@ def append_meter_interval(
     interval = make_energy_interval(
         source_id, asset_id, flow_type, start, end, energy_kwh,
         quality=interval_quality, provenance=provenance,
+        source_version_id=source_version_id,
     )
     versions = tariff_versions or []
     version_profiles = [
