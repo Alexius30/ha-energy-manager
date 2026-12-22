@@ -278,8 +278,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             nonlocal_candidate = [candidate]
             def append_power_sample(sample_id, asset_id, flow_type, power_w):
                 power_samples = nonlocal_candidate[0].setdefault("energy_power_samples", {})
-                previous = power_samples.get(sample_id)
-                power_samples[sample_id] = {"timestamp": timestamp.isoformat(), "power_w": power_w}
+                source = next((item for item in nonlocal_candidate[0].get("energy_sources", []) if item.get("source_id") == sample_id and item.get("enabled", True) and item.get("valid_to") is None), None)
+                source_version_id = source.get("source_version_id") if source else None
+                sample_key = sample_id + ":" + (source_version_id or "unversioned")
+                previous = power_samples.get(sample_key)
+                power_samples[sample_key] = {"timestamp": timestamp.isoformat(), "power_w": power_w}
                 if not previous:
                     return
                 try:
@@ -287,8 +290,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     previous_power = float(previous["power_w"])
                     interval = integrate_power_interval(
                         sample_id, asset_id, flow_type, previous_time, timestamp,
-                        previous_power, power_w,
-                        source_version_id=next((item.get("source_version_id") for item in nonlocal_candidate[0].get("energy_sources", []) if item.get("source_id") == sample_id and item.get("enabled", True) and item.get("valid_to") is None), None),
+                        previous_power, power_w, source_version_id=source_version_id,
                     )
                 except (KeyError, TypeError, ValueError):
                     return
