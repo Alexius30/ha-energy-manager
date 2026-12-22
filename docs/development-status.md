@@ -12,6 +12,17 @@ Implemented and committed:
 - Normalized read-only Home Assistant sensor entities are exposed with data-quality attributes.
 - No device-control services, switch actions, charging logic, or EVCC dependency.
 
+## 0.4.0 development work — accounting helpers
+
+Implemented and committed:
+- Unit normalization moved into a Home Assistant-independent helper module.
+- Cumulative meter increment helper distinguishes first baseline, normal increase, invalid reading, and detected reset.
+- Reset detection is explicitly flagged; a non-zero reset cannot be reconstructed reliably from two readings alone.
+- Unit tests cover W/kW, Wh/kWh, unsupported units, first readings, normal increments, resets, and invalid values.
+- GitHub Actions now runs the accounting unit tests as part of validation.
+
+This is tested helper logic only. It is not yet connected to persistent daily accounting; no historical consumption totals are calculated from it yet.
+
 ## Not implemented yet
 
 - Energy direction/sign conventions and a verified live energy-flow calculation.
