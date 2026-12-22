@@ -1,7 +1,7 @@
 """Authenticated API and backup endpoints for HA Energy Manager."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
@@ -339,9 +339,8 @@ class EnergyReportView(HomeAssistantView):
             report = summarize_period(entry["stored_data"], start, end)
             snapshot = None
             try:
-                from datetime import date
                 first, last = date.fromisoformat(start), date.fromisoformat(end)
-                if first.day == 1 and last == date(first.year + (first.month == 12), 1 if first.month == 12 else first.month + 1, 1) - __import__("datetime").timedelta(days=1):
+                if first.day == 1 and last == date(first.year + (first.month == 12), 1 if first.month == 12 else first.month + 1, 1) - timedelta(days=1):
                     period_id = f"month:{first:%Y-%m}"
                 elif first.month == 1 and first.day == 1 and last.month == 12 and last.day == 31 and last.year == first.year:
                     period_id = f"year:{first.year}"
