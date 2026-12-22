@@ -160,7 +160,19 @@ class HaEnergyManagerOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             # Empty optional selectors are omitted by the frontend. Explicitly
             # retain an existing value unless the user selected a replacement.
-            merged = {**self.config_entry.options, **user_input}
+            current = {**self.config_entry.data, **self.config_entry.options}
+            merged = {**current, **user_input}
+            for field in (CONF_PV_POWER_ENTITIES, CONF_PV_ENERGY_ENTITIES):
+                if field not in user_input:
+                    merged[field] = []
+            for field in (
+                CONF_GRID_POWER, CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_SOC_ENTITY,
+                CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY,
+            ):
+                if field not in user_input:
+                    merged[field] = None
+            merged.pop(CONF_PV_POWER, None)
+            merged.pop(CONF_PV_ENERGY, None)
             return self.async_create_entry(title="", data=merged)
 
         current = {**self.config_entry.data, **self.config_entry.options}
