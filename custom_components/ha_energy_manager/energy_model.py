@@ -494,10 +494,25 @@ def append_meter_interval(
         source_id, asset_id, flow_type, start, end, energy_kwh,
         quality=interval_quality, provenance=provenance,
     )
-    calculation = calculate_interval_cost(
-        start, end, energy_kwh, tariff_profiles, direction, fallback_price,
-    )
     versions = tariff_versions or []
+    version_profiles = [
+        {
+            "id": item.get("tariff_id"), "name": item.get("name"),
+            "direction": item.get("direction"),
+            "price_eur_kwh": item.get("price_eur_kwh", fallback_price),
+            "weekdays": item.get("weekdays", list(range(7))),
+            "start_time": item.get("start_time") or "00:00",
+            "end_time": item.get("end_time") or "23:59",
+            "valid_from": item.get("valid_from"), "valid_to": item.get("valid_to"),
+            "enabled": item.get("enabled", True),
+            "effective_at": item.get("effective_at"), "effective_to": item.get("effective_to"),
+        }
+        for item in versions
+    ]
+    calculation_profiles = version_profiles or tariff_profiles
+    calculation = calculate_interval_cost(
+        start, end, energy_kwh, calculation_profiles, direction, fallback_price,
+    )
     valuations = []
     for segment in calculation.get("segments", []):
         tariff_id = segment.get("tariff_id") or ("base_import" if direction == "import" else "base_feed_in")
