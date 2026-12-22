@@ -12,6 +12,9 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._dataVisible = false;
     this._busy = false;
     this._loading = false;
+    this._loadAttempted = false;
+    this._statisticsPayload = null;
+    this._statisticsLoading = false;
     const today = new Date();
     this._historyDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     this._customStart = this._historyDate;
@@ -21,7 +24,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   set hass(value) {
     this._hass = value;
-    if (!this._loading && !this._config) this._loadInitial();
+    if (!this._loading && !this._config && !this._loadAttempted) this._loadInitial();
     else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA"].includes(this.shadowRoot.activeElement.tagName)) this._render();
   }
 
@@ -59,16 +62,13 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (this._loading || !this._hass) return;
     this._loading = true;
     try {
-      const [configResponse, entitiesResponse] = await Promise.all([
-        this._api("/api/ha_energy_manager/config"),
-        this._api("/api/ha_energy_manager/entities")
-      ]);
+      this._loadAttempted = true;
+      const configResponse = await this._api("/api/ha_energy_manager/config");
       const configPayload = await configResponse.json();
-      const entitiesPayload = await entitiesResponse.json();
-      this._entities = entitiesPayload.entities || [];
       this._config = this._normalizeConfig(configPayload.config || {});
       this._render();
     } catch (error) {
+      this._loadAttempted = true;
       this._loadError = error.message;
       this._render();
     } finally {
@@ -96,7 +96,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         soc_entity: config.battery?.soc_entity || "",
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
-      theme: config.theme || "ha",
+      theme: "ha",
       period: config.period || "day"
     };
   }
@@ -156,17 +156,10 @@ class HaEnergyManagerPanel extends HTMLElement {
     </article>`;
   }
 
-  _entityOptions(unit, selected, label = "Nicht ausgewählt") {
-    const options = this._entities.filter((item) => item.unit === unit);
-    return `<option value="">${label}</option>` + options.map((item) =>
-      `<option value="${this._escape(item.entity_id)}" ${item.entity_id === selected ? "selected" : ""}>${this._escape(item.name)} · ${this._escape(item.entity_id)}</option>`
-    ).join("");
+  _field(label, field, unit, selected) {
+    const encodedUnit = JSON.stringify([unit]).replace(/"/g, "&quot;");
+    return '<div class="field"><ha-entity-picker data-field="' + field + '" label="' + this._escape(label) + '" include-domains=\'["sensor"]\' include-unit-of-measurement="' + encodedUnit + '" show-entity-id value="' + this._escape(selected || "") + '"></ha-entity-picker></div>';
   }
-
-  _field(label, field, unit, selected, extra = "") {
-    return `<label class="field"><span>${label}</span><select data-field="${field}" ${extra}>${this._entityOptions(unit, selected)}</select></label>`;
-  }
-
   _plantEditor(plant, index) {
     return `<article class="plant-edit">
       <div class="plant-head"><strong>PV-Anlage ${index + 1}</strong><button type="button" class="danger small" data-remove-plant="${index}">Entfernen</button></div>
@@ -202,15 +195,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Dashboard-Design</h3>
-        <label class="field"><span>Farbschema</span><select data-field="theme">
-          <option value="ha" ${c.theme === "ha" ? "selected" : ""}>Home Assistant (automatisch)</option>
-          <option value="dark" ${c.theme === "dark" ? "selected" : ""}>Dunkel</option>
-          <option value="light" ${c.theme === "light" ? "selected" : ""}>Hell</option>
-          <option value="blue" ${c.theme === "blue" ? "selected" : ""}>Blau</option>
-          <option value="green" ${c.theme === "green" ? "selected" : ""}>Grün</option>
-        </select></label>
-      </div>
+      <div class="subsection"><h3>Darstellung</h3><p class="hint">Das Dashboard übernimmt automatisch das aktuell in Home Assistant aktive Theme – einschließlich eigener Custom Themes.</p></div>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
@@ -258,12 +243,11 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     if (!this._config) {
       this.shadowRoot.innerHTML = `<main class="page"><section class="panel"><h2>HA Energy Manager</h2><p>${this._escape(this._loadError || "Konfiguration wird geladen …")}</p><button id="retry-load" type="button">Erneut versuchen</button></section></main>`;
-      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click", () => { this._loadError = ""; this._loadInitial(); });
+      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click", () => { this._loadError = ""; this._loadAttempted = false; this._loadInitial(); });
       return;
     }
     const m = this._powerMetrics();
     const available = [m.pv, m.grid, m.battery, m.home, m.soc, m.pvEnergy].filter((x) => !x.missing).length;
-    const theme = this._config.theme;
     const plants = m.plantMetrics.map((p) => `<article class="plant-card"><div class="plant-title">☀ ${this._escape(p.name)}</div><div class="plant-values"><div><span>Leistung</span><strong>${p.power.missing ? this._escape(p.power.value) : this._format(p.power.value) + " W"}</strong></div><div><span>Energiezähler</span><strong>${p.energy.missing ? this._escape(p.energy.value) : this._format(p.energy.value) + " kWh"}</strong></div></div></article>`).join("");
     this.shadowRoot.innerHTML = `
       <style>
@@ -292,7 +276,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         .theme-dark{--primary-color:#60a5fa}.theme-light{--primary-color:#2879c7}
         @media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:540px){.grid{grid-template-columns:1fr}.page{padding:14px}.history-summary{grid-template-columns:1fr}.plant-values{grid-template-columns:1fr 1fr}}
       </style>
-      <main class="page theme-${theme}">
+      <main class="page">
         <header class="hero"><div><div class="eyebrow">Dein Energie-Dashboard</div><h1>${this._escape(this._config.display_name)}</h1></div><div class="status"><span class="dot"></span> Integration geladen · ${available}/6 Messwerte verfügbar</div></header>
         <section><h2 class="section-title">Energie in Echtzeit</h2><div class="grid">
           ${this._card(m.pv,"☀")}${this._card(m.grid,"↔")}${this._card(m.battery,"▣")}${this._card(m.home,"⌂")}
@@ -324,8 +308,12 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._config.plants.splice(Number(button.dataset.removePlant), 1); this._render();
     }));
     this.shadowRoot.querySelectorAll("[data-field]").forEach((field) => {
-      const update = () => this._setField(field.dataset.field, field.value);
-      field.addEventListener(field.tagName === "INPUT" ? "input" : "change", update);
+      if (field.tagName === "HA-ENTITY-PICKER") {
+        field.addEventListener("value-changed", (event) => this._setField(field.dataset.field, event.detail?.value || ""));
+      } else {
+        const inputEvent = field.tagName === "INPUT" ? "input" : "change";
+        field.addEventListener(inputEvent, () => this._setField(field.dataset.field, field.value));
+      }
     });
     this.shadowRoot.querySelector("#save-config")?.addEventListener("click", () => this._saveConfig());
     this.shadowRoot.querySelector("#history-button")?.addEventListener("click", async () => {
