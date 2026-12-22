@@ -13,9 +13,10 @@ from homeassistant.helpers.storage import Store
 from .views import EnergyDataView, EnergyExportView
 
 from .const import (
-    CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
-    CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN, PLATFORMS,
-    STORAGE_VERSION,
+    CONF_BATTERY_POWER_ENTITY, CONF_BATTERY_SOC_ENTITY, CONF_GRID_EXPORT_ENERGY,
+    CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER, CONF_GRID_POWER_SIGN,
+    CONF_BATTERY_POWER_SIGN, CONF_PV_ENERGY, CONF_PV_ENERGY_ENTITIES,
+    CONF_PV_POWER, CONF_PV_POWER_ENTITIES, DOMAIN, PLATFORMS, STORAGE_VERSION,
 )
 from .coordinator import EnergyDataCoordinator
 
@@ -23,7 +24,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.5.0"
+PANEL_VERSION = "0.6.0"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -73,11 +74,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Register the dedicated sidebar panel."""
     settings = {**entry.data, **entry.options}
+    if CONF_PV_POWER_ENTITIES not in settings:
+        legacy = settings.get(CONF_PV_POWER)
+        settings[CONF_PV_POWER_ENTITIES] = [legacy] if legacy else []
+    if CONF_PV_ENERGY_ENTITIES not in settings:
+        legacy = settings.get(CONF_PV_ENERGY)
+        settings[CONF_PV_ENERGY_ENTITIES] = [legacy] if legacy else []
     entities = {
-        CONF_PV_POWER: settings.get(CONF_PV_POWER),
+        CONF_PV_POWER_ENTITIES: settings.get(CONF_PV_POWER_ENTITIES, []),
         CONF_GRID_POWER: settings.get(CONF_GRID_POWER),
-        CONF_HOME_POWER: settings.get(CONF_HOME_POWER),
-        CONF_PV_ENERGY: settings.get(CONF_PV_ENERGY),
+        CONF_BATTERY_POWER_ENTITY: settings.get(CONF_BATTERY_POWER_ENTITY),
+        CONF_BATTERY_SOC_ENTITY: settings.get(CONF_BATTERY_SOC_ENTITY),
+        CONF_GRID_POWER_SIGN: settings.get(CONF_GRID_POWER_SIGN, "import_positive"),
+        CONF_BATTERY_POWER_SIGN: settings.get(CONF_BATTERY_POWER_SIGN, "discharge_positive"),
+        CONF_PV_ENERGY_ENTITIES: settings.get(CONF_PV_ENERGY_ENTITIES, []),
         CONF_GRID_IMPORT_ENERGY: settings.get(CONF_GRID_IMPORT_ENERGY),
         CONF_GRID_EXPORT_ENERGY: settings.get(CONF_GRID_EXPORT_ENERGY),
     }
@@ -91,6 +101,7 @@ def _register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 "trust_external": False, "module_url": PANEL_MODULE_URL,
                 "handle_safe_area": False,
             },
+            "config_entry_id": entry.entry_id,
             "entities": entities, "display_name": settings.get("name", entry.title),
         },
     )
