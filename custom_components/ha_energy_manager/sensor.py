@@ -1,7 +1,7 @@
 """Sensors for HA Energy Manager."""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
@@ -34,12 +34,12 @@ class HaEnergyManagerStatusSensor(SensorEntity):
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
             manufacturer="HA Energy Manager",
-            model="Basisversion 0.1.0",
+            model="Basisversion 0.2.0",
             configuration_url="https://github.com/Alexius30/ha-energy-manager",
         )
         self._attr_extra_state_attributes = {
-            "version": "0.1.0",
+            "version": "0.2.0",
             "konfiguration": "geladen",
             "datenspeicher": "initialisiert",
-            "hinweis": "Messwertverarbeitung und Dashboard folgen in weiteren Entwicklungsschritten.",
+            "hinweis": "Die Oberfläche ist aktiv. Energiefluss-Berechnung und Tarifverwaltung folgen.",
         }
