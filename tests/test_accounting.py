@@ -63,6 +63,16 @@ class DailyAggregationTests(unittest.TestCase):
         self.assertIn("grid_import_energy_entity:sample_interval_crossed_day_boundary", flags)
         self.assertEqual(data["daily_totals"]["2026-12-22"]["grid_import_kwh"], 1.0)
 
+
+    def test_unchanged_meter_reading_does_not_change_stored_data(self):
+        from datetime import datetime, timezone
+        timestamp = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        data = {"daily_totals": {}, "meter_baselines": {}}
+        update_daily_totals(data, {"pv_energy_entity": 100.0}, timestamp)
+        first_snapshot = __import__("copy").deepcopy(data)
+        update_daily_totals(data, {"pv_energy_entity": 100.0}, datetime(2026, 12, 22, 10, 0, 30, tzinfo=timezone.utc))
+        self.assertEqual(data, first_snapshot)
+
     def test_invalid_reading_does_not_replace_baseline(self):
         from datetime import datetime, timezone
         data = {"daily_totals": {}, "meter_baselines": {"pv_energy_entity": {"value": 100.0, "timestamp": "2026-12-22T09:00:00+00:00"}}}
