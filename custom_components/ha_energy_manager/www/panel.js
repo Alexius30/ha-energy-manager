@@ -607,16 +607,16 @@ class HaEnergyManagerPanel extends HTMLElement {
       }));
     } else {
       series.forEach((item, seriesIndex) => {
-        let coords = "";
+        let coords = "", markers = "";
         points.forEach((point, index) => {
           const value = point.values[item.entity];
           if (!Number.isFinite(value)) return;
           const px = x(index), py = y(value);
           coords += px + "," + py + " ";
           const stamp = new Date(point.start).toLocaleString("de-AT");
-          svg += '<circle cx="' + px + '" cy="' + py + '" r="3.5" fill="' + colors[seriesIndex % colors.length] + '" stroke="var(--card-background-color,var(--primary-background-color))" stroke-width="1.5"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 2) + ' ' + unit + '</title></circle>';
+          markers += '<circle cx="' + px + '" cy="' + py + '" r="4" fill="' + colors[seriesIndex % colors.length] + '" stroke="var(--card-background-color,var(--primary-background-color))" stroke-width="1.5"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 2) + ' ' + unit + '</title></circle>';
         });
-        svg += '<polyline points="' + coords.trim() + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>';
+        svg += '<polyline points="' + coords.trim() + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>' + markers;
       });
     }
     const indexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
@@ -630,7 +630,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const total = values.length ? values.reduce((sum, value) => sum + value, 0) : 0;
       const shown = valueKey === "mean" && values.length ? total / values.length : total;
       const label = valueKey === "mean" ? "Durchschnitt" : "Summe im Zeitraum";
-      return '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · ' + label + ': ' + this._format(shown, 2) + ' ' + unit + '</small></span></div>';
+      return '<div class="legend-item"><i class="legend-dot" style="background:' + colors[index % colors.length] + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · Zeitraum: ' + this._escape(rangeLabel) + ' · ' + label + ': ' + this._format(shown, 2) + ' ' + unit + '</small></span></div>';
     }).join("");
     return '<section class="chart-panel">' + heading + '<div class="chart-meta"><span>Zeitraum: ' + this._escape(rangeLabel) + '</span><span>' + points.length + ' Messpunkte · lokale Zeit</span></div><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div><p class="chart-hint">Mauszeiger über einen Balken oder Messpunkt bewegen, um den exakten Wert mit Datum und Uhrzeit zu sehen.</p></section>';
   }
