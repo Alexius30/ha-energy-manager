@@ -10,7 +10,7 @@ MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manage
 sys.path.insert(0, str(MODULE_DIR))
 from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
-    make_energy_interval, make_energy_source, make_energy_valuation,
+    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
     sync_tariff_versions, ensure_closed_period_snapshots,
 )
@@ -35,6 +35,18 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(interval["unit"], "kWh")
         with self.assertRaises(ValueError):
             make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, float("nan"))
+
+    def test_power_integration_uses_trapezoid_and_rejects_long_gaps(self):
+        interval = integrate_power_interval(
+            "derived:home_consumption", "house", "home_consumption",
+            self.start, self.end, 1000, 2000,
+        )
+        self.assertAlmostEqual(interval["energy_kwh"], 0.025)
+        self.assertEqual(interval["quality"], "estimated")
+        self.assertIsNone(integrate_power_interval(
+            "derived:home_consumption", "house", "home_consumption",
+            self.start, self.start + timedelta(minutes=10), 1000, 2000,
+        ))
 
     def test_valuation_freezes_price_and_amount(self):
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 2.0)
