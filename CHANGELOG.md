@@ -8,6 +8,7 @@
 - Recorder statistics charts for energy counters and live-power sensors, using Home Assistant short-term and long-term statistics.
 - Transactional, serialized storage writes; changed meter totals are persisted immediately instead of relying on a delayed save.
 - Storage integrity checks that stop setup instead of overwriting malformed or newer stored data.
+- A separate persistent snapshot of all existing user data before each integration-version upgrade; normal restarts do not overwrite that snapshot.
 
 ### Changed
 - Removed the custom sensor-list endpoint and hand-built sensor dropdowns in favor of Home Assistant's own entity picker.
