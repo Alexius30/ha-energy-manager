@@ -18,6 +18,7 @@ class XlsxExportTests(TestCase):
             "schema_version": 1,
             "daily_totals": {"2026-12-21": {"netzbezug_kwh": 8.4}},
             "tariff_history": [{"valid_from": "2026-12-01", "price": 0.28}],
+            "meter_baselines": {"pv_energy_entity": {"value": 123.4, "timestamp": "2026-12-22T10:00:00+01:00"}},
             "feed_in_history": [],
             "invoices": [{"period": "2026-11", "total": 123.45}],
         }
@@ -26,7 +27,10 @@ class XlsxExportTests(TestCase):
             self.assertTrue(archive.testzip() is None)
             workbook = ET.fromstring(archive.read("xl/workbook.xml"))
             names = [item.attrib["name"] for item in workbook.findall(".//{*}sheet")]
-            self.assertEqual(names, ["Exportinfo", "Tageswerte", "Tarifverlauf", "Einspeiseverguetung", "Rechnungen"])
+            self.assertEqual(names, ["Exportinfo", "Tageswerte", "Messpunkt-Baselines", "Tarifverlauf", "Einspeiseverguetung", "Rechnungen"])
+            baseline = ET.fromstring(archive.read("xl/worksheets/sheet3.xml"))
+            baseline_values = [node.text for node in baseline.findall(".//{*}t")]
+            self.assertIn("pv_energy_entity", baseline_values)
             daily = ET.fromstring(archive.read("xl/worksheets/sheet2.xml"))
             values = [node.text for node in daily.findall(".//{*}t")]
             self.assertIn("2026-12-21", values)
