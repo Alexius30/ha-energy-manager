@@ -37,11 +37,11 @@ class HaEnergyManagerStatusSensor(SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_status"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)}, name=entry.title,
-            manufacturer="HA Energy Manager", model="Basisversion 0.3.0",
+            manufacturer="HA Energy Manager", model="Basisversion 0.5.0",
             configuration_url="https://github.com/Alexius30/ha-energy-manager",
         )
         self._attr_extra_state_attributes = {
-            "version": "0.3.0", "konfiguration": "geladen",
+            "version": "0.5.0", "konfiguration": "geladen",
             "datenspeicher": "initialisiert",
             "hinweis": "Sensorwerte werden geprüft und in W bzw. kWh normalisiert.",
         }
