@@ -15,7 +15,7 @@ from typing import Any
 ENERGY_MODEL_VERSION = 1
 FLOW_TYPES = {
     "pv_generation", "grid_import", "grid_export",
-    "home_consumption", "battery_charge", "battery_discharge",
+    "home_consumption", "battery_charge", "battery_discharge", "pv_self_consumption",
 }
 QUALITY_LEVELS = {"measured", "estimated", "incomplete"}
 DIRECTIONS = {"import", "feed_in"}
