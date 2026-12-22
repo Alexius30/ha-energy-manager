@@ -152,7 +152,6 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _wirePickers() {
     this.shadowRoot.querySelectorAll("ha-entity-picker").forEach((picker) => {
-      picker.hass = this._hass;
       picker.includeDomains = ["sensor"];
       if (picker.dataset.unit) picker.includeUnitOfMeasurement = [picker.dataset.unit];
       picker.value = picker.getAttribute("value") || "";
