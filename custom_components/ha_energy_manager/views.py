@@ -12,7 +12,6 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
 
-THEMES = {"ha", "dark", "light", "blue", "green"}
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
 
@@ -91,14 +90,14 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
             raise web.HTTPBadRequest(text=f"Speichersensor {field} muss die Einheit {unit} haben.")
     grid_sign = grid.get("power_sign", "import_positive")
     battery_sign = battery.get("power_sign", "discharge_positive")
-    theme = payload.get("theme", "ha")
+    theme = payload.get("theme", "default")
     period = payload.get("period", "day")
     if not isinstance(grid_sign, str) or grid_sign not in {"import_positive", "export_positive"}:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Netzsensor.")
     if not isinstance(battery_sign, str) or battery_sign not in {"discharge_positive", "charge_positive"}:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
-    if not isinstance(theme, str) or theme not in THEMES or not isinstance(period, str) or period not in PERIODS:
-        raise web.HTTPBadRequest(text="Ungültiges Design oder Zeitfilter.")
+    if not isinstance(theme, str) or not theme.strip() or len(theme) > 128 or any(ord(char) < 32 for char in theme) or not isinstance(period, str) or period not in PERIODS:
+        raise web.HTTPBadRequest(text="Ungültiges Theme oder Zeitfilter.")
     return {
         "display_name": name, "plants": clean_plants,
         "grid": {

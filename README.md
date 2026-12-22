@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
-> **Version 0.8.0 — preview.** Includes Home Assistant theme inheritance, native searchable entity selection, Recorder statistics charts and safer persistent storage. Automated checks and live Home Assistant testing are required before release.
+> **Version 0.9.0 — preview.** Adds selectable Home Assistant themes, a dedicated sensor-management page with live values, and expanded energy statistics. Automated checks and live Home Assistant testing are required before release.
 
 ## Installation via HACS
 
@@ -35,8 +35,8 @@ The Home Assistant native searchable entity picker filters by these exact units;
 - Grid power, import counter, export counter and configurable power sign.
 - Battery power, state of charge and configurable power sign.
 - Calculated instantaneous household power.
-- Automatic inheritance of the active Home Assistant theme, including custom themes.
-- Daily, monthly, yearly and custom date-range filters with Recorder-backed energy and power charts.
+- Explicit selection of Home Assistant themes, including custom themes, for the Energy Manager panel.
+- Daily, monthly, yearly and custom date-range filters with Recorder-backed energy and power charts, detailed legends, hover values and energy-flow distribution.
 - Locally stored daily energy totals, authenticated Excel export and an automatic pre-upgrade data snapshot.
 - Existing 0.6.0 sensor assignments are migrated automatically.
 
