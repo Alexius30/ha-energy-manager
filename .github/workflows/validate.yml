@@ -45,5 +45,8 @@ jobs:
               print(f"OK: {path}")
           PY
 
+      - name: Run HACS validation
+        uses: hacs/action@main
+
       - name: Run Home Assistant integration validation
         uses: home-assistant/actions/hassfest@master
