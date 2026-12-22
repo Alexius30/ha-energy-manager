@@ -25,7 +25,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   set hass(value) {
     this._hass = value;
     if (!this._loading && !this._config && !this._loadAttempted) this._loadInitial();
-    else if (!this._settingsOpen && (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA", "HA-ENTITY-PICKER"].includes(this.shadowRoot.activeElement.tagName))) this._render();
+    else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA", "HA-ENTITY-PICKER"].includes(this.shadowRoot.activeElement.tagName)) this._render();
   }
 
   set panel(value) {
@@ -96,7 +96,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         soc_entity: config.battery?.soc_entity || "",
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
-      theme: config.theme || "default",
+      theme: config.theme === "ha" ? "default" : (config.theme || "default"),
       period: config.period || "day"
     };
   }
@@ -125,11 +125,21 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._themeProperties = [];
     if (!this._config.theme || this._config.theme === "default") return;
     const themes = this._hass?.themes?.themes || {};
-    const theme = themes[this._config.theme];
-    if (!theme || typeof theme !== "object") return;
+    const resolveTheme = (name, seen = new Set()) => {
+      if (seen.has(name) || !themes[name] || typeof themes[name] !== "object") return {};
+      seen.add(name);
+      const current = themes[name];
+      const inherited = current.extends ? resolveTheme(current.extends, seen) : {};
+      const merged = { ...inherited, ...current };
+      if (inherited.modes || current.modes) merged.modes = { ...(inherited.modes || {}), ...(current.modes || {}) };
+      return merged;
+    };
+    const theme = resolveTheme(this._config.theme);
+    if (!Object.keys(theme).length) return;
     const dark = !!(this._hass?.themes?.darkMode ?? this._hass?.themes?.dark);
     const variables = { ...theme };
     delete variables.modes;
+    delete variables.extends;
     if (theme.modes && typeof theme.modes === "object") Object.assign(variables, theme.modes[dark ? "dark" : "light"] || {});
     for (const [key, value] of Object.entries(variables)) {
       if (key === "extends" || value == null || typeof value === "object") continue;
