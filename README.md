@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, configurable energy sensors, persistent energy and tariff history, and later automation capabilities.
 
-> **Project status:** Preview build 0.5.0. Automated source checks and Home Assistant hassfest validation pass. It has not yet been installed or runtime-tested on a live Home Assistant instance; treat it as an early preview, not a stable release.
+> **Project status:** Preview build 0.6.0. Automated source checks and Home Assistant hassfest validation pass. It has not yet been installed or runtime-tested on a live Home Assistant instance; treat it as an early preview, not a stable release.
 
 ## Goals
 
@@ -21,17 +21,18 @@ Home Assistant 2026.12.2 running as a virtual machine on Proxmox. Installation i
 
 ## Current implementation
 
-### 0.5.0 — read-only monitoring preview
+### 0.6.0 — multi-source monitoring and energy balance
 
 - Custom integration and dedicated **Energiemanagement** sidebar panel.
-- UI configuration for six optional PV, grid, home-power, and energy source sensors.
+- Unit-filtered UI configuration: multiple PV power and energy sensors, grid power, battery power, battery state of charge, grid import and export counters.
+- The options flow can be opened later to add, replace, or remove sensors; the flow uses Home Assistant's current config-entry API.
+- House consumption is calculated from PV production, signed grid power and signed battery power. Grid positive means import; battery positive means discharge. Both conventions can be inverted in the setup.
 - 30-second read-only data coordinator.
 - Private integration-owned JSON storage through Home Assistant Store.
 - Daily aggregation from cumulative energy meter differences; unchanged readings do not trigger repeat storage writes.
 - Authenticated data inspection endpoint and dashboard view of stored records and serialized JSON size.
 - Authenticated Excel export of the integration-owned data.
-- Power values normalized from W/kW to W.
-- Energy values normalized from Wh/kWh to kWh.
+- Sensor selectors only offer exact matching units: W, kWh, and % respectively. Runtime readings are checked again.
 - Explicit quality status for unavailable, invalid, and unsupported sensor values.
 - Normalized read-only HA sensor entities.
 - No device control, charging control, or tariff changes.
