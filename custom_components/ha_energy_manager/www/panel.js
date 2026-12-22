@@ -66,7 +66,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._sensor(entities.pv_power_entity, "PV-Leistung", "W"),
       this._sensor(entities.grid_power_entity, "Netzleistung", "W"),
       this._sensor(entities.home_power_entity, "Hausverbrauch", "W"),
-      this._sensor(entities.pv_energy_entity, "PV-Energie heute", "kWh"),
+      this._sensor(entities.pv_energy_entity, "PV-Energie", "kWh"),
       this._sensor(entities.grid_import_energy_entity, "Netzbezug", "kWh"),
       this._sensor(entities.grid_export_energy_entity, "Netzeinspeisung", "kWh")
     ];
