@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 
+from .views import EnergyExportView
+
 from .const import (
     CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
     CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN, PLATFORMS,
@@ -44,6 +46,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "daily_totals": {}, "tariff_history": [], "feed_in_history": [], "invoices": [],
         }
         await store.async_save(stored_data)
+
+    if not hass.data[DOMAIN].get("_export_view_registered"):
+        hass.http.register_view(EnergyExportView(hass))
+        hass.data[DOMAIN]["_export_view_registered"] = True
 
     coordinator = EnergyDataCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
