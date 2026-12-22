@@ -273,7 +273,7 @@ def create_tariff_version(
         "name": str(tariff.get("name", "Grundtarif")),
         "direction": tariff.get("direction", "import"),
         "price_eur_kwh": float(tariff.get("price_eur_kwh", 0)),
-        "valid_from": tariff.get("valid_from") or effective,
+        "valid_from": tariff.get("valid_from"),
         "valid_to": tariff.get("valid_to"),
         "effective_at": effective, "effective_to": None,
         "start_time": tariff.get("start_time"), "end_time": tariff.get("end_time"),
