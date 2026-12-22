@@ -10,20 +10,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    CONF_GRID_EXPORT_ENERGY,
-    CONF_GRID_IMPORT_ENERGY,
-    CONF_GRID_POWER,
-    CONF_HOME_POWER,
-    CONF_PV_ENERGY,
-    CONF_PV_POWER,
-    DOMAIN,
-    PLATFORMS,
+    CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
+    CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN, PLATFORMS,
     STORAGE_VERSION,
 )
+from .coordinator import EnergyDataCoordinator
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.2.0"
+PANEL_VERSION = "0.3.0"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -32,9 +27,7 @@ PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up static frontend files."""
     hass.data.setdefault(DOMAIN, {})
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(STATIC_URL, str(STATIC_DIR), False)]
-    )
+    await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(STATIC_DIR), False)])
     return True
 
 
@@ -44,20 +37,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     stored_data = await store.async_load()
     if stored_data is None:
         stored_data = {
-            "schema_version": STORAGE_VERSION,
-            "created_at": None,
-            "daily_totals": {},
-            "tariff_history": [],
-            "feed_in_history": [],
-            "invoices": [],
+            "schema_version": STORAGE_VERSION, "created_at": None,
+            "daily_totals": {}, "tariff_history": [], "feed_in_history": [], "invoices": [],
         }
         await store.async_save(stored_data)
 
+    coordinator = EnergyDataCoordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-        "store": store,
-        "stored_data": stored_data,
+        "store": store, "stored_data": stored_data, "coordinator": coordinator,
     }
-
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -76,22 +65,16 @@ def _register_panel(hass: HomeAssistant, entry: ConfigEntry) -> None:
         CONF_GRID_EXPORT_ENERGY: settings.get(CONF_GRID_EXPORT_ENERGY),
     }
     frontend.async_register_built_in_panel(
-        hass,
-        component_name="custom",
-        frontend_url_path=PANEL_PATH,
-        sidebar_title="Energiemanagement",
-        sidebar_icon="mdi:home-lightning-bolt",
+        hass, component_name="custom", frontend_url_path=PANEL_PATH,
+        sidebar_title="Energiemanagement", sidebar_icon="mdi:home-lightning-bolt",
         require_admin=False,
         config={
             "_panel_custom": {
-                "name": PANEL_COMPONENT,
-                "embed_iframe": False,
-                "trust_external": False,
-                "module_url": PANEL_MODULE_URL,
+                "name": PANEL_COMPONENT, "embed_iframe": False,
+                "trust_external": False, "module_url": PANEL_MODULE_URL,
                 "handle_safe_area": False,
             },
-            "entities": entities,
-            "display_name": settings.get("name", entry.title),
+            "entities": entities, "display_name": settings.get("name", entry.title),
         },
     )
 
