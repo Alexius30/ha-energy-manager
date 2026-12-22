@@ -271,16 +271,21 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   _tariffAt(direction, moment) {
-    const time = String(moment.getHours()).padStart(2, "0") + ":" + String(moment.getMinutes()).padStart(2, "0");
+    const timeZone = this._hass?.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short"
+    }).formatToParts(moment).map((part) => [part.type, part.value]));
+    const time = parts.hour + ":" + parts.minute;
     const profiles = this._config.price.tariff_profiles.filter((p) => {
       if (!p.enabled || p.direction !== direction) return false;
       const overnight = p.start_time > p.end_time;
       const matchesTime = overnight ? (time >= p.start_time || time <= p.end_time) : (time >= p.start_time && time <= p.end_time);
       if (!matchesTime) return false;
-      const anchor = new Date(moment);
-      if (overnight && time <= p.end_time) anchor.setDate(anchor.getDate() - 1);
-      const day = (anchor.getDay() + 6) % 7;
-      const date = anchor.getFullYear() + "-" + String(anchor.getMonth() + 1).padStart(2, "0") + "-" + String(anchor.getDate()).padStart(2, "0");
+      const anchor = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+      if (overnight && time <= p.end_time) anchor.setUTCDate(anchor.getUTCDate() - 1);
+      const day = (anchor.getUTCDay() + 6) % 7;
+      const date = anchor.getUTCFullYear() + "-" + String(anchor.getUTCMonth() + 1).padStart(2, "0") + "-" + String(anchor.getUTCDate()).padStart(2, "0");
       if (!p.weekdays.includes(day)) return false;
       if (p.valid_from && date < p.valid_from) return false;
       if (p.valid_to && date > p.valid_to) return false;
@@ -301,8 +306,9 @@ class HaEnergyManagerPanel extends HTMLElement {
     const start = new Date();
     const end = new Date(start.getTime() + 48 * 60 * 60 * 1000);
     const total = end.getTime() - start.getTime();
+    const timeZone = this._hass?.config?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const formatDateTime = (value) => value.toLocaleString("de-AT", {
-      weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+      timeZone, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
     });
     const lane = (direction, label) => {
       const segments = [];
