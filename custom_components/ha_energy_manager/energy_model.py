@@ -542,3 +542,55 @@ def record_live_import_price(
     config["source"] = "ha_entity"
     config["import_price"] = price
     return sync_tariff_versions(data, config, effective_at, live_import_price=price)
+
+def ensure_closed_period_snapshots(
+    data: dict[str, Any], today: date, created_at: datetime | str,
+) -> dict[str, Any]:
+    """Freeze missing completed month/year reports without overwriting prior snapshots."""
+    candidate = ensure_energy_schema(data)
+    day_keys = set(candidate.get("daily_energy", {})) | set(candidate.get("daily_financials", {}))
+    if not day_keys:
+        return candidate
+    try:
+        first_day = min(date.fromisoformat(key) for key in day_keys)
+    except ValueError:
+        return candidate
+    existing = {item.get("period_id") for item in candidate["billing_periods"]}
+    current_month_start = date(today.year, today.month, 1)
+    last_closed_day = current_month_start - timedelta(days=1)
+    cursor = date(first_day.year, first_day.month, 1)
+    while cursor <= last_closed_day:
+        next_month = date(cursor.year + (cursor.month == 12), 1 if cursor.month == 12 else cursor.month + 1, 1)
+        period_end = next_month - timedelta(days=1)
+        period_id = f"month:{cursor:%Y-%m}"
+        if period_id not in existing:
+            has_data = any(cursor.isoformat() <= key <= period_end.isoformat() for key in day_keys)
+            if has_data:
+                report = summarize_period(candidate, cursor.isoformat(), period_end.isoformat())
+                candidate["billing_periods"].append({
+                    "period_id": period_id, "period_type": "month",
+                    "period_start": cursor.isoformat(), "period_end": period_end.isoformat(),
+                    "created_at": _iso(created_at), "locked": True,
+                    "snapshot_source": "canonical_energy_valuations",
+                    "energy_model_version": ENERGY_MODEL_VERSION, "report": report,
+                })
+                existing.add(period_id)
+        cursor = next_month
+    first_year = first_day.year
+    for year in range(first_year, today.year):
+        period_id = f"year:{year}"
+        if period_id in existing:
+            continue
+        period_start, period_end = date(year, 1, 1), date(year, 12, 31)
+        has_data = any(period_start.isoformat() <= key <= period_end.isoformat() for key in day_keys)
+        if has_data:
+            report = summarize_period(candidate, period_start.isoformat(), period_end.isoformat())
+            candidate["billing_periods"].append({
+                "period_id": period_id, "period_type": "year",
+                "period_start": period_start.isoformat(), "period_end": period_end.isoformat(),
+                "created_at": _iso(created_at), "locked": True,
+                "snapshot_source": "canonical_energy_valuations",
+                "energy_model_version": ENERGY_MODEL_VERSION, "report": report,
+            })
+            existing.add(period_id)
+    return candidate
