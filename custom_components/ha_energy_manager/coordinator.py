@@ -186,8 +186,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                         candidate = append_cost_interval(
                             candidate, import_start, timestamp, import_delta, 0.0,
                             price_config.get("tariff_profiles", []),
-                            float(price_config.get("import_price", 0)),
-                            float(price_config.get("feedin_price", 0)), "import",
+                            import_fallback,
+                            feed_in_fallback, "import",
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
