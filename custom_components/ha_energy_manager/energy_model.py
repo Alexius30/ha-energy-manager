@@ -217,12 +217,50 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
     return candidate
 
 
-def sync_energy_sources(data: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-    """Refresh active source and asset registries without changing historical records."""
+def sync_energy_sources(
+    data: dict[str, Any], config: dict[str, Any],
+    effective_at: datetime | str | None = None,
+) -> dict[str, Any]:
+    """Version source assignments; retired entity mappings remain auditable."""
     candidate = ensure_energy_schema(data)
-    candidate["energy_sources"] = sources_from_config(config)
+    effective = _iso(effective_at or datetime.now().astimezone())
+    desired = sources_from_config(config)
+    active = {
+        item.get("source_id"): item for item in candidate["energy_sources"]
+        if item.get("enabled", True) and item.get("valid_to") is None
+    }
+    desired_ids = {item["source_id"] for item in desired}
+    retained = []
+    for old in candidate["energy_sources"]:
+        if old.get("enabled", True) and old.get("valid_to") is None and old.get("source_id") not in desired_ids:
+            retired = deepcopy(old)
+            retired["enabled"] = False
+            retired["valid_to"] = effective
+            retained.append(retired)
+        else:
+            retained.append(old)
+    current_sources = []
+    for source in desired:
+        old = active.get(source["source_id"])
+        if old and old.get("entity_id") == source.get("entity_id") and old.get("asset_id") == source.get("asset_id"):
+            current_sources.append(old)
+            continue
+        if old:
+            retired = deepcopy(old)
+            retired["enabled"] = False
+            retired["valid_to"] = effective
+            retained = [item for item in retained if item.get("source_version_id") != old.get("source_version_id")]
+            retained.append(retired)
+        version_identity = "|".join((source["source_id"], str(source.get("entity_id")), effective))
+        source["source_version_id"] = sha256(version_identity.encode("utf-8")).hexdigest()
+        source["valid_from"] = effective
+        source["valid_to"] = None
+        current_sources.append(source)
+    candidate["energy_sources"] = retained + [
+        item for item in current_sources if item not in retained
+    ]
     assets = {"house": {"asset_id": "house", "asset_type": "site", "name": config.get("display_name", "Haus")}}
-    for source in candidate["energy_sources"]:
+    for source in current_sources:
         asset_id = source["asset_id"]
         if asset_id == "house:grid":
             assets[asset_id] = {"asset_id": asset_id, "asset_type": "grid_connection", "name": "Netzanschluss"}
