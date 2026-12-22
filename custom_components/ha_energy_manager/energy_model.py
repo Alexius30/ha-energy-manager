@@ -152,7 +152,7 @@ def make_energy_valuation(
 def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
     """Add the canonical schema containers without discarding legacy records."""
     candidate = deepcopy(data)
-    candidate.setdefault("energy_model_version", ENERGY_MODEL_VERSION)
+    candidate.setdefault("energy_model_version", 0)
     for key, default in (
         ("energy_sources", []), ("energy_intervals", []),
         ("energy_valuations", []), ("daily_energy", {}),
@@ -404,3 +404,44 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
     _refresh_daily_derived(candidate)
     candidate["energy_model_version"] = ENERGY_MODEL_VERSION
     return candidate
+
+def append_meter_interval(
+    data: dict[str, Any], source_id: str, asset_id: str, flow_type: str,
+    start: datetime, end: datetime, energy_kwh: float, *,
+    direction: str, tariff_profiles: list[dict[str, Any]],
+    fallback_price: float, tariff_versions: list[dict[str, Any]] | None = None,
+    quality: str = "estimated", provenance: str = "home_assistant_cumulative_meter",
+) -> dict[str, Any]:
+    """Create one canonical interval and immutable per-price-segment valuations."""
+    try:
+        from .tariff_engine import calculate_interval_cost
+    except ImportError:
+        from tariff_engine import calculate_interval_cost
+    interval = make_energy_interval(
+        source_id, asset_id, flow_type, start, end, energy_kwh,
+        quality=quality, provenance=provenance,
+    )
+    calculation = calculate_interval_cost(
+        start, end, energy_kwh, tariff_profiles, direction, fallback_price,
+    )
+    versions = tariff_versions or []
+    valuations = []
+    for segment in calculation.get("segments", []):
+        tariff_id = segment.get("tariff_id") or ("base_import" if direction == "import" else "base_feed_in")
+        segment_start = datetime.fromisoformat(segment["start"])
+        candidates = [
+            item for item in versions
+            if item.get("tariff_id") == tariff_id
+            and item.get("direction") == direction
+            and datetime.fromisoformat(item.get("effective_at", "1970-01-01T00:00:00+00:00")) <= segment_start
+        ]
+        version = candidates[-1] if candidates else None
+        valuations.append(make_energy_valuation(
+            interval["id"], segment["start"], segment["end"], direction,
+            float(segment.get("energy_kwh", 0)), float(segment.get("price_eur_kwh", fallback_price)),
+            tariff_id=tariff_id,
+            tariff_version_id=version.get("tariff_version_id") if version else "unversioned:" + tariff_id,
+            quality=quality,
+            metadata={"source_provenance": provenance},
+        ))
+    return append_energy_interval(data, interval, valuations)
