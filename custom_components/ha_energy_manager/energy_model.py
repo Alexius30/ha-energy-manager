@@ -541,6 +541,17 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
         recorded = legacy_tariff.get("recorded_at")
         if not recorded:
             continue
+        try:
+            datetime.fromisoformat(recorded)
+            price = float(legacy_tariff.get("price_eur_kwh", 0))
+            effective_to = legacy_tariff.get("valid_to")
+            if effective_to:
+                datetime.fromisoformat(effective_to)
+            direction = legacy_tariff.get("direction", "import")
+            if direction not in DIRECTIONS or not isfinite(price) or price < 0:
+                continue
+        except (TypeError, ValueError):
+            continue
         legacy_id = "legacy:" + str(legacy_tariff.get("id") or recorded + ":" + str(legacy_tariff.get("tariff_id")))
         if legacy_id in known_tariff_versions:
             continue
@@ -551,10 +562,10 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
             "tariff_version_id": legacy_id,
             "tariff_id": str(legacy_tariff.get("tariff_id") or legacy_tariff.get("id") or "legacy"),
             "name": legacy_tariff.get("name") or "Historischer Tarif",
-            "direction": legacy_tariff.get("direction", "import"),
-            "price_eur_kwh": float(legacy_tariff.get("price_eur_kwh", 0)),
+            "direction": direction,
+            "price_eur_kwh": price,
             "valid_from": profile_valid_from, "valid_to": None,
-            "effective_at": recorded, "effective_to": legacy_tariff.get("valid_to"),
+            "effective_at": recorded, "effective_to": effective_to,
             "start_time": legacy_tariff.get("start_time"),
             "end_time": legacy_tariff.get("end_time"),
             "weekdays": list(legacy_tariff.get("weekdays", range(7))),
