@@ -13,6 +13,7 @@ from .const import DOMAIN
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
 from .billing_manager import calculate_period_cost, create_invoice_record
+from .energy_model import summarize_period, sync_energy_sources, sync_tariff_versions
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
@@ -235,6 +236,20 @@ class EnergyConfigView(HomeAssistantView):
                         "recorded_at": recorded_at, "change_type": "tariff_update",
                     })
             candidate["app_config"] = config
+            candidate = sync_energy_sources(candidate, config)
+            if previous_price != new_price:
+                live_price = None
+                if new_price.get("source") == "ha_entity" and new_price.get("price_entity"):
+                    live_state = self.hass.states.get(new_price["price_entity"])
+                    try:
+                        candidate_value = float(live_state.state) if live_state else None
+                        if candidate_value is not None and 0 <= candidate_value <= 100:
+                            live_price = candidate_value
+                    except (TypeError, ValueError):
+                        live_price = None
+                candidate = sync_tariff_versions(
+                    candidate, new_price, recorded_at, live_import_price=live_price
+                )
             try:
                 await entry["store"].async_save(candidate)
             except Exception as err:
@@ -293,6 +308,30 @@ class EnergyDataView(HomeAssistantView):
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
         data = entry["stored_data"]
         return self.json({"summary": _data_summary(data), "data": data})
+
+
+class EnergyReportView(HomeAssistantView):
+    """Return canonical energy and financial aggregates for a date range."""
+    url = "/api/ha_energy_manager/report"
+    name = "api:ha_energy_manager:report"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        start = request.query.get("start")
+        end = request.query.get("end")
+        if not start or not end:
+            raise web.HTTPBadRequest(text="Bitte Start- und Enddatum als YYYY-MM-DD angeben.")
+        try:
+            report = summarize_period(entry["stored_data"], start, end)
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        return self.json({"report": report})
 
 
 class EnergyInvoiceView(HomeAssistantView):
