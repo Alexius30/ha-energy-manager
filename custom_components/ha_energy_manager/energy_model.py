@@ -275,7 +275,7 @@ def create_tariff_version(
         "price_eur_kwh": float(tariff.get("price_eur_kwh", 0)),
         "valid_from": tariff.get("valid_from") or effective,
         "valid_to": tariff.get("valid_to"),
-        "effective_at": effective,
+        "effective_at": effective, "effective_to": None,
         "start_time": tariff.get("start_time"), "end_time": tariff.get("end_time"),
         "weekdays": list(tariff.get("weekdays", range(7))),
         "enabled": tariff.get("enabled", True),
@@ -434,6 +434,7 @@ def append_meter_interval(
             if item.get("tariff_id") == tariff_id
             and item.get("direction") == direction
             and datetime.fromisoformat(item.get("effective_at", "1970-01-01T00:00:00+00:00")) <= segment_start
+            and (not item.get("effective_to") or segment_start < datetime.fromisoformat(item["effective_to"]))
         ]
         version = candidates[-1] if candidates else None
         valuations.append(make_energy_valuation(
@@ -445,3 +446,54 @@ def append_meter_interval(
             metadata={"source_provenance": provenance},
         ))
     return append_energy_interval(data, interval, valuations)
+
+def sync_tariff_versions(
+    data: dict[str, Any], price_config: dict[str, Any],
+    effective_at: datetime | str, *, live_import_price: float | None = None,
+) -> dict[str, Any]:
+    """Append immutable tariff versions and close superseded versions."""
+    candidate = ensure_energy_schema(data)
+    effective = _iso(effective_at)
+    snapshots = [
+        {"id": "base_import", "name": "Grundtarif Netzbezug", "direction": "import",
+         "price_eur_kwh": live_import_price if live_import_price is not None else price_config.get("import_price", 0),
+         "is_base": True, "source": price_config.get("source", "manual")},
+        {"id": "base_feed_in", "name": "Grundtarif Einspeisung", "direction": "feed_in",
+         "price_eur_kwh": price_config.get("feedin_price", 0),
+         "is_base": True, "source": "manual"},
+    ]
+    for profile in price_config.get("tariff_profiles", []):
+        snapshots.append({**profile, "source": "manual"})
+    desired = {}
+    for item in snapshots:
+        version = create_tariff_version(item, effective)
+        key = (version["tariff_id"], version["direction"])
+        desired[key] = version
+    active = {}
+    for version in candidate["tariff_versions"]:
+        if version.get("effective_to") is None:
+            active[(version.get("tariff_id"), version.get("direction"))] = version
+    for key, old in active.items():
+        new = desired.get(key)
+        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source")
+        if new is None or any(old.get(field) != new.get(field) for field in comparable):
+            old["effective_to"] = effective
+    for key, version in desired.items():
+        old = active.get(key)
+        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source")
+        if old is None or any(old.get(field) != version.get(field) for field in comparable):
+            candidate["tariff_versions"].append(version)
+    return candidate
+
+
+def record_live_import_price(
+    data: dict[str, Any], price_eur_kwh: float, effective_at: datetime | str,
+) -> dict[str, Any]:
+    """Version a changing HA price sensor only when its value actually changes."""
+    price = float(price_eur_kwh)
+    if not isfinite(price) or price < 0:
+        return ensure_energy_schema(data)
+    config = deepcopy(data.get("app_config", {}).get("price", {}))
+    config["source"] = "ha_entity"
+    config["import_price"] = price
+    return sync_tariff_versions(data, config, effective_at, live_import_price=price)
