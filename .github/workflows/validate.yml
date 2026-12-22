@@ -1,0 +1,43 @@
+name: Validate integration
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Compile Python files
+        run: python -m compileall -q custom_components/ha_energy_manager
+
+      - name: Validate JSON resources
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          paths = [
+              Path("custom_components/ha_energy_manager/manifest.json"),
+              Path("custom_components/ha_energy_manager/strings.json"),
+              Path("custom_components/ha_energy_manager/translations/de.json"),
+              Path("custom_components/ha_energy_manager/translations/en.json"),
+              Path("hacs.json"),
+          ]
+          for path in paths:
+              json.loads(path.read_text(encoding="utf-8"))
+              print(f"OK: {path}")
+          PY
+
+      - name: Run Home Assistant integration validation
+        uses: home-assistant/actions/hassfest@master
