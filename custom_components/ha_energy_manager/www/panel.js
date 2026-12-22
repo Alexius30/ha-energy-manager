@@ -717,8 +717,12 @@ class HaEnergyManagerPanel extends HTMLElement {
     const status = this.shadowRoot.querySelector("#save-status") || this.shadowRoot.querySelector("#global-status");
     if (status) status.textContent = "Speichere …";
     try {
+      const payload = JSON.parse(JSON.stringify(this._config));
+      try { payload.price.tariff_profiles = JSON.parse(payload.price.tariff_profiles_json || "[]"); }
+      catch (_) { throw new Error("Tarifprofile sind kein gültiges JSON."); }
+      delete payload.price.tariff_profiles_json;
       const response = await this._api("/api/ha_energy_manager/config", {
-        method: "POST", body: JSON.stringify(this._config)
+        method: "POST", body: JSON.stringify(payload)
       });
       const result = await response.json();
       this._config = this._normalizeConfig(result.config);
