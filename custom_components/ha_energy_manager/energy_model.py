@@ -102,6 +102,7 @@ def make_energy_interval(
     source_id: str, asset_id: str, flow_type: str,
     start: datetime | str, end: datetime | str, energy_kwh: float, *,
     quality: str = "measured", provenance: str = "home_assistant_meter",
+    source_version_id: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a canonical energy interval with deterministic identity."""
@@ -120,7 +121,8 @@ def make_energy_interval(
     return {
         "id": sha256(identity.encode("utf-8")).hexdigest(),
         "schema_version": ENERGY_MODEL_VERSION,
-        "source_id": source_id, "asset_id": asset_id, "flow_type": flow_type,
+        "source_id": source_id, "source_version_id": source_version_id,
+        "asset_id": asset_id, "flow_type": flow_type,
         "start": start_iso, "end": end_iso, "energy_kwh": round(amount, 9),
         "unit": "kWh", "quality": quality, "provenance": provenance,
         "metadata": deepcopy(metadata or {}),
@@ -131,7 +133,7 @@ def integrate_power_interval(
     source_id: str, asset_id: str, flow_type: str,
     previous_time: datetime, current_time: datetime,
     previous_power_w: float, current_power_w: float, *,
-    max_gap_seconds: int = 300,
+    max_gap_seconds: int = 300, source_version_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Integrate two power samples by trapezoidal rule; reject stale gaps."""
     if current_time <= previous_time:
@@ -148,6 +150,7 @@ def integrate_power_interval(
     return make_energy_interval(
         source_id, asset_id, flow_type, previous_time, current_time, energy,
         quality="estimated", provenance="trapezoidal_power_integration",
+        source_version_id=source_version_id,
         metadata={"sample_seconds": round(seconds, 3)},
     )
 
