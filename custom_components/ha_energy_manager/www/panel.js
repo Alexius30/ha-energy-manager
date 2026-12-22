@@ -252,7 +252,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Darstellung</h3>' + this._themeSelectorMarkup() + '</div>
+      <div class="subsection"><h3>Darstellung</h3>${this._themeSelectorMarkup()}</div>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
@@ -302,6 +302,30 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this._config) {
       this.shadowRoot.innerHTML = `<main class="page"><section class="panel"><h2>HA Energy Manager</h2><p>${this._escape(this._loadError || "Konfiguration wird geladen …")}</p><button id="retry-load" type="button">Erneut versuchen</button></section></main>`;
       this.shadowRoot.querySelector("#retry-load")?.addEventListener("click", () => { this._loadError = ""; this._loadAttempted = false; this._loadInitial(); });
+      return;
+    }
+    this._applySelectedTheme();
+    if (this._settingsOpen) {
+      this.shadowRoot.innerHTML = '<style>:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color)}.page{max-width:1440px;margin:auto;padding:28px}.sensor-setting{display:flex;flex-direction:column;gap:8px;min-width:0}.sensor-live{display:flex;align-items:center;gap:9px;padding:10px;border:1px solid var(--divider-color);border-radius:10px;background:var(--secondary-background-color);font-size:12px}.sensor-live strong{margin-left:auto;white-space:nowrap}.sensor-live small{display:block;color:var(--secondary-text-color);margin-top:3px}.live-entity{min-width:0;overflow-wrap:anywhere}.live-dot{width:9px;height:9px;border-radius:50%;background:var(--disabled-text-color,#999);flex:none}.sensor-live.ok .live-dot{background:var(--success-color,#43a047)}.sensor-live.error .live-dot{background:var(--error-color,#db4437)}.settings .subsection{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.settings .subsection h3{grid-column:1/-1}.settings .plant-edit{display:flex;flex-direction:column;gap:12px}.settings .plant-head{display:flex;justify-content:space-between;align-items:center}.settings .field{display:flex;flex-direction:column;gap:7px}.settings input,.settings select{width:100%;min-height:40px;padding:8px;border:1px solid var(--divider-color);border-radius:9px;background:var(--secondary-background-color);color:var(--primary-text-color)}button{border:0;border-radius:9px;padding:10px 14px;background:var(--primary-color);color:var(--text-primary-color,#fff);font:inherit;cursor:pointer}.quiet{background:transparent;color:var(--primary-text-color);border:1px solid var(--divider-color)}.secondary{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)}.actions{display:flex;justify-content:space-between;gap:12px;margin-top:20px;align-items:center}.hint{color:var(--secondary-text-color);font-size:13px}</style><main class="page">' +
+        this._settingsMarkup() + '</main>';
+      this.shadowRoot.querySelector("#theme-select")?.addEventListener("change", (event) => {
+        this._config.theme = event.target.value;
+        this._applySelectedTheme();
+      });
+      this.shadowRoot.querySelector("#close-settings")?.addEventListener("click", () => { this._settingsOpen = false; this._render(); });
+      this.shadowRoot.querySelector("#add-plant")?.addEventListener("click", () => {
+        this._config.plants.push({ id: "pv-" + Date.now(), name: "PV-Anlage " + (this._config.plants.length + 1), power_entity: "", energy_entity: "" });
+        this._render();
+      });
+      this.shadowRoot.querySelectorAll("[data-remove-plant]").forEach((button) => button.addEventListener("click", () => {
+        this._config.plants.splice(Number(button.dataset.removePlant), 1); this._render();
+      }));
+      this.shadowRoot.querySelectorAll("[data-field]").forEach((field) => {
+        if (field.tagName === "HA-ENTITY-PICKER") return;
+        field.addEventListener(field.tagName === "INPUT" ? "input" : "change", () => this._setField(field.dataset.field, field.value));
+      });
+      this._wirePickers();
+      this.shadowRoot.querySelector("#save-config")?.addEventListener("click", () => this._saveConfig());
       return;
     }
     const m = this._powerMetrics();
@@ -475,7 +499,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       for (const row of sourceMap?.[item.entity] || []) {
         const value = Number(row[valueKey]);
         if (!Number.isFinite(value)) continue;
-        const key = Number(row.start);
+        const key = typeof row.start === "number" ? (row.start < 1000000000000 ? row.start * 1000 : row.start) : Date.parse(row.start);
+        if (!Number.isFinite(key)) continue;
         if (!merged.has(key)) merged.set(key, { start: key, values: {} });
         merged.get(key).values[item.entity] = value;
       }
