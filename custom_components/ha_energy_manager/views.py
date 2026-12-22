@@ -142,8 +142,17 @@ class EnergyConfigView(HomeAssistantView):
             raise web.HTTPBadRequest(text="Ungültiges JSON.")
         config = _validate_config(self.hass, payload)
         data = entry["stored_data"]
-        data["app_config"] = config
-        await entry["store"].async_save(data)
+        async with entry["storage_lock"]:
+            candidate = json.loads(json.dumps(data))
+            candidate["app_config"] = config
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(
+                    text="Konfiguration konnte nicht dauerhaft gespeichert werden. Die bisherige Konfiguration bleibt erhalten."
+                ) from err
+            data.clear()
+            data.update(candidate)
         coordinator = entry.get("coordinator")
         if coordinator:
             plants = config["plants"]
