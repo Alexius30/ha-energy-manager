@@ -36,12 +36,18 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}")
+    store_file_exists = await hass.async_add_executor_job(Path(store.path).exists)
     try:
         stored_data = await store.async_load()
     except Exception as err:
         raise ConfigEntryNotReady(f"Datenspeicher konnte nicht sicher gelesen werden: {err}") from err
     if stored_data is not None and not isinstance(stored_data, dict):
         raise ConfigEntryNotReady("Der vorhandene Datenspeicher hat ein ungültiges Format. Er wird nicht überschrieben.")
+    if stored_data is None and store_file_exists:
+        raise ConfigEntryNotReady(
+            "Der vorhandene Datenspeicher ist beschädigt oder hat ein nicht unterstütztes Format. "
+            "Home Assistant hat die Datei gegebenenfalls als .corrupt gesichert; es wird kein leerer Speicher angelegt."
+        )
     is_new_store = stored_data is None
     if stored_data is None:
         stored_data = {
