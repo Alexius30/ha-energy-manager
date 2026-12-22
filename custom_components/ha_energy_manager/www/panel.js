@@ -384,7 +384,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) throw new Error("Der ausgewählte Zeitraum ist ungültig.");
       const days = (end - start) / 86400000;
       const energyPeriod = this._config.period === "day" ? "hour" : this._config.period === "month" ? "day" : this._config.period === "year" ? "month" : days <= 7 ? "hour" : days <= 100 ? "day" : "month";
-      const powerPeriod = days <= 1 ? "5minute" : days <= 31 ? "hour" : "day";
+      const recentWindow = end.getTime() >= Date.now() - 7 * 86400000;
+      const powerPeriod = days <= 7 && recentWindow ? "5minute" : days <= 31 ? "hour" : "day";
       const energyPromise = energyIds.length ? this._hass.callWS({
         type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
         statistic_ids: [...new Set(energyIds)], period: energyPeriod, types: ["change"]
