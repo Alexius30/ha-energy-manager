@@ -227,7 +227,12 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation" and item.get("enabled", True) and item.get("valid_to") is None), None)
                     source_id = configured.get("source_id") if configured else "pv:" + source["entity_id"]
                     asset_id = configured.get("asset_id") if configured else "pv:unmapped"
-                    interval = make_energy_interval(source_id, asset_id, "pv_generation", interval_start, timestamp, delta, quality="measured", provenance="home_assistant_cumulative_meter")
+                    interval = make_energy_interval(
+                        source_id, asset_id, "pv_generation", interval_start, timestamp,
+                        delta, quality="measured", provenance="home_assistant_cumulative_meter",
+                        source_version_id=configured.get("source_version_id") if configured else None,
+                        metadata={"entity_id": source["entity_id"]},
+                    )
                     candidate = append_energy_interval(candidate, interval)
                     pv_deltas.append(delta)
                     pv_bounds.append((interval_start, timestamp))
