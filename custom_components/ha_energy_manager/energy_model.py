@@ -154,27 +154,46 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
     candidate = deepcopy(data)
     candidate.setdefault("energy_model_version", 0)
     for key, default in (
-        ("energy_sources", []), ("energy_intervals", []),
+        ("energy_sources", []), ("energy_assets", []), ("energy_consumers", []),
+        ("energy_allocations", []), ("energy_intervals", []),
         ("energy_valuations", []), ("daily_energy", {}),
         ("daily_financials", {}), ("tariff_versions", []),
         ("billing_periods", []), ("energy_power_samples", {}),
     ):
         candidate.setdefault(key, deepcopy(default))
     for key, expected in (
-        ("energy_sources", list), ("energy_intervals", list),
+        ("energy_sources", list), ("energy_assets", list), ("energy_consumers", list),
+        ("energy_allocations", list), ("energy_intervals", list),
         ("energy_valuations", list), ("daily_energy", dict),
         ("daily_financials", dict), ("tariff_versions", list),
         ("billing_periods", list), ("energy_power_samples", dict),
     ):
         if not isinstance(candidate.get(key), expected):
             raise ValueError(f"Datenspeicher-Feld '{key}' besitzt einen ungültigen Typ.")
+    for key in ("energy_sources", "energy_assets", "energy_consumers", "energy_allocations", "energy_intervals", "energy_valuations", "tariff_versions"):
+        if any(not isinstance(item, dict) for item in candidate[key]):
+            raise ValueError(f"Datensätze in '{key}' müssen Objekte sein.")
     return candidate
 
 
 def sync_energy_sources(data: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-    """Refresh active source definitions while preserving historical interval references."""
+    """Refresh active source and asset registries without changing historical records."""
     candidate = ensure_energy_schema(data)
     candidate["energy_sources"] = sources_from_config(config)
+    assets = {"house": {"asset_id": "house", "asset_type": "site", "name": config.get("display_name", "Haus")}}
+    for source in candidate["energy_sources"]:
+        asset_id = source["asset_id"]
+        if asset_id == "house:grid":
+            assets[asset_id] = {"asset_id": asset_id, "asset_type": "grid_connection", "name": "Netzanschluss"}
+        elif asset_id == "house:battery":
+            assets[asset_id] = {"asset_id": asset_id, "asset_type": "storage", "name": "Hausbatterie"}
+        elif asset_id.startswith("pv:"):
+            plant_id = asset_id.split(":", 1)[1]
+            plant = next((item for item in config.get("plants", []) if item.get("id") == plant_id), {})
+            assets[asset_id] = {"asset_id": asset_id, "asset_type": "generation", "name": plant.get("name", plant_id)}
+    candidate["energy_assets"] = list(assets.values())
+    # Consumer and allocation registries are intentionally empty in this release.
+    # Their schema is ready for future consumers; no EV or charger is configured.
     return candidate
 
 
