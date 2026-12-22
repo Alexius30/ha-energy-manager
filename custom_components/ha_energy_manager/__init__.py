@@ -1,6 +1,7 @@
 """HA Energy Manager integration."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from homeassistant.components import frontend
@@ -9,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
+from homeassistant.exceptions import ConfigEntryNotReady
 
 from .views import EnergyConfigView, EnergyDataView, EnergyEntitiesView, EnergyExportView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION
@@ -32,7 +34,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}")
-    stored_data = await store.async_load()
+    try:
+        stored_data = await store.async_load()
+    except Exception as err:
+        raise ConfigEntryNotReady(f"Datenspeicher konnte nicht sicher gelesen werden: {err}") from err
+    if stored_data is not None and not isinstance(stored_data, dict):
+        raise ConfigEntryNotReady("Der vorhandene Datenspeicher hat ein ungültiges Format. Er wird nicht überschrieben.")
     if stored_data is None:
         stored_data = {
             "schema_version": STORAGE_VERSION, "created_at": None,
@@ -40,12 +47,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "feed_in_history": [], "invoices": [],
         }
 
+    expected_types = {
+        "daily_totals": dict, "meter_baselines": dict,
+        "tariff_history": list, "feed_in_history": list, "invoices": list,
+    }
+    for key, expected_type in expected_types.items():
+        if key in stored_data and not isinstance(stored_data[key], expected_type):
+            raise ConfigEntryNotReady(
+                f"Datenspeicher-Feld '{key}' ist beschädigt. Die vorhandenen Daten werden nicht überschrieben."
+            )
     stored_data.setdefault("schema_version", STORAGE_VERSION)
+    if not isinstance(stored_data["schema_version"], int) or stored_data["schema_version"] > STORAGE_VERSION:
+        raise ConfigEntryNotReady("Der Datenspeicher stammt aus einer neueren Version. Update wird zum Schutz der Daten abgebrochen.")
     stored_data.setdefault("daily_totals", {})
     stored_data.setdefault("meter_baselines", {})
     stored_data.setdefault("tariff_history", [])
     stored_data.setdefault("feed_in_history", [])
     stored_data.setdefault("invoices", [])
+    if "app_config" in stored_data and not isinstance(stored_data["app_config"], dict):
+        raise ConfigEntryNotReady("Die gespeicherte Konfiguration ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
 
     # Migrate existing 0.6.0 sensor selections into the panel-owned settings.
     if "app_config" not in stored_data:
@@ -90,7 +110,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 
-    coordinator = EnergyDataCoordinator(hass, entry, store, stored_data)
+    storage_lock = asyncio.Lock()
+    coordinator = EnergyDataCoordinator(hass, entry, store, stored_data, storage_lock)
     app_config = stored_data["app_config"]
     coordinator.entities.update({
         "pv_power_entities": [p["power_entity"] for p in app_config.get("plants", []) if p.get("power_entity")],
@@ -106,6 +127,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     hass.data[DOMAIN][entry.entry_id] = {
         "store": store, "stored_data": stored_data, "coordinator": coordinator,
+        "storage_lock": storage_lock,
     }
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
