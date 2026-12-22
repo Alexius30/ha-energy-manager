@@ -25,7 +25,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   set hass(value) {
     this._hass = value;
     if (!this._loading && !this._config && !this._loadAttempted) this._loadInitial();
-    else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA"].includes(this.shadowRoot.activeElement.tagName)) this._render();
+    else if (!this.shadowRoot.activeElement || !["INPUT", "SELECT", "TEXTAREA", "HA-ENTITY-PICKER"].includes(this.shadowRoot.activeElement.tagName)) this._render();
   }
 
   set panel(value) {
@@ -491,6 +491,10 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._saveMessage = silent ? "" : "Einstellungen gespeichert.";
       this._loadError = "";
       if (!silent) this._settingsOpen = true;
+      if (this._dataVisible && !silent) {
+        this._statisticsPayload = null;
+        await this._loadStatistics();
+      }
       this._render();
     } catch (error) {
       if (status) status.textContent = error.message || "Speichern fehlgeschlagen.";
