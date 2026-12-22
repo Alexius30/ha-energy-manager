@@ -22,6 +22,18 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._saveMessage = "";
     this._priceHistory = [];
     this._tariffDeleteConfirm = null;
+    this._clockTimer = null;
+  }
+
+  connectedCallback() {
+    if (!this._clockTimer) this._clockTimer = setInterval(() => {
+      if (this._config && !this._settingsOpen) this._render();
+    }, 60000);
+  }
+
+  disconnectedCallback() {
+    if (this._clockTimer) clearInterval(this._clockTimer);
+    this._clockTimer = null;
   }
 
   set hass(value) {
@@ -316,7 +328,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _currentTariffMarkup() {
     const describe = (tariff, label) => '<article class="current-tariff"><span class="tariff-direction">' + label + '</span><strong>' + this._escape(tariff.name) + '</strong><div class="current-price">' + this._formatTariffPrice(tariff.price_eur_kwh) + ' €/kWh</div><small>' + (tariff.isBase ? 'Grundtarif – gilt, wenn keine passende aktive Tarifzone greift.' : 'Tarifzone ersetzt den Grundtarif während ihrer Gültigkeit vollständig.') + '</small></article>';
-    return '<div class="current-tariff-grid">' + describe(this._currentTariff("import"), "Aktueller Netzbezug") + describe(this._currentTariff("feed_in"), "Aktuelle Einspeisung") + '</div>' + this._tariffForecastMarkup();
+    return '<div class="current-tariff-grid">' + describe(this._currentTariff("import"), "Aktueller Netzbezug") + describe(this._currentTariff("feed_in"), "Aktuelle Einspeisung") + '</div>';
   }
   _tariffEditor(profile, index) {
     const days = [{v:0,n:"Mo"},{v:1,n:"Di"},{v:2,n:"Mi"},{v:3,n:"Do"},{v:4,n:"Fr"},{v:5,n:"Sa"},{v:6,n:"So"}];
@@ -561,6 +573,9 @@ class HaEnergyManagerPanel extends HTMLElement {
           ${this._card(this._sensor(this._config.grid.import_energy_entity,"Netzbezug","kWh"),"↓")}
           ${this._card(this._sensor(this._config.grid.export_energy_entity,"Netzeinspeisung","kWh"),"↑")}
         </div></section>
+        <section class="panel tariff-dashboard"><div class="section-head"><div><div class="eyebrow">Preisübersicht</div><h2>Stromtarif aktuell &amp; Vorschau</h2></div><span class="hint">Nächste 48 Stunden</span></div>
+          ${this._currentTariffMarkup()}${this._tariffForecastMarkup()}
+        </section>
         <section class="panel"><div class="section-head"><div><div class="eyebrow">Erzeugung</div><h2>Meine PV-Anlagen</h2></div><span class="hint">${this._config.plants.length} Anlage(n)</span></div>
           <div class="plants">${plants || '<p class="empty">Noch keine PV-Anlage konfiguriert.</p>'}</div>
         </section>
