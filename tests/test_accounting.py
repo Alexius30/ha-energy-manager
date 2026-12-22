@@ -111,6 +111,7 @@ class DailyAggregationTests(unittest.TestCase):
         self.assertEqual(data["invoices"], [{"id": "invoice-1", "total": 123.45}])
 
     def test_grid_meter_entity_changes_start_a_fresh_baseline(self):
+        from datetime import datetime, timedelta
         data = {}
         first = datetime(2026, 12, 22, 10, 0)
         update_daily_totals(data, {"grid_import_energy_entity:sensor.old": 100.0}, first)
