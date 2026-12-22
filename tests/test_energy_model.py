@@ -10,7 +10,7 @@ MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manage
 sys.path.insert(0, str(MODULE_DIR))
 from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
-    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation,
+    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
     sync_tariff_versions, ensure_closed_period_snapshots,
 )
@@ -159,6 +159,17 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(len(migrated["energy_intervals"]), 1)
         self.assertEqual(len(migrated["energy_valuations"]), 1)
         self.assertAlmostEqual(migrated["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.2)
+
+    def test_incomplete_pv_self_consumption_is_not_reported_as_a_partial_total(self):
+        data = ensure_energy_schema({})
+        data["energy_sources"] = [{"role": "grid_export", "enabled": True}]
+        pv = make_energy_interval("pv:1", "pv:1", "pv_generation", self.start, self.end, 2.0)
+        data = append_energy_interval(data, pv)
+        data = mark_daily_quality(data, self.start.date(), "pv_self_consumption_incomplete")
+        report = summarize_period(data, "2026-12-22", "2026-12-23")
+        self.assertNotIn("pv_self_consumption_kwh", report["energy_kwh"])
+        self.assertIsNone(report["pv_self_consumption_ratio"])
+        self.assertIn("pv_self_consumption_incomplete", report["quality_flags"])
 
     def test_completed_month_snapshot_is_created_once(self):
         from datetime import date
