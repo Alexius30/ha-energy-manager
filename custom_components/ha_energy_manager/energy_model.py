@@ -672,13 +672,25 @@ def sync_tariff_versions(
     """Append immutable tariff versions and close superseded versions."""
     candidate = ensure_energy_schema(data)
     effective = _iso(effective_at)
+    if live_import_price is None and price_config.get("source") == "ha_entity":
+        previous_live = next((
+            item for item in reversed(candidate["tariff_versions"])
+            if item.get("tariff_id") == "base_import"
+            and item.get("direction") == "import"
+            and item.get("source") == "ha_entity"
+            and item.get("source_entity_id") == price_config.get("price_entity")
+            and item.get("effective_to") is None
+        ), None)
+        if previous_live:
+            live_import_price = float(previous_live.get("price_eur_kwh", price_config.get("import_price", 0)))
     snapshots = [
         {"id": "base_import", "name": "Grundtarif Netzbezug", "direction": "import",
          "price_eur_kwh": live_import_price if live_import_price is not None else price_config.get("import_price", 0),
-         "is_base": True, "source": price_config.get("source", "manual")},
+         "is_base": True, "source": price_config.get("source", "manual"),
+         "source_entity_id": price_config.get("price_entity") if price_config.get("source") == "ha_entity" else None},
         {"id": "base_feed_in", "name": "Grundtarif Einspeisung", "direction": "feed_in",
          "price_eur_kwh": price_config.get("feedin_price", 0),
-         "is_base": True, "source": "manual"},
+         "is_base": True, "source": "manual", "source_entity_id": None},
     ]
     for profile in price_config.get("tariff_profiles", []):
         snapshots.append({**profile, "source": "manual"})
