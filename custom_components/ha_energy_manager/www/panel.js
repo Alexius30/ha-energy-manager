@@ -234,6 +234,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
       <div class="history-summary"><article><span>PV-Erzeugung</span><strong>${this._format(totals.pv)} kWh</strong></article><article><span>Netzbezug</span><strong>${this._format(totals.import)} kWh</strong></article><article><span>Einspeisung</span><strong>${this._format(totals.export)} kWh</strong></article></div>
+      ${this._statisticsChartsMarkup()}
       <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Für diesen Zeitraum sind noch keine lokalen Tageswerte vorhanden.</td></tr>'}</tbody></table></div>
       <p class="hint">Diese Ansicht nutzt aktuell die lokal gespeicherten Tagesaggregate. Die InfluxDB-Historie wird bewusst erst in einer späteren Entwicklungsphase ergänzt.</p>
     </section>`;
@@ -259,7 +260,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         .hero{margin-bottom:22px}.status,.hint{color:var(--secondary-text-color);font-size:13px}.status{border:1px solid var(--divider-color);border-radius:99px;padding:8px 13px}
         .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--success-color,#43a047);margin-right:7px}
         .section-title{font-size:17px;margin:0 0 12px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
-        .metric,.panel,.plant-card{border:1px solid var(--divider-color);border-radius:16px;background:var(--card-background-color,var(--secondary-background-color));box-shadow:var(--ha-card-box-shadow,none)}
+        .metric,.panel,.plant-card{border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color));border-radius:var(--ha-card-border-radius,16px);background:var(--ha-card-background,var(--card-background-color,var(--secondary-background-color)));box-shadow:var(--ha-card-box-shadow,none)}
         .metric{padding:17px;min-width:0}.metric-top{display:flex;gap:8px;align-items:center;color:var(--secondary-text-color);font-size:13px}.icon{color:var(--primary-color);font-size:18px}
         .value{font-size:clamp(21px,2.2vw,29px);font-weight:650;margin-top:16px;overflow-wrap:anywhere}.value small{font-size:12px;color:var(--secondary-text-color);font-weight:500}.entity{font-size:11px;color:var(--secondary-text-color);margin-top:7px;overflow-wrap:anywhere}.muted .value{font-size:14px;color:var(--secondary-text-color);font-weight:500}
         .panel{padding:19px;margin-top:18px}.plants{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}.plant-card{padding:15px}.plant-title{font-weight:650}.plant-values{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.plant-values span,.history-summary span{display:block;color:var(--secondary-text-color);font-size:12px}.plant-values strong{display:block;margin-top:5px;font-size:17px;overflow-wrap:anywhere}
@@ -269,11 +270,6 @@ class HaEnergyManagerPanel extends HTMLElement {
         .actions{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:20px}#save-status{font-size:13px;color:var(--secondary-text-color)}.empty{color:var(--secondary-text-color);font-size:13px}
         .filters{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}.filters .field{min-width:190px}.history-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}.history-summary article{padding:13px;border-radius:11px;background:var(--secondary-background-color)}.history-summary strong{display:block;font-size:20px;margin-top:5px}
         .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--divider-color);white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:var(--secondary-text-color);font-weight:600}
-        .theme-dark{--primary-background-color:#111827;--card-background-color:#1f2937;--secondary-background-color:#172033;--primary-text-color:#f3f4f6;--secondary-text-color:#aab4c4;--divider-color:#374151}
-        .theme-light{--primary-background-color:#f5f7fa;--card-background-color:#fff;--secondary-background-color:#edf1f5;--primary-text-color:#1f2937;--secondary-text-color:#64748b;--divider-color:#dbe2ea}
-        .theme-blue{--primary-background-color:#101d31;--card-background-color:#192c46;--secondary-background-color:#14243a;--primary-text-color:#edf5ff;--secondary-text-color:#a9bfd8;--divider-color:#304762;--primary-color:#4b9be8}
-        .theme-green{--primary-background-color:#12221d;--card-background-color:#1b332a;--secondary-background-color:#172a23;--primary-text-color:#edf8f1;--secondary-text-color:#b1c9ba;--divider-color:#345344;--primary-color:#52ad78}
-        .theme-dark{--primary-color:#60a5fa}.theme-light{--primary-color:#2879c7}
         @media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:540px){.grid{grid-template-columns:1fr}.page{padding:14px}.history-summary{grid-template-columns:1fr}.plant-values{grid-template-columns:1fr 1fr}}
       </style>
       <main class="page">
@@ -334,6 +330,133 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._customEnd = event.target.value; this._render();
     });
     this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
+  }
+
+
+  _statisticsRange() {
+    const period = this._config.period;
+    let start, end;
+    if (period === "custom") {
+      start = new Date(this._customStart + "T00:00:00");
+      end = new Date(this._customEnd + "T00:00:00");
+      end.setDate(end.getDate() + 1);
+    } else if (period === "month") {
+      const parts = this._historyDate.split("-").map(Number);
+      start = new Date(parts[0], parts[1] - 1, 1);
+      end = new Date(parts[0], parts[1], 1);
+    } else if (period === "year") {
+      const year = Number(this._historyDate.slice(0, 4));
+      start = new Date(year, 0, 1);
+      end = new Date(year + 1, 0, 1);
+    } else {
+      start = new Date(this._historyDate + "T00:00:00");
+      end = new Date(start);
+      end.setDate(end.getDate() + 1);
+    }
+    return { start, end };
+  }
+
+  async _loadStatistics() {
+    if (!this._hass?.callWS || !this._config || this._statisticsLoading) return;
+    const energyIds = [...this._config.plants.map((p) => p.energy_entity), this._config.grid.import_energy_entity, this._config.grid.export_energy_entity].filter(Boolean);
+    const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity].filter(Boolean);
+    if (!energyIds.length && !powerIds.length) {
+      this._statisticsPayload = { energy: {}, power: {}, error: "Bitte zuerst Sensoren zuordnen." };
+      return;
+    }
+    this._statisticsLoading = true;
+    this._render();
+    try {
+      const range = this._statisticsRange();
+      const start = range.start, end = range.end;
+      if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) throw new Error("Der ausgewählte Zeitraum ist ungültig.");
+      const days = (end - start) / 86400000;
+      const energyPeriod = this._config.period === "day" ? "hour" : this._config.period === "month" ? "day" : this._config.period === "year" ? "month" : days <= 7 ? "hour" : days <= 100 ? "day" : "month";
+      const powerPeriod = days <= 1 ? "5minute" : days <= 31 ? "hour" : "day";
+      const energyPromise = energyIds.length ? this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [...new Set(energyIds)], period: energyPeriod, types: ["change"]
+      }) : Promise.resolve({});
+      const powerPromise = powerIds.length ? this._hass.callWS({
+        type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: [...new Set(powerIds)], period: powerPeriod, types: ["mean"]
+      }) : Promise.resolve({});
+      const results = await Promise.all([energyPromise, powerPromise]);
+      this._statisticsPayload = { energy: results[0], power: results[1], error: "" };
+    } catch (error) {
+      this._statisticsPayload = { energy: {}, power: {}, error: error.message || "Statistiken konnten nicht geladen werden." };
+    } finally {
+      this._statisticsLoading = false;
+    }
+  }
+
+  _chartMarkup(title, sourceMap, series, valueKey, unit, kind) {
+    const merged = new Map();
+    for (const item of series) {
+      for (const row of sourceMap?.[item.entity] || []) {
+        const value = Number(row[valueKey]);
+        if (!Number.isFinite(value)) continue;
+        const key = Number(row.start);
+        if (!merged.has(key)) merged.set(key, { start: key, values: {} });
+        merged.get(key).values[item.entity] = value;
+      }
+    }
+    const points = [...merged.values()].sort((a, b) => a.start - b.start);
+    if (!points.length) return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-empty">Für diese Sensoren sind keine Home-Assistant-Statistiken vorhanden. Prüfe unter Entwicklerwerkzeuge → Statistik, ob die Sensoren Langzeitstatistiken liefern.</div></section>';
+    const width = 820, height = 250, left = 48, right = 18, top = 16, bottom = 38;
+    const plotW = width - left - right, plotH = height - top - bottom;
+    const values = points.flatMap((p) => series.map((item) => p.values[item.entity]).filter(Number.isFinite));
+    const min = kind === "bar" ? 0 : Math.min(0, ...values);
+    const max = Math.max(1, ...values);
+    const y = (v) => top + (max - v) / (max - min || 1) * plotH;
+    const x = (i) => left + (points.length <= 1 ? plotW / 2 : i * plotW / (points.length - 1));
+    const colors = ["var(--energy-solar-color,var(--success-color,#43a047))", "var(--energy-grid-consumption-color,var(--warning-color,#d99b20))", "var(--energy-battery-out-color,var(--info-color,#3985c6))", "var(--primary-color)"];
+    let svg = "";
+    for (let i = 0; i < 5; i++) {
+      const value = max - (max - min) * i / 4, yy = top + plotH * i / 4;
+      svg += '<line x1="' + left + '" y1="' + yy + '" x2="' + (width - right) + '" y2="' + yy + '" stroke="var(--divider-color)"/><text x="' + (left - 8) + '" y="' + (yy + 4) + '" text-anchor="end" fill="var(--secondary-text-color)" font-size="10">' + this._format(value) + '</text>';
+    }
+    if (kind === "bar") {
+      const group = plotW / points.length;
+      const barWidth = Math.max(2, Math.min(18, group * .72 / Math.max(1, series.length)));
+      points.forEach((point, index) => series.forEach((item, seriesIndex) => {
+        const value = point.values[item.entity];
+        if (!Number.isFinite(value)) return;
+        const bx = x(index) - group * .36 + seriesIndex * barWidth, by = y(Math.max(0, value));
+        svg += '<rect x="' + bx + '" y="' + by + '" width="' + (barWidth - 1) + '" height="' + Math.max(1, top + plotH - by) + '" rx="2" fill="' + colors[seriesIndex % colors.length] + '"><title>' + this._escape(item.label) + ': ' + this._format(value) + ' ' + unit + '</title></rect>';
+      }));
+    } else {
+      series.forEach((item, seriesIndex) => {
+        const coords = points.map((point, index) => Number.isFinite(point.values[item.entity]) ? x(index) + "," + y(point.values[item.entity]) : null).filter(Boolean).join(" ");
+        svg += '<polyline points="' + coords + '" fill="none" stroke="' + colors[seriesIndex % colors.length] + '" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+      });
+    }
+    const indexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    for (const i of indexes) {
+      const label = new Date(points[i].start).toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit" });
+      svg += '<text x="' + x(i) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="10">' + label + '</text>';
+    }
+    const legend = series.map((item, i) => '<span class="legend-item"><i class="legend-dot" style="background:' + colors[i % colors.length] + '"></i>' + this._escape(item.label) + '</span>').join("");
+    return '<section class="chart-panel"><h3>' + this._escape(title) + '</h3><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div></section>';
+  }
+
+  _statisticsChartsMarkup() {
+    if (this._statisticsLoading) return '<div class="chart-empty">Home-Assistant-Statistiken werden geladen …</div>';
+    const data = this._statisticsPayload;
+    if (!data) return '<div class="chart-empty">Statistiken werden beim Öffnen der Historie geladen.</div>';
+    const energy = [
+      ...this._config.plants.filter((p) => p.energy_entity).map((p) => ({ entity: p.energy_entity, label: p.name })),
+      ...(this._config.grid.import_energy_entity ? [{ entity: this._config.grid.import_energy_entity, label: "Netzbezug" }] : []),
+      ...(this._config.grid.export_energy_entity ? [{ entity: this._config.grid.export_energy_entity, label: "Netzeinspeisung" }] : [])
+    ];
+    const power = [
+      ...this._config.plants.filter((p) => p.power_entity).map((p) => ({ entity: p.power_entity, label: p.name })),
+      ...(this._config.grid.power_entity ? [{ entity: this._config.grid.power_entity, label: "Netzleistung" }] : []),
+      ...(this._config.battery.power_entity ? [{ entity: this._config.battery.power_entity, label: "Speicherleistung" }] : [])
+    ];
+    return (data.error ? '<p class="chart-error">' + this._escape(data.error) + '</p>' : '') +
+      (energy.length ? this._chartMarkup("Energieverlauf", data.energy, energy, "change", "kWh", "bar") : '') +
+      (power.length ? this._chartMarkup("Leistungsverlauf", data.power, power, "mean", "W", "line") : '');
   }
 
   _setField(path, value) {
