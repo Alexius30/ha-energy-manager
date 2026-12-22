@@ -21,6 +21,9 @@ jobs:
       - name: Compile Python files
         run: python -m compileall -q custom_components/ha_energy_manager
 
+      - name: Run energy accounting unit tests
+        run: python -m unittest discover -s tests -v
+
       - name: Validate JSON resources
         run: |
           python - <<'PY'
