@@ -119,6 +119,19 @@ class EnergyModelTests(unittest.TestCase):
         self.assertIn("battery:soc", ids)
 
 
+    def test_five_minute_history_buffer_is_idempotent_and_compact(self):
+        data = ensure_energy_schema({})
+        interval = make_energy_interval("house:power", "house", "home_consumption", self.start, self.start + timedelta(minutes=1), 0.1, quality="estimated")
+        data = append_energy_interval(data, interval)
+        data = append_energy_interval(data, interval)
+        self.assertAlmostEqual(data["daily_energy"]["2026-12-22"]["home_consumption_kwh"], 0.1)
+        self.assertEqual(len(data["energy_intervals"]), 0)
+        data = flush_completed_intervals(data, self.start + timedelta(minutes=5))
+        self.assertEqual(len(data["energy_intervals"]), 1)
+        data = append_energy_interval(data, interval)
+        self.assertAlmostEqual(data["daily_energy"]["2026-12-22"]["home_consumption_kwh"], 0.1)
+        self.assertEqual(len(data["energy_intervals"]), 1)
+
     def test_history_provider_queries_overlapping_intervals(self):
         data = ensure_energy_schema({})
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
