@@ -292,7 +292,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="${c.price.import_price}"></label>
         <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="${c.price.feedin_price}"></label>
         
-        <label class="field"><span>Tarifprofile JSON (Wochentage, Zeitfenster, Preis und Gültigkeit)</span><textarea rows="10" data-field="price.tariff_profiles_json">${this._escape(c.price.tariff_profiles_json || "[]")}</textarea></label>
+        <div class="tariff-editor"><div class="section-head compact"><h3>Tarifzonen & Zeitfenster</h3><button id="add-tariff" type="button" class="secondary">＋ Tarifzone hinzufügen</button></div><div class="tariff-list">${c.price.tariff_profiles.map((p, i) => this._tariffEditor(p, i)).join("") || '<p class="empty">Keine Tarifzone angelegt.</p>'}</div></div>
         ${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
         <p class="hint">Tarifprofile werden aktuell als JSON gepflegt. Kosten werden aus kumulativen Zählerdifferenzen zeitgewichtet geschätzt und im Verlauf gespeichert; Rechnungskorrekturen sind derzeit nur über die API verfügbar. Eine echte externe Preisquelle ist noch nicht angebunden.</p>
       </div>
