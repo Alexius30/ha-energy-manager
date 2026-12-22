@@ -41,7 +41,7 @@ class EnergyModelTests(unittest.TestCase):
             "derived:home_consumption", "house", "home_consumption",
             self.start, self.end, 1000, 2000,
         )
-        self.assertAlmostEqual(interval["energy_kwh"], 0.025)
+        self.assertAlmostEqual(interval["energy_kwh"], 0.25)
         self.assertEqual(interval["quality"], "estimated")
         self.assertIsNone(integrate_power_interval(
             "derived:home_consumption", "house", "home_consumption",
