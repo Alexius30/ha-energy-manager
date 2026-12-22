@@ -18,9 +18,33 @@ from .const import (
     DOMAIN,
 )
 
+ENTITY_FIELDS = (
+    CONF_PV_POWER,
+    CONF_GRID_POWER,
+    CONF_HOME_POWER,
+    CONF_PV_ENERGY,
+    CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_EXPORT_ENERGY,
+)
+
 
 def _entity_selector() -> selector.EntitySelector:
     return selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+
+
+def _options_schema(current: dict) -> vol.Schema:
+    """Build a schema that keeps existing sensor selections as defaults."""
+    schema: dict = {
+        vol.Required(
+            CONF_NAME, default=current.get(CONF_NAME, "Mein Energiemanagement")
+        ): str
+    }
+    for field in ENTITY_FIELDS:
+        if current.get(field):
+            schema[vol.Optional(field, default=current[field])] = _entity_selector()
+        else:
+            schema[vol.Optional(field)] = _entity_selector()
+    return vol.Schema(schema)
 
 
 class HaEnergyManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -30,7 +54,6 @@ class HaEnergyManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict | None = None):
         """Set up the integration."""
-        errors: dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(DOMAIN)
             self._abort_if_unique_id_configured()
@@ -39,18 +62,10 @@ class HaEnergyManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data=user_input,
             )
 
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_NAME, default="Mein Energiemanagement"): str,
-                vol.Optional(CONF_PV_POWER): _entity_selector(),
-                vol.Optional(CONF_GRID_POWER): _entity_selector(),
-                vol.Optional(CONF_HOME_POWER): _entity_selector(),
-                vol.Optional(CONF_PV_ENERGY): _entity_selector(),
-                vol.Optional(CONF_GRID_IMPORT_ENERGY): _entity_selector(),
-                vol.Optional(CONF_GRID_EXPORT_ENERGY): _entity_selector(),
-            }
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_options_schema({}),
         )
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     @staticmethod
     @callback
@@ -70,15 +85,7 @@ class HaEnergyManagerOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
 
         current = {**self.config_entry.data, **self.config_entry.options}
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_NAME, default=current.get(CONF_NAME, "Mein Energiemanagement")): str,
-                vol.Optional(CONF_PV_POWER): _entity_selector(),
-                vol.Optional(CONF_GRID_POWER): _entity_selector(),
-                vol.Optional(CONF_HOME_POWER): _entity_selector(),
-                vol.Optional(CONF_PV_ENERGY): _entity_selector(),
-                vol.Optional(CONF_GRID_IMPORT_ENERGY): _entity_selector(),
-                vol.Optional(CONF_GRID_EXPORT_ENERGY): _entity_selector(),
-            }
+        return self.async_show_form(
+            step_id="init",
+            data_schema=_options_schema(current),
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
