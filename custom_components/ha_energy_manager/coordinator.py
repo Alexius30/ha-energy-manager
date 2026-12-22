@@ -237,7 +237,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             if pv_deltas and export_delta is not None and export_quality == "normal" and export_previous.get("timestamp") and pv_bounds:
                 if all(item == pv_bounds[0] for item in pv_bounds) and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]:
                     self_consumed = max(0.0, sum(pv_deltas) - export_delta)
-                    if self_consumed > 0:
+                    if self_consumed >= 0:
                         candidate = append_meter_interval(
                             candidate, "derived:pv_self_consumption", "house:pv", "pv_self_consumption",
                             pv_bounds[0][0], timestamp, self_consumed, direction="import",
