@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.3 — 2026-12-22
+
+### Added
+- Settings navigation groups Sensorverwaltung, Preisverwaltung, and Sonstiges.
+- Universal tariff profile validation and editable JSON profile configuration (import/feed-in, price, weekdays, time windows, validity dates, enabled flag).
+- Pure tariff engine supports overnight windows, profile precedence, validity filtering, and time-weighted cost segmentation.
+- Coordinator now writes independent cumulative-meter cost/revenue intervals to the durable ledger, including daily totals split over date boundaries.
+- New daily sensors for grid import costs, feed-in revenue, net energy cost, and effective average import price.
+- Invoice reconciliation helper reports actual-vs-calculated difference without rewriting past interval data.
+- Store schema extended with cost intervals and daily cost totals, with validation for existing data.
+- Added tariff and cost-storage unit tests.
+
+### Accuracy note
+- Cumulative meter deltas crossing a tariff change are time-weighted estimates, not exact interval metering. Cost records are flagged `estimated_time_weighted`.
+
+
 ## 0.9.2 — 2026-12-22
 
 ### Added
