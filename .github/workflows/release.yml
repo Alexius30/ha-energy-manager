@@ -1,9 +1,10 @@
 name: Publish Marketplace version
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ["Validate integration"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,11 +12,13 @@ permissions:
 
 jobs:
   publish-release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     steps:
-      - name: Check out main
+      - name: Check out validated commit
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Read and validate integration version
@@ -70,8 +73,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          ARGS=("$VERSION" --target "$GITHUB_SHA" --title "HA Energy Manager $VERSION" --generate-notes)
+          ARGS=("$VERSION" --target "$TARGET_SHA" --title "HA Energy Manager $VERSION" --generate-notes)
           if [[ "$VERSION" =~ (a[0-9]+|b[0-9]+|rc[0-9]+)$ ]]; then
             ARGS+=(--prerelease)
           fi
