@@ -125,7 +125,7 @@ class EnergyModelTests(unittest.TestCase):
         data = append_energy_interval(data, interval)
         data = flush_completed_intervals(data, self.end + timedelta(minutes=5))
         repository = HomeAssistantStoreHistoryProvider()
-        found = repository.query_intervals(data, self.start + timedelta(minutes=2), self.end + timedelta(minutes=1))
+        found = repository.query_intervals(data, self.start + timedelta(minutes=2), self.start + timedelta(minutes=4))
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["id"], interval["id"])
 
