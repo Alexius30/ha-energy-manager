@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from homeassistant.util import dt as dt_util
 import logging
 import math
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .accounting import normalize_measurement
+from .accounting import normalize_measurement, update_daily_totals
 from .const import (
     CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
     CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN,
@@ -29,8 +30,10 @@ SENSOR_DEFINITIONS = {
 class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
     """Coordinator for normalized Home Assistant energy sensor data."""
 
-    def __init__(self, hass: HomeAssistant, entry) -> None:
+    def __init__(self, hass: HomeAssistant, entry, store, stored_data: dict) -> None:
         self.entry = entry
+        self.store = store
+        self.stored_data = stored_data
         self.entities = {**entry.data, **entry.options}
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(seconds=30))
 
@@ -60,6 +63,12 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 continue
             value, unit = normalized
             result[key] = {"entity_id": entity_id, "value": value, "unit": unit, "quality": "valid", "message": "Wert erfolgreich eingelesen", "source_unit": source_unit}
+        energy_readings = {
+            key: result.get(key, {}).get("value")
+            for key in (CONF_PV_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY)
+        }
+        update_daily_totals(self.stored_data, energy_readings, dt_util.now())
+        self.store.async_delay_save(lambda: self.stored_data, 5)
         return result
 
     @callback
