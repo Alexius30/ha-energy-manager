@@ -1,0 +1,326 @@
+"""Canonical, extensible energy data model and accounting primitives.
+
+This module is deliberately Home Assistant independent. Every configured source,
+measured interval and financial valuation uses the same schema so additional
+meters and assets can be added without changing the accounting engine.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+from math import isfinite
+from typing import Any
+
+ENERGY_MODEL_VERSION = 1
+FLOW_TYPES = {
+    "pv_generation", "grid_import", "grid_export",
+    "home_consumption", "battery_charge", "battery_discharge",
+}
+QUALITY_LEVELS = {"measured", "estimated", "incomplete"}
+DIRECTIONS = {"import", "feed_in"}
+
+
+def _iso(value: datetime | str) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    parsed = datetime.fromisoformat(value)
+    return parsed.isoformat()
+
+
+def make_energy_source(
+    source_id: str, entity_id: str | None, asset_id: str,
+    measurement_type: str, unit: str, role: str, *,
+    enabled: bool = True, metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return one validated, stable source definition."""
+    if not source_id or len(source_id) > 128:
+        raise ValueError("source_id muss 1 bis 128 Zeichen lang sein.")
+    if not asset_id or len(asset_id) > 128:
+        raise ValueError("asset_id muss 1 bis 128 Zeichen lang sein.")
+    if measurement_type not in {"power", "energy", "state_of_charge"}:
+        raise ValueError("Nicht unterstützter measurement_type.")
+    expected = {"power": "W", "energy": "kWh", "state_of_charge": "%"}[measurement_type]
+    if unit != expected:
+        raise ValueError(f"{measurement_type} benötigt die kanonische Einheit {expected}.")
+    if not role or len(role) > 64:
+        raise ValueError("role muss 1 bis 64 Zeichen lang sein.")
+    return {
+        "source_id": source_id, "entity_id": entity_id, "asset_id": asset_id,
+        "measurement_type": measurement_type, "unit": unit, "role": role,
+        "enabled": bool(enabled), "metadata": deepcopy(metadata or {}),
+    }
+
+
+def sources_from_config(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build the canonical source registry from the currently supported setup UI."""
+    sources: list[dict[str, Any]] = []
+    for plant in config.get("plants", []):
+        asset_id = f"pv:{plant['id']}"
+        if plant.get("power_entity"):
+            sources.append(make_energy_source(
+                f"{asset_id}:power", plant["power_entity"], asset_id,
+                "power", "W", "pv_power",
+            ))
+        if plant.get("energy_entity"):
+            sources.append(make_energy_source(
+                f"{asset_id}:energy", plant["energy_entity"], asset_id,
+                "energy", "kWh", "pv_generation",
+            ))
+    grid = config.get("grid", {})
+    for field, source_id, measurement, unit, role in (
+        ("power_entity", "grid:power", "power", "W", "grid_power"),
+        ("import_energy_entity", "grid:import", "energy", "kWh", "grid_import"),
+        ("export_energy_entity", "grid:export", "energy", "kWh", "grid_export"),
+    ):
+        if grid.get(field):
+            sources.append(make_energy_source(source_id, grid[field], "house:grid", measurement, unit, role))
+    battery = config.get("battery", {})
+    for field, source_id, measurement, unit, role in (
+        ("power_entity", "battery:power", "power", "W", "battery_power"),
+        ("soc_entity", "battery:soc", "state_of_charge", "%", "battery_state_of_charge"),
+    ):
+        if battery.get(field):
+            sources.append(make_energy_source(source_id, battery[field], "house:battery", measurement, unit, role))
+    return sources
+
+
+def make_energy_interval(
+    source_id: str, asset_id: str, flow_type: str,
+    start: datetime | str, end: datetime | str, energy_kwh: float, *,
+    quality: str = "measured", provenance: str = "home_assistant_meter",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a canonical energy interval with deterministic identity."""
+    if flow_type not in FLOW_TYPES:
+        raise ValueError("Unbekannter Energiefluss.")
+    if quality not in QUALITY_LEVELS:
+        raise ValueError("Unbekannte Datenqualitätsstufe.")
+    start_iso, end_iso = _iso(start), _iso(end)
+    start_dt, end_dt = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
+    if end_dt <= start_dt:
+        raise ValueError("Intervallende muss nach Intervallbeginn liegen.")
+    amount = float(energy_kwh)
+    if not isfinite(amount) or amount < 0:
+        raise ValueError("Intervallenergie muss endlich und nicht negativ sein.")
+    identity = "|".join((source_id, flow_type, start_iso, end_iso))
+    return {
+        "id": sha256(identity.encode("utf-8")).hexdigest(),
+        "schema_version": ENERGY_MODEL_VERSION,
+        "source_id": source_id, "asset_id": asset_id, "flow_type": flow_type,
+        "start": start_iso, "end": end_iso, "energy_kwh": round(amount, 9),
+        "unit": "kWh", "quality": quality, "provenance": provenance,
+        "metadata": deepcopy(metadata or {}),
+    }
+
+
+def make_energy_valuation(
+    interval_id: str, segment_start: datetime | str, segment_end: datetime | str,
+    direction: str, energy_kwh: float, price_eur_kwh: float, *,
+    tariff_id: str | None = None, tariff_version_id: str | None = None,
+    valuation_type: str | None = None, quality: str = "estimated",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create a frozen cost/revenue valuation; later tariff edits cannot alter it."""
+    if direction not in DIRECTIONS:
+        raise ValueError("Ungültige Tarifrichtung.")
+    energy, price = float(energy_kwh), float(price_eur_kwh)
+    if not isfinite(energy) or energy < 0 or not isfinite(price) or price < 0:
+        raise ValueError("Energie und Preis müssen endlich und nicht negativ sein.")
+    if quality not in QUALITY_LEVELS:
+        raise ValueError("Unbekannte Datenqualitätsstufe.")
+    start_iso, end_iso = _iso(segment_start), _iso(segment_end)
+    if datetime.fromisoformat(end_iso) <= datetime.fromisoformat(start_iso):
+        raise ValueError("Bewertungsende muss nach Bewertungsbeginn liegen.")
+    kind = valuation_type or ("cost" if direction == "import" else "revenue")
+    if kind not in {"cost", "revenue", "avoided_cost"}:
+        raise ValueError("Ungültiger Bewertungstyp.")
+    amount = round(energy * price, 9)
+    identity = "|".join((interval_id, start_iso, end_iso, kind, tariff_version_id or tariff_id or "base"))
+    return {
+        "id": sha256(identity.encode("utf-8")).hexdigest(),
+        "schema_version": ENERGY_MODEL_VERSION, "interval_id": interval_id,
+        "start": start_iso, "end": end_iso, "direction": direction,
+        "energy_kwh": round(energy, 9), "price_eur_kwh": round(price, 9),
+        "amount_eur": amount, "currency": "EUR",
+        "tariff_id": tariff_id, "tariff_version_id": tariff_version_id,
+        "valuation_type": kind, "quality": quality,
+        "metadata": deepcopy(metadata or {}),
+    }
+
+
+def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
+    """Add the canonical schema containers without discarding legacy records."""
+    candidate = deepcopy(data)
+    candidate.setdefault("energy_model_version", ENERGY_MODEL_VERSION)
+    for key, default in (
+        ("energy_sources", []), ("energy_intervals", []),
+        ("energy_valuations", []), ("daily_energy", {}),
+        ("daily_financials", {}), ("tariff_versions", []),
+        ("billing_periods", []), ("energy_power_samples", {}),
+    ):
+        candidate.setdefault(key, deepcopy(default))
+    for key, expected in (
+        ("energy_sources", list), ("energy_intervals", list),
+        ("energy_valuations", list), ("daily_energy", dict),
+        ("daily_financials", dict), ("tariff_versions", list),
+        ("billing_periods", list), ("energy_power_samples", dict),
+    ):
+        if not isinstance(candidate.get(key), expected):
+            raise ValueError(f"Datenspeicher-Feld '{key}' besitzt einen ungültigen Typ.")
+    return candidate
+
+
+def sync_energy_sources(data: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """Refresh active source definitions while preserving historical interval references."""
+    candidate = ensure_energy_schema(data)
+    candidate["energy_sources"] = sources_from_config(config)
+    return candidate
+
+
+def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
+    start = datetime.fromisoformat(interval["start"])
+    end = datetime.fromisoformat(interval["end"])
+    total_seconds = (end - start).total_seconds()
+    cursor = start
+    while cursor < end:
+        midnight = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=cursor.tzinfo)
+        stop = min(end, midnight)
+        fraction = (stop - cursor).total_seconds() / total_seconds
+        day_key = cursor.date().isoformat()
+        row = daily.setdefault(day_key, {
+            "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
+            "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
+            "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
+            "pv_self_consumption_kwh": 0.0, "quality_flags": [],
+        })
+        field = f"{interval['flow_type']}_kwh"
+        if field in row:
+            row[field] = round(float(row.get(field, 0)) + interval["energy_kwh"] * fraction, 9)
+        if interval["quality"] not in {"measured"} and interval["quality"] not in row["quality_flags"]:
+            row["quality_flags"].append(interval["quality"])
+        cursor = stop
+
+
+def append_energy_interval(
+    data: dict[str, Any], interval: dict[str, Any],
+    valuations: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Append interval and immutable valuations idempotently; update daily rollups."""
+    candidate = ensure_energy_schema(data)
+    if any(item.get("id") == interval["id"] for item in candidate["energy_intervals"]):
+        return candidate
+    candidate["energy_intervals"].append(deepcopy(interval))
+    _add_daily_energy(candidate["daily_energy"], interval)
+    existing = {item.get("id") for item in candidate["energy_valuations"]}
+    for valuation in valuations or []:
+        if valuation["id"] not in existing:
+            candidate["energy_valuations"].append(deepcopy(valuation))
+            existing.add(valuation["id"])
+            _add_daily_valuation(candidate["daily_financials"], valuation)
+    _refresh_daily_derived(candidate)
+    return candidate
+
+
+def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> None:
+    start = datetime.fromisoformat(valuation["start"])
+    end = datetime.fromisoformat(valuation["end"])
+    total_seconds = (end - start).total_seconds()
+    cursor = start
+    while cursor < end:
+        midnight = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=cursor.tzinfo)
+        stop = min(end, midnight)
+        fraction = (stop - cursor).total_seconds() / total_seconds
+        day_key = cursor.date().isoformat()
+        row = daily.setdefault(day_key, {
+            "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
+            "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
+            "quality_flags": [],
+        })
+        field = {
+            "cost": "grid_import_cost_eur",
+            "revenue": "feed_in_revenue_eur",
+            "avoided_cost": "avoided_grid_cost_eur",
+        }[valuation["valuation_type"]]
+        row[field] = round(float(row.get(field, 0)) + valuation["amount_eur"] * fraction, 9)
+        if valuation["quality"] != "measured" and valuation["quality"] not in row["quality_flags"]:
+            row["quality_flags"].append(valuation["quality"])
+        cursor = stop
+
+
+def _refresh_daily_derived(data: dict[str, Any]) -> None:
+    for day, energy in data["daily_energy"].items():
+        pv = float(energy.get("pv_generation_kwh", 0))
+        exported = float(energy.get("grid_export_kwh", 0))
+        energy["pv_self_consumption_kwh"] = round(max(0.0, pv - exported), 9)
+    for row in data["daily_financials"].values():
+        cost = float(row.get("grid_import_cost_eur", 0))
+        revenue = float(row.get("feed_in_revenue_eur", 0))
+        row["net_energy_cost_eur"] = round(cost - revenue, 9)
+
+
+def create_tariff_version(
+    tariff: dict[str, Any], effective_at: datetime | str, *,
+    version_id: str | None = None,
+) -> dict[str, Any]:
+    """Freeze a tariff rule and price as a versioned historical object."""
+    effective = _iso(effective_at)
+    identity = version_id or sha256(
+        (str(tariff.get("id")) + "|" + effective + "|" + str(tariff.get("price_eur_kwh"))).encode("utf-8")
+    ).hexdigest()
+    return {
+        "tariff_version_id": identity, "tariff_id": str(tariff.get("id", "base")),
+        "name": str(tariff.get("name", "Grundtarif")),
+        "direction": tariff.get("direction", "import"),
+        "price_eur_kwh": float(tariff.get("price_eur_kwh", 0)),
+        "valid_from": tariff.get("valid_from") or effective,
+        "valid_to": tariff.get("valid_to"),
+        "effective_at": effective,
+        "start_time": tariff.get("start_time"), "end_time": tariff.get("end_time"),
+        "weekdays": list(tariff.get("weekdays", range(7))),
+        "enabled": tariff.get("enabled", True),
+        "is_base": bool(tariff.get("is_base", False)),
+        "source": tariff.get("source", "manual"),
+        "schema_version": ENERGY_MODEL_VERSION,
+    }
+
+
+def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> dict[str, Any]:
+    """Aggregate canonical energy and financial records for an inclusive date range."""
+    start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
+    if end < start:
+        raise ValueError("Zeitraumende liegt vor dem Beginn.")
+    energy_totals: dict[str, float] = {}
+    finance_totals: dict[str, float] = {}
+    flags: set[str] = set()
+    cursor = start
+    while cursor <= end:
+        key = cursor.isoformat()
+        for field, value in data.get("daily_energy", {}).get(key, {}).items():
+            if field == "quality_flags":
+                flags.update(value)
+            elif isinstance(value, (int, float)):
+                energy_totals[field] = energy_totals.get(field, 0.0) + float(value)
+        for field, value in data.get("daily_financials", {}).get(key, {}).items():
+            if field == "quality_flags":
+                flags.update(value)
+            elif isinstance(value, (int, float)):
+                finance_totals[field] = finance_totals.get(field, 0.0) + float(value)
+        cursor += timedelta(days=1)
+    pv_self = energy_totals.get("pv_self_consumption_kwh", 0.0)
+    import_energy = energy_totals.get("grid_import_kwh", 0.0)
+    export_energy = energy_totals.get("grid_export_kwh", 0.0)
+    return {
+        "period_start": start_date, "period_end": end_date,
+        "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
+        "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
+        "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
+        if energy_totals.get("pv_generation_kwh", 0) > 0 else None,
+        "grid_import_effective_price_eur_kwh": round(
+            finance_totals.get("grid_import_cost_eur", 0) / import_energy, 6
+        ) if import_energy > 0 else None,
+        "net_energy_cost_eur": round(
+            finance_totals.get("grid_import_cost_eur", 0) - finance_totals.get("feed_in_revenue_eur", 0), 6
+        ),
+        "quality_flags": sorted(flags),
+    }
