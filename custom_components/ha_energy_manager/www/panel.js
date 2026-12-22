@@ -302,9 +302,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     const end = new Date(start.getTime() + 48 * 60 * 60 * 1000);
     const total = end.getTime() - start.getTime();
     const formatDateTime = (value) => value.toLocaleString("de-AT", {
-      weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
+      weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
     });
-    const formatTime = (value) => value.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
     const lane = (direction, label) => {
       const segments = [];
       for (let cursor = new Date(start); cursor < end; cursor = new Date(cursor.getTime() + 60000)) {
@@ -320,10 +319,10 @@ class HaEnergyManagerPanel extends HTMLElement {
         const labelText = width >= 11 ? this._formatTariffPrice(segment.tariff.price_eur_kwh) + " €" : "";
         return '<div class="tariff-segment ' + (segment.tariff.isBase ? "base" : "zone") + '" style="width:' + width + '%" title="' + this._escape(title) + '"><span>' + this._escape(labelText) + '</span></div>';
       }).join("");
-      const rows = segments.map((segment) => '<div class="forecast-entry"><time>' + this._escape(formatDateTime(segment.start)) + ' – ' + this._escape(formatTime(segment.end)) + '</time><strong>' + this._escape(segment.tariff.name) + '</strong><span>' + this._formatTariffPrice(segment.tariff.price_eur_kwh) + ' €/kWh</span></div>').join("");
+      const rows = segments.map((segment) => '<div class="forecast-entry"><time>' + this._escape(formatDateTime(segment.start)) + ' – ' + this._escape(formatDateTime(segment.end)) + '</time><strong>' + this._escape(segment.tariff.name) + '</strong><span>' + this._formatTariffPrice(segment.tariff.price_eur_kwh) + ' €/kWh</span></div>').join("");
       return '<section class="forecast-lane"><div class="forecast-lane-head"><strong>' + label + '</strong><span>' + segments.length + ' Preisabschnitte</span></div><div class="tariff-timeline">' + bars + '</div><div class="timeline-ticks"><span>Jetzt</span><span>+12 h</span><span>+24 h</span><span>+36 h</span><span>+48 h</span></div><div class="forecast-entries">' + rows + '</div></section>';
     };
-    return '<div class="tariff-forecast"><div class="forecast-heading"><div><h3>Preisvorschau – nächste 48 Stunden</h3><p class="hint">Zeitachse in lokaler Home-Assistant-Zeit. Jeder Abschnitt zeigt den tatsächlich geltenden Preis; Tarifzonen ersetzen den Grundtarif.</p></div><span class="forecast-range">' + this._escape(formatDateTime(start)) + ' – ' + this._escape(formatDateTime(end)) + '</span></div>' + lane("import", "Netzbezug") + lane("feed_in", "Einspeisung") + '</div>';
+    return '<div class="tariff-forecast"><div class="forecast-heading"><div><h3>Preisvorschau – nächste 48 Stunden</h3><p class="hint">Zeitachse in lokaler Home-Assistant-Zeit. Jeder Abschnitt zeigt den geltenden Preis in €/kWh; Tarifzonen ersetzen den Grundtarif.</p></div><span class="forecast-range">' + this._escape(formatDateTime(start)) + ' – ' + this._escape(formatDateTime(end)) + '</span></div>' + lane("import", "Netzbezug") + lane("feed_in", "Einspeisung") + '</div>';
   }
 
   _currentTariffMarkup() {
