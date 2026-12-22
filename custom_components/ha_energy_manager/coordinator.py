@@ -146,25 +146,30 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             }
 
         pv_energy = result[CONF_PV_ENERGY_ENTITIES]
-        energy_readings = {
-            CONF_GRID_IMPORT_ENERGY: result[CONF_GRID_IMPORT_ENERGY].get("value") if result[CONF_GRID_IMPORT_ENERGY].get("quality") == "valid" else None,
-            CONF_GRID_EXPORT_ENERGY: result[CONF_GRID_EXPORT_ENERGY].get("value") if result[CONF_GRID_EXPORT_ENERGY].get("quality") == "valid" else None,
-        }
+        energy_readings = {}
+        for config_key in (CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY):
+            entity_id = self.entities.get(config_key)
+            if entity_id and result[config_key].get("quality") == "valid":
+                energy_readings[config_key + ":" + entity_id] = result[config_key].get("value")
         # Keep a separate baseline for each PV meter so one meter reset does
         # not corrupt the delta of the other plants.
         for source in pv_energy.get("sources", []):
             if source.get("quality") == "valid":
-                energy_readings[f"pv_energy_entity:{source['entity_id']}"] = source["value"]
+                energy_readings["pv_energy_entity:" + source["entity_id"]] = source["value"]
         # Persist a private candidate under one lock. A failed disk write must
         # never leave the in-memory store ahead of the durable copy.
         async with self.storage_lock:
             candidate = deepcopy(self.stored_data)
             timestamp = dt_util.now()
             old_baselines = candidate.get("meter_baselines", {})
-            import_current = energy_readings.get(CONF_GRID_IMPORT_ENERGY)
-            export_current = energy_readings.get(CONF_GRID_EXPORT_ENERGY)
-            import_previous = old_baselines.get(CONF_GRID_IMPORT_ENERGY, {})
-            export_previous = old_baselines.get(CONF_GRID_EXPORT_ENERGY, {})
+            import_entity = self.entities.get(CONF_GRID_IMPORT_ENERGY)
+            export_entity = self.entities.get(CONF_GRID_EXPORT_ENERGY)
+            import_key = CONF_GRID_IMPORT_ENERGY + ":" + import_entity if import_entity else None
+            export_key = CONF_GRID_EXPORT_ENERGY + ":" + export_entity if export_entity else None
+            import_previous = old_baselines.get(import_key, {}) if import_key else {}
+            export_previous = old_baselines.get(export_key, {}) if export_key else {}
+            import_current = energy_readings.get(import_key) if import_key else None
+            export_current = energy_readings.get(export_key) if export_key else None
             import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
             export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
             price_config = candidate.get("app_config", {}).get("price", {})
