@@ -292,6 +292,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="${c.price.import_price}"></label>
         <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="${c.price.feedin_price}"></label>
         <label class="field"><span>Monatliche Grundgebühr (€)</span><input type="number" min="0" max="10000" step="0.01" data-field="price.monthly_fee" value="${c.price.monthly_fee}"></label>
+        <label class="field"><span>Tarifprofile JSON (Wochentage, Zeitfenster, Preis und Gültigkeit)</span><textarea rows="10" data-field="price.tariff_profiles_json">${this._escape(c.price.tariff_profiles_json || "[]")}</textarea></label>
         ${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
         <p class="hint">Tarifprofile mit Zeitfenstern, Wochentagen und Gültigkeitsdaten sowie Kostenberechnung werden als nächste Ausbaustufe ergänzt.</p>
       </div>
