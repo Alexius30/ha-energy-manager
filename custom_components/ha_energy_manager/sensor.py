@@ -27,6 +27,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     daily_metrics = [
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "home_consumption_kwh", "Hausverbrauch heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_generation_kwh", "PV-Erzeugung heute", "kWh", "daily_energy"),
+        HaEnergyManagerDailyMetricSensor(coordinator, entry, "grid_import_kwh", "Netzbezug heute", "kWh", "daily_energy"),
+        HaEnergyManagerDailyMetricSensor(coordinator, entry, "grid_export_kwh", "Netzeinspeisung heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_self_consumption_kwh", "PV-Eigenverbrauch heute", "kWh", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "pv_self_consumption_ratio", "PV-Eigenverbrauchsquote heute", "%", "daily_energy"),
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "battery_charge_kwh", "Speicherladung heute", "kWh", "daily_energy"),
@@ -139,7 +141,14 @@ class HaEnergyManagerDailyMetricSensor(CoordinatorEntity, SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_{key}_daily"
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
-        self._attr_icon = "mdi:home-lightning-bolt" if key == "home_consumption_kwh" else "mdi:solar-power"
+        self._attr_icon = {
+            "home_consumption_kwh": "mdi:home-lightning-bolt",
+            "pv_generation_kwh": "mdi:solar-power",
+            "grid_import_kwh": "mdi:transmission-tower-import",
+            "grid_export_kwh": "mdi:transmission-tower-export",
+            "battery_charge_kwh": "mdi:battery-arrow-up",
+            "battery_discharge_kwh": "mdi:battery-arrow-down",
+        }.get(key, "mdi:flash")
 
     @property
     def native_value(self):
