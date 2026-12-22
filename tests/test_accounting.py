@@ -9,6 +9,7 @@ ACCOUNTING = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ACCOUNTING)
 meter_increment = ACCOUNTING.meter_increment
 normalize_measurement = ACCOUNTING.normalize_measurement
+update_daily_totals = ACCOUNTING.update_daily_totals
 
 
 class NormalizeMeasurementTests(unittest.TestCase):
@@ -38,6 +39,35 @@ class MeterIncrementTests(unittest.TestCase):
     def test_invalid_readings_are_not_counted(self):
         self.assertEqual(meter_increment(12.5, -1), (None, "invalid"))
         self.assertEqual(meter_increment(12.5, float("nan")), (None, "invalid"))
+
+
+class DailyAggregationTests(unittest.TestCase):
+    def test_first_reading_only_sets_baseline(self):
+        from datetime import datetime, timezone
+        data = {"daily_totals": {}, "meter_baselines": {}}
+        update_daily_totals(data, {"pv_energy_entity": 100.0}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
+        self.assertEqual(data["daily_totals"]["2026-12-22"]["pv_production_kwh"], 0.0)
+        self.assertEqual(data["meter_baselines"]["pv_energy_entity"]["value"], 100.0)
+
+    def test_increments_are_added_to_daily_totals(self):
+        from datetime import datetime, timezone
+        data = {"daily_totals": {}, "meter_baselines": {"pv_energy_entity": {"value": 100.0, "timestamp": "2026-12-22T09:00:00+00:00"}}}
+        update_daily_totals(data, {"pv_energy_entity": 101.25}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
+        self.assertAlmostEqual(data["daily_totals"]["2026-12-22"]["pv_production_kwh"], 1.25)
+
+    def test_midnight_interval_is_flagged(self):
+        from datetime import datetime, timezone
+        data = {"daily_totals": {}, "meter_baselines": {"grid_import_energy_entity": {"value": 50.0, "timestamp": "2026-12-21T23:55:00+00:00"}}}
+        update_daily_totals(data, {"grid_import_energy_entity": 51.0}, datetime(2026, 12, 22, 0, 5, tzinfo=timezone.utc))
+        flags = data["daily_totals"]["2026-12-22"]["quality_flags"]
+        self.assertIn("grid_import_energy_entity:sample_interval_crossed_day_boundary", flags)
+        self.assertEqual(data["daily_totals"]["2026-12-22"]["grid_import_kwh"], 1.0)
+
+    def test_invalid_reading_does_not_replace_baseline(self):
+        from datetime import datetime, timezone
+        data = {"daily_totals": {}, "meter_baselines": {"pv_energy_entity": {"value": 100.0, "timestamp": "2026-12-22T09:00:00+00:00"}}}
+        update_daily_totals(data, {"pv_energy_entity": -1}, datetime(2026, 12, 22, 10, tzinfo=timezone.utc))
+        self.assertEqual(data["meter_baselines"]["pv_energy_entity"]["value"], 100.0)
 
 
 if __name__ == "__main__":
