@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
- > **Version 0.9.6b1 — Beta: unified energy data model, immutable tariff valuations and financial reporting.** This prerelease adds a visual tariff-zone editor and price-change history. Please test tariff calculations and history behavior in a live Home Assistant instance before relying on it for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
+ > **Version 0.9.6b1 — Beta: unified energy data model, immutable tariff valuations and financial reporting.** This prerelease introduces a unified, versioned energy and financial data model for PV, grid import/export, household consumption and battery flows. Please validate the calculations in a live Home Assistant instance before relying on them for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
 
 ## Marketplace versioning and releases
 
