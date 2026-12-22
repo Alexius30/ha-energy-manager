@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from custom_components.ha_energy_manager.energy_model import (
+    append_energy_interval,
+    append_meter_interval,
+    ensure_energy_schema,
+    make_energy_interval,
+    make_energy_source,
+    make_energy_valuation,
+    migrate_legacy_energy_data,
+    summarize_period,
+    sync_energy_sources,
+    sync_tariff_versions,
+)
+
+
+class EnergyModelTests(unittest.TestCase):
+    def setUp(self):
+        self.start = datetime(2026, 12, 22, 23, 55, tzinfo=timezone.utc)
+        self.end = self.start + timedelta(minutes=10)
+
+    def test_source_has_canonical_units_and_stable_identity(self):
+        source = make_energy_source("grid:import", "sensor.grid_import", "house:grid", "energy", "kWh", "grid_import")
+        self.assertEqual(source["source_id"], "grid:import")
+        with self.assertRaises(ValueError):
+            make_energy_source("bad", "sensor.power", "house", "power", "kWh", "grid_power")
+
+    def test_interval_rejects_bad_energy_and_has_deterministic_id(self):
+        interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.25)
+        repeated = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.25)
+        self.assertEqual(interval["id"], repeated["id"])
+        self.assertEqual(interval["unit"], "kWh")
+        with self.assertRaises(ValueError):
+            make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, float("nan"))
+
+    def test_valuation_freezes_price_and_amount(self):
+        interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 2.0)
+        valuation = make_energy_valuation(interval["id"], self.start, self.end, "import", 2.0, 0.28, tariff_id="night", tariff_version_id="night-v1")
+        self.assertEqual(valuation["amount_eur"], 0.56)
+        self.assertEqual(valuation["tariff_version_id"], "night-v1")
+        self.assertEqual(valuation["valuation_type"], "cost")
+
+    def test_daily_rollup_splits_interval_at_midnight(self):
+        data = ensure_energy_schema({})
+        interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
+        data = append_energy_interval(data, interval)
+        self.assertAlmostEqual(data["daily_energy"]["2026-12-22"]["grid_import_kwh"], 0.5)
+        self.assertAlmostEqual(data["daily_energy"]["2026-12-23"]["grid_import_kwh"], 0.5)
+
+    def test_canonical_meter_pipeline_values_tariff_segments(self):
+        data = ensure_energy_schema({})
+        profiles = [
+            {"id": "night", "direction": "import", "price_eur_kwh": 0.2, "start_time": "00:00", "end_time": "23:59", "weekdays": list(range(7)), "enabled": True}
+        ]
+        data = append_meter_interval(data, "grid:import", "house:grid", "grid_import", self.start, self.end, 1.0, direction="import", tariff_profiles=profiles, fallback_price=0.3)
+        self.assertEqual(len(data["energy_intervals"]), 1)
+        self.assertGreater(len(data["energy_valuations"]), 0)
+        self.assertAlmostEqual(sum(x["amount_eur"] for x in data["energy_valuations"]), 0.2, places=5)
+        self.assertAlmostEqual(data["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.1, places=5)
+        self.assertAlmostEqual(data["daily_financials"]["2026-12-23"]["grid_import_cost_eur"], 0.1, places=5)
+
+    def test_period_summary_reports_energy_cashflows_and_quality(self):
+        data = ensure_energy_schema({})
+        pv = make_energy_interval("pv:1", "pv:1", "pv_generation", self.start, self.end, 3.0, quality="measured")
+        data = append_energy_interval(data, pv)
+        imp = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
+        val = make_energy_valuation(imp["id"], self.start, self.end, "import", 1.0, 0.28)
+        data = append_energy_interval(data, imp, [val])
+        report = summarize_period(data, "2026-12-22", "2026-12-23")
+        self.assertEqual(report["energy_kwh"]["pv_generation_kwh"], 3.0)
+        self.assertEqual(report["energy_kwh"]["grid_import_kwh"], 1.0)
+        self.assertAlmostEqual(report["financial_eur"]["grid_import_cost_eur"], 0.28)
+        self.assertIn("estimated", report["quality_flags"])
+
+    def test_legacy_migration_preserves_totals_without_double_count(self):
+        legacy = {
+            "daily_totals": {"2026-12-22": {"pv_production_kwh": 4.0, "grid_import_kwh": 1.0, "grid_export_kwh": 2.0, "quality_flags": []}},
+            "daily_costs": {"2026-12-22": {"grid_import_kwh": 1.0, "grid_import_cost_eur": 0.28, "grid_export_kwh": 2.0, "feed_in_revenue_eur": 0.1, "net_energy_cost_eur": 0.18, "quality_flags": []}},
+            "cost_intervals": [],
+        }
+        migrated = migrate_legacy_energy_data(legacy)
+        self.assertEqual(migrated["energy_model_version"], 1)
+        self.assertEqual(migrated["daily_energy"]["2026-12-22"]["pv_generation_kwh"], 4.0)
+        self.assertEqual(migrated["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.28)
+        self.assertEqual(migrated["daily_financials"]["2026-12-22"]["feed_in_revenue_eur"], 0.1)
+
+    def test_source_registry_tracks_current_config(self):
+        data = sync_energy_sources({}, {
+            "plants": [{"id": "south", "name": "Süd", "power_entity": "sensor.pv_power", "energy_entity": "sensor.pv_energy"}],
+            "grid": {"power_entity": "sensor.grid_power", "import_energy_entity": "sensor.grid_import", "export_energy_entity": "sensor.grid_export"},
+            "battery": {"power_entity": "sensor.battery_power", "soc_entity": "sensor.battery_soc"},
+        })
+        ids = {item["source_id"] for item in data["energy_sources"]}
+        self.assertIn("pv:south:energy", ids)
+        self.assertIn("grid:import", ids)
+        self.assertIn("battery:soc", ids)
+
+    def test_tariff_versions_are_immutable_and_idempotent(self):
+        data = ensure_energy_schema({})
+        price = {"import_price": 0.28, "feedin_price": 0.08, "source": "manual", "tariff_profiles": []}
+        first = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        second = first + timedelta(hours=1)
+        data = sync_tariff_versions(data, price, first)
+        count = len(data["tariff_versions"])
+        data = sync_tariff_versions(data, price, second)
+        self.assertEqual(len(data["tariff_versions"]), count)
+        changed = dict(price, import_price=0.3)
+        data = sync_tariff_versions(data, changed, second)
+        versions = [x for x in data["tariff_versions"] if x["tariff_id"] == "base_import"]
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0]["effective_to"], second.isoformat())
+
+
+if __name__ == "__main__":
+    unittest.main()
