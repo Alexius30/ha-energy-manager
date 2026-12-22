@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .cost_storage import append_cost_interval
 from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
@@ -185,12 +184,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 try:
                     import_start = datetime.fromisoformat(import_previous["timestamp"])
                     if import_start < timestamp:
-                        candidate = append_cost_interval(
-                            candidate, import_start, timestamp, import_delta, 0.0,
-                            price_config.get("tariff_profiles", []),
-                            import_fallback,
-                            feed_in_fallback, "import",
-                        )
                         candidate = append_meter_interval(
                             candidate, "grid:import", "house:grid", "grid_import",
                             import_start, timestamp, import_delta, direction="import",
@@ -204,12 +197,6 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 try:
                     export_start = datetime.fromisoformat(export_previous["timestamp"])
                     if export_start < timestamp:
-                        candidate = append_cost_interval(
-                            candidate, export_start, timestamp, 0.0, export_delta,
-                            price_config.get("tariff_profiles", []),
-                            float(price_config.get("import_price", 0)),
-                            float(price_config.get("feedin_price", 0)), "export",
-                        )
                         candidate = append_meter_interval(
                             candidate, "grid:export", "house:grid", "grid_export",
                             export_start, timestamp, export_delta, direction="feed_in",
@@ -294,6 +281,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     append_power_sample("battery:charge", "house:battery", "battery_charge", -battery_signed)
             candidate = nonlocal_candidate[0]
 
+            # Keep legacy daily meter totals for compatibility; all new monetary
+            # accounting is written only to canonical valuations and rollups.
             update_daily_totals(candidate, energy_readings, timestamp)
             candidate = ensure_closed_period_snapshots(candidate, timestamp.date(), timestamp)
             if candidate != self.stored_data:
