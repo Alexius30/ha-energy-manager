@@ -324,3 +324,83 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         ),
         "quality_flags": sorted(flags),
     }
+
+def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
+    """One-time, additive migration from the pre-unified ledger.
+
+    Existing daily totals/costs remain authoritative for their historical days.
+    Legacy interval details are normalized into the canonical record shapes but
+    are not re-aggregated, which prevents double-counting those daily totals.
+    """
+    candidate = ensure_energy_schema(data)
+    if candidate.get("energy_model_version", 0) >= ENERGY_MODEL_VERSION:
+        return candidate
+    for day, old in candidate.get("daily_totals", {}).items():
+        row = candidate["daily_energy"].setdefault(day, {
+            "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
+            "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
+            "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
+            "pv_self_consumption_kwh": 0.0, "quality_flags": [],
+        })
+        for source, target in (
+            ("pv_production_kwh", "pv_generation_kwh"),
+            ("grid_import_kwh", "grid_import_kwh"),
+            ("grid_export_kwh", "grid_export_kwh"),
+        ):
+            row[target] = float(old.get(source, row.get(target, 0.0)))
+        row["quality_flags"] = sorted(set(row.get("quality_flags", [])) | set(old.get("quality_flags", [])))
+    for day, old in candidate.get("daily_costs", {}).items():
+        row = candidate["daily_financials"].setdefault(day, {
+            "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
+            "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
+            "quality_flags": [],
+        })
+        row["grid_import_cost_eur"] = float(old.get("grid_import_cost_eur", 0.0))
+        row["feed_in_revenue_eur"] = float(old.get("feed_in_revenue_eur", 0.0))
+        row["net_energy_cost_eur"] = float(old.get(
+            "net_energy_cost_eur",
+            row["grid_import_cost_eur"] - row["feed_in_revenue_eur"],
+        ))
+        row["quality_flags"] = sorted(set(row.get("quality_flags", [])) | set(old.get("quality_flags", [])))
+    known_intervals = {item.get("id") for item in candidate["energy_intervals"]}
+    known_valuations = {item.get("id") for item in candidate["energy_valuations"]}
+    for legacy in candidate.get("cost_intervals", []):
+        try:
+            start, end = legacy["start"], legacy["end"]
+            for direction, flow, amount_key, calc_key in (
+                ("import", "grid_import", "import_kwh", "import_calculation"),
+                ("feed_in", "grid_export", "export_kwh", "export_calculation"),
+            ):
+                amount = float(legacy.get(amount_key, 0.0))
+                if amount <= 0:
+                    continue
+                interval = make_energy_interval(
+                    "legacy:grid:" + direction, "house:grid", flow,
+                    start, end, amount, quality="estimated",
+                    provenance="migrated_legacy_cost_interval",
+                    metadata={"legacy_interval_id": legacy.get("id")},
+                )
+                if interval["id"] not in known_intervals:
+                    candidate["energy_intervals"].append(interval)
+                    known_intervals.add(interval["id"])
+                calculation = legacy.get(calc_key, {})
+                for segment in calculation.get("segments", []):
+                    valuation = make_energy_valuation(
+                        interval["id"], segment["start"], segment["end"],
+                        direction, float(segment.get("energy_kwh", 0)),
+                        float(segment.get("price_eur_kwh", 0)),
+                        tariff_id=segment.get("tariff_id"),
+                        tariff_version_id="legacy:" + str(segment.get("tariff_id") or "base"),
+                        quality="estimated",
+                        metadata={"legacy_interval_id": legacy.get("id")},
+                    )
+                    if valuation["id"] not in known_valuations:
+                        candidate["energy_valuations"].append(valuation)
+                        known_valuations.add(valuation["id"])
+        except (KeyError, TypeError, ValueError):
+            # Preserve the original legacy record; invalid legacy data must not
+            # prevent the rest of the user's history from being migrated.
+            continue
+    _refresh_daily_derived(candidate)
+    candidate["energy_model_version"] = ENERGY_MODEL_VERSION
+    return candidate
