@@ -7,6 +7,8 @@
 - Added safe additive migration from legacy daily totals and cost intervals without double-counting or deleting the old records.
 - Added effective-dated tariff versions, including live Home Assistant price-sensor changes, and exact interval splitting at tariff-version boundaries.
 - Added canonical measured PV/grid meter intervals and estimated household/battery energy intervals using trapezoidal power integration with a five-minute gap limit.
+- Buffered high-frequency samples into compact five-minute immutable history intervals while updating daily rollups at sample cadence.
+- Versioned sensor-to-source assignments and reset their baselines when the underlying entity changes.
 - Separated actual grid-import costs, feed-in revenue and estimated avoided grid costs from PV self-consumption.
 - Added daily energy/financial rollups, frozen monthly/yearly snapshots, invoice-period snapshots and an authenticated date-range report API.
 - Added a pluggable history-provider contract. Home Assistant Store is the active provider; the InfluxDB 1.x adapter remains a separate future integration behind the contract.
