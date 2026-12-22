@@ -171,32 +171,6 @@ class EnergyConfigView(HomeAssistantView):
         return self.json({"saved": True, "config": config})
 
 
-class EnergyEntitiesView(HomeAssistantView):
-    """List selectable HA sensor entities grouped by exact unit."""
-
-    url = "/api/ha_energy_manager/entities"
-    name = "api:ha_energy_manager:entities"
-    requires_auth = True
-
-    def __init__(self, hass: HomeAssistant) -> None:
-        self.hass = hass
-
-    async def get(self, request: web.Request) -> web.Response:
-        entities = []
-        for state in self.hass.states.async_all("sensor"):
-            unit = state.attributes.get("unit_of_measurement")
-            if unit not in {"W", "kWh", "%"}:
-                continue
-            entities.append({
-                "entity_id": state.entity_id,
-                "name": state.attributes.get("friendly_name", state.entity_id),
-                "unit": unit,
-                "state": state.state,
-            })
-        entities.sort(key=lambda item: (item["unit"], item["name"].casefold()))
-        return self.json({"entities": entities})
-
-
 class EnergyDataView(HomeAssistantView):
     """Expose the current integration-owned data to its authenticated UI."""
 
