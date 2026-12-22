@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from copy import deepcopy
 from typing import Any
+from math import isfinite
 
 try:
     from .tariff_engine import calculate_interval_cost
@@ -83,12 +84,15 @@ def append_cost_interval(
 
 def reconcile_invoice(invoice: dict[str, Any], calculated_cost_eur: float) -> dict[str, Any]:
     """Normalize a bill reconciliation without silently altering old intervals."""
-    actual = float(invoice.get("actual_cost_eur", 0))
-    if actual < 0:
-        raise ValueError("Rechnungsbetrag darf nicht negativ sein.")
-    calculated = float(calculated_cost_eur)
-    if not isinstance(calculated, (int, float)) or not __import__("math").isfinite(calculated):
-        raise ValueError("Berechneter Rechnungsbetrag muss endlich und numerisch sein.")
+    try:
+        actual = float(invoice.get("actual_cost_eur", 0))
+        calculated = float(calculated_cost_eur)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Rechnungs- und Berechnungsbetrag müssen numerisch sein.") from None
+    if not isfinite(actual) or actual < 0:
+        raise ValueError("Rechnungsbetrag muss endlich und darf nicht negativ sein.")
+    if not isfinite(calculated):
+        raise ValueError("Berechneter Rechnungsbetrag muss endlich sein.")
     return {
         "id": str(invoice.get("id") or ""),
         "period_start": invoice.get("period_start"),
