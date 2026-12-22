@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
- > **Version 0.8.0 — preview.** Includes Home Assistant theme inheritance, native searchable entity selection, Recorder statistics charts and safer persistent storage. Automated checks and live Home Assistant testing are required before release.
+> **Version 0.8.0 — preview.** Includes Home Assistant theme inheritance, native searchable entity selection, Recorder statistics charts and safer persistent storage. Automated checks and live Home Assistant testing are required before release.
 
 ## Installation via HACS
 
