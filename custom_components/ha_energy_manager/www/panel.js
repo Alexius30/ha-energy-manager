@@ -96,9 +96,61 @@ class HaEnergyManagerPanel extends HTMLElement {
         soc_entity: config.battery?.soc_entity || "",
         power_sign: config.battery?.power_sign || "discharge_positive"
       },
-      theme: "ha",
+      theme: config.theme || "default",
       period: config.period || "day"
     };
+  }
+
+
+  _availableThemes() {
+    const themes = this._hass?.themes?.themes || {};
+    return Object.keys(themes).sort((a, b) => a.localeCompare(b, "de"));
+  }
+
+  _themeSelectorMarkup() {
+    const names = this._availableThemes();
+    const options = ['<option value="default">Home Assistant Standard</option>']
+      .concat(names.map((name) => '<option value="' + this._escape(name) + '"' +
+        (this._config.theme === name ? ' selected' : '') + '>' + this._escape(name) + '</option>'));
+    if (this._config.theme !== "default" && !names.includes(this._config.theme)) {
+      options.push('<option value="' + this._escape(this._config.theme) + '" selected>' + this._escape(this._config.theme) + ' (nicht verfügbar)</option>');
+    }
+    return '<label class="field"><span>Theme für den Energy Manager</span><select id="theme-select">' + options.join("") +
+      '</select><small>Alle in Home Assistant verfügbaren Themes werden hier angeboten. Die Auswahl ändert nicht das globale Home-Assistant-Theme.</small></label>';
+  }
+
+  _applySelectedTheme() {
+    if (!this._config || !this.style) return;
+    for (const property of (this._themeProperties || [])) this.style.removeProperty(property);
+    this._themeProperties = [];
+    if (!this._config.theme || this._config.theme === "default") return;
+    const themes = this._hass?.themes?.themes || {};
+    const theme = themes[this._config.theme];
+    if (!theme || typeof theme !== "object") return;
+    const dark = !!(this._hass?.themes?.darkMode ?? this._hass?.themes?.dark);
+    const variables = { ...theme };
+    delete variables.modes;
+    if (theme.modes && typeof theme.modes === "object") Object.assign(variables, theme.modes[dark ? "dark" : "light"] || {});
+    for (const [key, value] of Object.entries(variables)) {
+      if (key === "extends" || value == null || typeof value === "object") continue;
+      const property = key.startsWith("--") ? key : "--" + key;
+      if (!/^--[a-zA-Z0-9_-]+$/.test(property)) continue;
+      this.style.setProperty(property, String(value));
+      this._themeProperties.push(property);
+    }
+  }
+
+  _wirePickers() {
+    this.shadowRoot.querySelectorAll("ha-entity-picker").forEach((picker) => {
+      picker.hass = this._hass;
+      picker.includeDomains = ["sensor"];
+      if (picker.dataset.unit) picker.includeUnitOfMeasurement = [picker.dataset.unit];
+      picker.value = picker.getAttribute("value") || "";
+      picker.addEventListener("value-changed", (event) => {
+        this._setField(picker.dataset.field, event.detail?.value || "");
+        this._render();
+      });
+    });
   }
 
   _sensor(entityId, label, unit) {
@@ -158,7 +210,12 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _field(label, field, unit, selected) {
     const encodedUnit = JSON.stringify([unit]).replace(/"/g, "&quot;");
-    return '<div class="field"><ha-entity-picker data-field="' + field + '" label="' + this._escape(label) + '" include-domains=\'["sensor"]\' include-unit-of-measurement="' + encodedUnit + '" show-entity-id value="' + this._escape(selected || "") + '"></ha-entity-picker></div>';
+    const reading = this._sensor(selected, label, unit);
+    const current = typeof reading.value === "number" ? this._format(reading.value) + " " + unit : reading.value;
+    const status = reading.status === "ok" ? "Verfügbar" : reading.status === "empty" ? "Nicht ausgewählt" : "Prüfen";
+    return '<div class="sensor-setting"><div class="field"><span>' + this._escape(label) + '</span>' +
+      '<ha-entity-picker data-field="' + field + '" data-unit="' + unit + '" include-domains=\'["sensor"]\' include-unit-of-measurement="' + encodedUnit + '" show-entity-id value="' + this._escape(selected || "") + '"></ha-entity-picker></div>' +
+      '<div class="sensor-live ' + reading.status + '"><span class="live-dot"></span><span class="live-entity">' + this._escape(selected || "Kein Sensor ausgewählt") + '<small>' + status + '</small></span><strong>' + this._escape(current) + '</strong></div></div>';
   }
   _plantEditor(plant, index) {
     return `<article class="plant-edit">
@@ -195,7 +252,7 @@ class HaEnergyManagerPanel extends HTMLElement {
           <option value="charge_positive" ${c.battery.power_sign === "charge_positive" ? "selected" : ""}>Positiv = Laden</option>
         </select></label>
       </div>
-      <div class="subsection"><h3>Darstellung</h3><p class="hint">Das Dashboard übernimmt automatisch das aktuell in Home Assistant aktive Theme – einschließlich eigener Custom Themes.</p></div>
+      <div class="subsection"><h3>Darstellung</h3>' + this._themeSelectorMarkup() + '</div>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
     </section>`;
   }
