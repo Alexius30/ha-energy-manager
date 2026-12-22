@@ -15,6 +15,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._loadAttempted = false;
     this._statisticsPayload = null;
     this._statisticsLoading = false;
+    this._statisticsRequestId = 0;
     const today = new Date();
     this._historyDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
     this._customStart = this._historyDate;
@@ -369,13 +370,14 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   async _loadStatistics() {
-    if (!this._hass?.callWS || !this._config || this._statisticsLoading) return;
+    if (!this._hass?.callWS || !this._config) return;
     const energyIds = [...this._config.plants.map((p) => p.energy_entity), this._config.grid.import_energy_entity, this._config.grid.export_energy_entity].filter(Boolean);
     const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity].filter(Boolean);
     if (!energyIds.length && !powerIds.length) {
       this._statisticsPayload = { energy: {}, power: {}, error: "Bitte zuerst Sensoren zuordnen." };
       return;
     }
+    const requestId = ++this._statisticsRequestId;
     this._statisticsLoading = true;
     this._render();
     try {
@@ -395,11 +397,18 @@ class HaEnergyManagerPanel extends HTMLElement {
         statistic_ids: [...new Set(powerIds)], period: powerPeriod, types: ["mean"]
       }) : Promise.resolve({});
       const results = await Promise.all([energyPromise, powerPromise]);
-      this._statisticsPayload = { energy: results[0], power: results[1], error: "" };
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsPayload = { energy: results[0], power: results[1], error: "" };
+      }
     } catch (error) {
-      this._statisticsPayload = { energy: {}, power: {}, error: error.message || "Statistiken konnten nicht geladen werden." };
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsPayload = { energy: {}, power: {}, error: error.message || "Statistiken konnten nicht geladen werden." };
+      }
     } finally {
-      this._statisticsLoading = false;
+      if (requestId === this._statisticsRequestId) {
+        this._statisticsLoading = false;
+        this._render();
+      }
     }
   }
 
