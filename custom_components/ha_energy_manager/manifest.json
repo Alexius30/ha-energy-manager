@@ -7,6 +7,7 @@
   "documentation": "https://github.com/Alexius30/ha-energy-manager",
   "integration_type": "hub",
   "iot_class": "calculated",
+  "single_config_entry": true,
   "requirements": [],
   "version": "0.2.0"
 }
