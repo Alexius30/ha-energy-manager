@@ -53,12 +53,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         stored_data = {
             "schema_version": STORAGE_VERSION, "created_at": None,
             "daily_totals": {}, "meter_baselines": {}, "tariff_history": [],
-            "feed_in_history": [], "invoices": [],
+            "feed_in_history": [], "invoices": [], "cost_intervals": [], "daily_costs": {},
         }
 
     expected_types = {
         "daily_totals": dict, "meter_baselines": dict,
-        "tariff_history": list, "feed_in_history": list, "invoices": list,
+        "tariff_history": list, "feed_in_history": list, "invoices": list, "cost_intervals": list, "daily_costs": dict,
     }
     for key, expected_type in expected_types.items():
         if key in stored_data and not isinstance(stored_data[key], expected_type):
@@ -73,6 +73,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     stored_data.setdefault("tariff_history", [])
     stored_data.setdefault("feed_in_history", [])
     stored_data.setdefault("invoices", [])
+    stored_data.setdefault("cost_intervals", [])
+    stored_data.setdefault("daily_costs", {})
     if "app_config" in stored_data and not isinstance(stored_data["app_config"], dict):
         raise ConfigEntryNotReady("Die gespeicherte Konfiguration ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
     for day, record in stored_data["daily_totals"].items():
@@ -83,9 +85,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for field in ("pv_production_kwh", "grid_import_kwh", "grid_export_kwh"):
             if field in record and not isinstance(record[field], (int, float)):
                 raise ConfigEntryNotReady(f"Messwert '{field}' für '{day}' ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+    for day, record in stored_data["daily_costs"].items():
+        if not isinstance(record, dict) or not isinstance(record.get("quality_flags", []), list):
+            raise ConfigEntryNotReady(f"Kosten-Tagesdatensatz {day} ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
+        for field in ("grid_import_kwh", "grid_import_cost_eur", "grid_export_kwh", "feed_in_revenue_eur", "net_energy_cost_eur"):
+            if field in record and not isinstance(record[field], (int, float)):
+                raise ConfigEntryNotReady(f"Kostenfeld {field} für {day} ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
     if any(not isinstance(value, dict) for value in stored_data["meter_baselines"].values()):
         raise ConfigEntryNotReady("Mindestens ein Zähler-Ausgangswert ist beschädigt. Vorhandene Daten werden nicht überschrieben.")
-    for key in ("tariff_history", "feed_in_history", "invoices"):
+    for key in ("tariff_history", "feed_in_history", "invoices", "cost_intervals"):
         if any(not isinstance(record, dict) for record in stored_data[key]):
             raise ConfigEntryNotReady(f"Datensätze in '{key}' sind beschädigt. Vorhandene Daten werden nicht überschrieben.")
     if "app_config" in stored_data:
