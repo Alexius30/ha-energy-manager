@@ -41,9 +41,10 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!state) {
       return { label, value: "Sensor nicht verfügbar", unit: "", missing: true };
     }
-    const value = state.state === "unknown" || state.state === "unavailable"
-      ? "Nicht verfügbar"
-      : state.state;
+    if (state.state === "unknown" || state.state === "unavailable") {
+      return { label, value: "Nicht verfügbar", unit: state.attributes?.unit_of_measurement || unitFallback, entity: entityId, missing: true };
+    }
+    const value = state.state;
     const unit = state.attributes?.unit_of_measurement || "";
     if (unitFallback && unit !== unitFallback) {
       return { label, value: "Falsche Einheit (erwartet " + unitFallback + ")", unit, entity: entityId, missing: true };
@@ -234,7 +235,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       <main class="page">
         <header class="hero">
           <div><div class="eyebrow">Dein Energie-Dashboard</div><h1>${title}</h1></div>
-          <div class="status"><span class="dot"></span> Integration geladen · ${configured}/6 Sensoren verbunden</div>
+          <div class="status"><span class="dot"></span> Integration geladen · ${configured}/8 Messwerte verfügbar</div>
         </header>
         <section>
           <h2 class="section-title">Energie in Echtzeit</h2>
