@@ -7,7 +7,7 @@ same contract without changing the energy model or tariff calculation rules.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any, Protocol
 
@@ -40,7 +40,7 @@ class HomeAssistantStoreHistoryProvider:
     @staticmethod
     def _bucket_start(value: datetime) -> datetime:
         epoch = int(value.timestamp())
-        return datetime.fromtimestamp((epoch // BUCKET_SECONDS) * BUCKET_SECONDS, tz=value.tzinfo)
+        return datetime.fromtimestamp((epoch // BUCKET_SECONDS) * BUCKET_SECONDS, tz=timezone.utc)
 
     @staticmethod
     def _merge_quality(current: str, incoming: str) -> str:
