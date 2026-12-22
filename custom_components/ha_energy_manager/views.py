@@ -135,12 +135,12 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
     if price_source not in {"manual", "ha_entity", "external"}:
         raise web.HTTPBadRequest(text="Ungültige Preisquelle.")
     clean_price = {}
-    for field in ("import_price", "feedin_price", "monthly_fee"):
+    for field in ("import_price", "feedin_price"):
         try:
             value = float(price.get(field, 0))
         except (TypeError, ValueError):
             raise web.HTTPBadRequest(text=f"Preisfeld '{field}' muss eine Zahl sein.")
-        if not 0 <= value <= (10000 if field == "monthly_fee" else 100):
+        if not 0 <= value <= 100:
             raise web.HTTPBadRequest(text=f"Preisfeld '{field}' liegt außerhalb des erlaubten Bereichs.")
         clean_price[field] = round(value, 6)
     price_entity = price.get("price_entity") or None
@@ -234,6 +234,22 @@ class EnergyConfigView(HomeAssistantView):
         return self.json({"saved": True, "config": config})
 
 
+class EnergyPriceHistoryView(HomeAssistantView):
+    """Return price snapshots and their effective periods."""
+    url = "/api/ha_energy_manager/price_history"
+    name = "api:ha_energy_manager:price_history"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        records = entry["stored_data"].get("price_history", [])
+        return self.json({"history": sorted(records, key=lambda item: item.get("recorded_at", ""), reverse=True)})
+
 class EnergyDataView(HomeAssistantView):
     """Expose the current integration-owned data to its authenticated UI."""
 
@@ -280,7 +296,8 @@ class EnergyInvoiceView(HomeAssistantView):
         start = payload.get("period_start")
         end = payload.get("period_end")
         app_config = entry["stored_data"].get("app_config", {})
-        monthly_fee = float(app_config.get("price", {}).get("monthly_fee", 0))
+        # Full €/kWh tariff already includes fixed charges; never add a monthly fee again.
+        monthly_fee = 0.0
         try:
             calculation = calculate_period_cost(entry["stored_data"], start, end, monthly_fee)
             invoice = create_invoice_record(payload, calculation)
