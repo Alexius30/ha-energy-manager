@@ -464,6 +464,10 @@ class HaEnergyManagerPanel extends HTMLElement {
       return key >= this._customStart && key <= this._customEnd;
     };
     const keys = [...new Set([...Object.keys(daily), ...Object.keys(legacy)])].filter(inPeriod).sort();
+    const snapshotId = period === "month" ? `month:${date.slice(0, 7)}` : period === "year" ? `year:${date.slice(0, 4)}` : null;
+    const snapshot = snapshotId ? (data.billing_periods || []).find((item) => item.period_id === snapshotId && item.locked) : null;
+    const snapshotEnergy = snapshot?.report?.energy_kwh || {};
+    const snapshotFinance = snapshot?.report?.financial_eur || {};
     const totals = {
       pv: 0, home: 0, self: 0, import: 0, export: 0,
       cost: 0, revenue: 0, avoided: 0, net: 0
@@ -487,10 +491,22 @@ class HaEnergyManagerPanel extends HTMLElement {
       if (typeof self === "number") { totals.self += self; hasSelfConsumption = true; }
       return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td></tr>`;
     }).join("");
+    if (snapshot) {
+      totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
+      totals.home = Number(snapshotEnergy.home_consumption_kwh || 0);
+      totals.self = Number(snapshotEnergy.pv_self_consumption_kwh || 0);
+      totals.import = Number(snapshotEnergy.grid_import_kwh || 0);
+      totals.export = Number(snapshotEnergy.grid_export_kwh || 0);
+      totals.cost = Number(snapshotFinance.grid_import_cost_eur || 0);
+      totals.revenue = Number(snapshotFinance.feed_in_revenue_eur || 0);
+      totals.avoided = Number(snapshotFinance.avoided_grid_cost_eur || 0);
+      totals.net = totals.cost - totals.revenue;
+      hasSelfConsumption = typeof snapshotEnergy.pv_self_consumption_kwh === "number";
+    }
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
     const metric = (name, value, unit = "") => `<article><span>${name}</span><strong>${value}${unit ? " " + unit : ""}</strong></article>`;
     return `<section class="panel history">
-      <div class="section-head"><div><div class="eyebrow">Historie &amp; Abrechnung</div><h2>Energie- und Kostenverlauf</h2></div><span class="hint">${label}</span></div>
+      <div class="section-head"><div><div class="eyebrow">Historie &amp; Abrechnung</div><h2>Energie- und Kostenverlauf</h2></div><span class="hint">${snapshot ? "Gespeicherter Abrechnungsstand" : label}</span></div>
       <div class="filters">
         <label class="field"><span>Ansicht</span><select id="period-select">
           <option value="day" ${period === "day" ? "selected" : ""}>Täglich</option>
