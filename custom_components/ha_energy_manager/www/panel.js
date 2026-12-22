@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.4.0 */
+/* HA Energy Manager — panel shell, version 0.5.0 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -7,6 +7,9 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._panel = null;
     this._narrow = false;
     this._backupBusy = false;
+    this._dataVisible = false;
+    this._storedPayload = null;
+    this._dataBusy = false;
   }
 
   set hass(value) {
@@ -89,6 +92,54 @@ class HaEnergyManagerPanel extends HTMLElement {
     }
   }
 
+  async _loadStoredData() {
+    if (this._dataBusy) return;
+    this._dataBusy = true;
+    const status = this.shadowRoot?.querySelector("#data-status");
+    if (status) status.textContent = "Gespeicherte Daten werden geladen …";
+    try {
+      const token = this._hass?.auth?.data?.access_token;
+      if (!token) throw new Error("Home-Assistant-Anmeldung konnte nicht gelesen werden.");
+      const response = await fetch("/api/ha_energy_manager/data", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) throw new Error(`Daten konnten nicht geladen werden (HTTP ${response.status}).`);
+      this._storedPayload = await response.json();
+      this._renderStoredData();
+    } catch (error) {
+      if (status) status.textContent = error.message || "Daten konnten nicht geladen werden.";
+    } finally {
+      this._dataBusy = false;
+    }
+  }
+
+  _renderStoredData() {
+    const target = this.shadowRoot?.querySelector("#stored-data-content");
+    if (!target || !this._storedPayload) return;
+    const { summary, data } = this._storedPayload;
+    const rows = [
+      ["Tageswerte", summary.daily_count, data.daily_totals],
+      ["Messpunkt-Baselines", summary.baseline_count, data.meter_baselines],
+      ["Tarifverlauf", summary.tariff_count, data.tariff_history],
+      ["Einspeisevergütung", summary.feed_in_count, data.feed_in_history],
+      ["Rechnungen", summary.invoice_count, data.invoices]
+    ];
+    const pretty = (value) => this._escape(JSON.stringify(value, null, 2));
+    target.innerHTML = `
+      <div class="data-summary">
+        <article class="metric"><div class="metric-top">Speicherbedarf</div><div class="value">${summary.storage_kib} <small>KiB</small></div></article>
+        <article class="metric"><div class="metric-top">Gespeicherte Tage</div><div class="value">${summary.daily_count}</div></article>
+        <article class="metric"><div class="metric-top">Baselines</div><div class="value">${summary.baseline_count}</div></article>
+        <article class="metric"><div class="metric-top">Tarife / Vergütung / Rechnungen</div><div class="value">${summary.tariff_count} / ${summary.feed_in_count} / ${summary.invoice_count}</div></article>
+      </div>
+      ${rows.map(([label, count, value], index) => `
+        <details class="data-group" ${index === 0 ? "open" : ""}>
+          <summary>${label} <span>${count} Einträge</span></summary>
+          <pre>${pretty(value)}</pre>
+        </details>`).join("")}
+      <p class="data-footnote">Die Anzeige enthält ausschließlich Daten des HA Energy Managers. Quelle: eigener Home-Assistant-Store.</p>`;
+  }
+
   _render() {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     const config = this._panel.config || {};
@@ -129,7 +180,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         .backup { margin-top:18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
         .backup button { border:0; border-radius:10px; padding:11px 16px; background:var(--primary-color); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
         .backup button:disabled { opacity:.6; cursor:wait; }
-        #backup-status { color:var(--secondary-text-color); font-size:13px; }
+        #backup-status { color:var(--secondary-text-color); font-size:13px; }\n        .data-toggle { margin-top:18px; border:1px solid var(--divider-color); border-radius:10px; padding:10px 14px; background:var(--card-background-color); color:var(--primary-text-color); font:inherit; cursor:pointer; }\n        .data-panel { margin-top:14px; }\n        .data-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }\n        .data-group { margin-top:12px; border:1px solid var(--divider-color); border-radius:12px; padding:14px 16px; background:var(--card-background-color); }\n        .data-group summary { cursor:pointer; font-weight:600; }\n        .data-group summary span { float:right; color:var(--secondary-text-color); font-size:12px; font-weight:400; }\n        .data-group pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; font-size:12px; line-height:1.5; color:var(--secondary-text-color); }\n        .data-footnote { color:var(--secondary-text-color); font-size:12px; }
         .footer { margin-top:22px; color:var(--secondary-text-color); font-size:12px; }
         @media(max-width:850px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:520px) { .page { padding:16px; } .grid { grid-template-columns:1fr; } .metric { padding:16px; } }
@@ -154,13 +205,13 @@ class HaEnergyManagerPanel extends HTMLElement {
           <button id="backup-button" type="button">Excel-Backup herunterladen</button>
           <span id="backup-status" role="status">Sichert den aktuell gespeicherten Datenstand als .xlsx.</span>
         </section>
-        <section class="notice">
+        <section>\n          <button class="data-toggle" id="data-toggle" type="button">${this._dataVisible ? "Gespeicherte Daten ausblenden" : "Gespeicherte Daten anzeigen"}</button>\n          <div class="data-panel" id="stored-data-content" ${this._dataVisible ? "" : "hidden"}></div>\n          <p id="data-status" role="status" class="footer">${this._dataVisible ? "Datenübersicht wird geladen." : ""}</p>\n        </section>\n        <section class="notice">
           <h2>Grundversion ist aktiv</h2>
           <p>Die Oberfläche ist eingerichtet und liest die ausgewählten Home-Assistant-Sensoren direkt aus. Als Nächstes folgen die korrekte Energiefluss-Berechnung, Tages- und Monatswerte, Tarifverwaltung und Kostenhistorie. In dieser Version werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
         </section>
         <div class="footer">HA Energy Manager · Datenquelle: Home Assistant</div>
       </main>`;
-    this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
+    this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());\n    this.shadowRoot.querySelector("#data-toggle")?.addEventListener("click", () => {\n      this._dataVisible = !this._dataVisible;\n      this._render();\n      if (this._dataVisible) {\n        if (this._storedPayload) this._renderStoredData();\n        else this._loadStoredData();\n      }\n    });\n    if (this._dataVisible && this._storedPayload) this._renderStoredData();
   }
 }
 
