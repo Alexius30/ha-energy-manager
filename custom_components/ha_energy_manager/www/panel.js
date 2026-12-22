@@ -450,26 +450,47 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _historyMarkup() {
     if (!this._dataVisible) return "";
-    const daily = this._storedPayload?.data?.daily_totals || {};
+    const data = this._storedPayload?.data || {};
+    const daily = data.daily_energy || {};
+    const finance = data.daily_financials || {};
+    const legacy = data.daily_totals || {};
     const period = this._config.period;
     const date = this._historyDate;
     const [year, month] = date.split("-").map(Number);
-    const entries = Object.entries(daily).filter(([key]) => {
+    const inPeriod = (key) => {
       if (period === "day") return key === date;
       if (period === "month") return key.startsWith(`${year}-${String(month).padStart(2, "0")}`);
       if (period === "year") return key.startsWith(`${year}-`);
       return key >= this._customStart && key <= this._customEnd;
-    }).sort(([a], [b]) => a.localeCompare(b));
-    const totals = entries.reduce((acc, [, value]) => {
-      acc.pv += Number(value.pv_production_kwh || 0);
-      acc.import += Number(value.grid_import_kwh || 0);
-      acc.export += Number(value.grid_export_kwh || 0);
-      return acc;
-    }, { pv: 0, import: 0, export: 0 });
+    };
+    const keys = [...new Set([...Object.keys(daily), ...Object.keys(legacy)])].filter(inPeriod).sort();
+    const totals = {
+      pv: 0, home: 0, self: 0, import: 0, export: 0,
+      cost: 0, revenue: 0, avoided: 0, net: 0
+    };
+    let hasSelfConsumption = false;
+    const rows = keys.map((key) => {
+      const energy = daily[key] || legacy[key] || {};
+      const old = legacy[key] || {};
+      const money = finance[key] || data.daily_costs?.[key] || {};
+      const pv = Number(energy.pv_generation_kwh ?? energy.pv_production_kwh ?? 0);
+      const home = Number(energy.home_consumption_kwh || 0);
+      const self = energy.pv_self_consumption_kwh;
+      const imp = Number(energy.grid_import_kwh || 0);
+      const exp = Number(energy.grid_export_kwh || 0);
+      const cost = Number(money.grid_import_cost_eur || 0);
+      const revenue = Number(money.feed_in_revenue_eur || 0);
+      const avoided = Number(money.avoided_grid_cost_eur || 0);
+      const net = Number(money.net_energy_cost_eur ?? (cost - revenue));
+      totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
+      totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
+      if (typeof self === "number") { totals.self += self; hasSelfConsumption = true; }
+      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td></tr>`;
+    }).join("");
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
-    const rows = entries.map(([key, value]) => `<tr><td>${key}</td><td>${this._format(Number(value.pv_production_kwh || 0))}</td><td>${this._format(Number(value.grid_import_kwh || 0))}</td><td>${this._format(Number(value.grid_export_kwh || 0))}</td></tr>`).join("");
+    const metric = (name, value, unit = "") => `<article><span>${name}</span><strong>${value}${unit ? " " + unit : ""}</strong></article>`;
     return `<section class="panel history">
-      <div class="section-head"><div><div class="eyebrow">Historie</div><h2>Energieverlauf</h2></div></div>
+      <div class="section-head"><div><div class="eyebrow">Historie &amp; Abrechnung</div><h2>Energie- und Kostenverlauf</h2></div><span class="hint">${label}</span></div>
       <div class="filters">
         <label class="field"><span>Ansicht</span><select id="period-select">
           <option value="day" ${period === "day" ? "selected" : ""}>Täglich</option>
@@ -481,10 +502,20 @@ class HaEnergyManagerPanel extends HTMLElement {
           <label class="field"><span>Von</span><input id="custom-start" type="date" value="${this._customStart}"></label>
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
-      <div class="history-summary"><article><span>PV-Erzeugung</span><strong>${this._format(totals.pv)} kWh</strong></article><article><span>Netzbezug</span><strong>${this._format(totals.import)} kWh</strong></article><article><span>Einspeisung</span><strong>${this._format(totals.export)} kWh</strong></article></div>
+      <div class="history-summary">
+        ${metric("PV-Erzeugung", this._format(totals.pv), "kWh")}
+        ${metric("Hausverbrauch", this._format(totals.home), "kWh")}
+        ${metric("PV-Eigenverbrauch", hasSelfConsumption ? this._format(totals.self) : "Nicht ermittelbar", hasSelfConsumption ? "kWh" : "")}
+        ${metric("Netzbezug", this._format(totals.import), "kWh")}
+        ${metric("Netzeinspeisung", this._format(totals.export), "kWh")}
+        ${metric("Bezugskosten", this._format(totals.cost), "€")}
+        ${metric("Einspeiseerlöse", this._format(totals.revenue), "€")}
+        ${metric("Vermiedene Kosten", this._format(totals.avoided), "€")}
+        ${metric("Nettostromkosten", this._format(totals.net), "€")}
+      </div>
       ${this._statisticsChartsMarkup()}
-      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Für diesen Zeitraum sind noch keine lokalen Tageswerte vorhanden.</td></tr>'}</tbody></table></div>
-      <p class="hint">Diese Ansicht nutzt aktuell die lokal gespeicherten Tagesaggregate. Die InfluxDB-Historie wird bewusst erst in einer späteren Entwicklungsphase ergänzt.</p>
+      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th></tr></thead><tbody>${rows || '<tr><td colspan="10">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
+      <p class="hint">Direkte Zählerintervalle werden als gemessen ausgewiesen. Hausverbrauch und Speicherflüsse aus Leistungssensoren sind zeitintegrierte Schätzungen. Tarifbewertungen zwischen zwei Zählerständen sind zeitgewichtet; vermiedene Kosten sind ein rechnerischer PV-Vorteil und keine Auszahlung.</p>
     </section>`;
   }
 
