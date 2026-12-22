@@ -98,7 +98,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       },
       theme: config.theme === "ha" ? "default" : (config.theme || "default"),
       period: config.period || "day",
-      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), price_entity: config.price?.price_entity || "", tariff_profiles: Array.isArray(config.price?.tariff_profiles) ? config.price.tariff_profiles.map((p, i) => ({ id: p.id || "tariff-" + (i + 1), name: p.name || "Tarif " + (i + 1), direction: p.direction || "import", price_eur_kwh: Number(p.price_eur_kwh ?? 0), weekdays_text: Array.isArray(p.weekdays) ? p.weekdays.join(",") : "0,1,2,3,4,5,6", start_time: p.start_time || "00:00", end_time: p.end_time || "23:59", valid_from: p.valid_from || "", valid_to: p.valid_to || "", enabled: p.enabled !== false })) : [], tariff_profiles_json: JSON.stringify(config.price?.tariff_profiles || [], null, 2) }
+      price: { source: config.price?.source || "manual", import_price: Number(config.price?.import_price ?? 0), feedin_price: Number(config.price?.feedin_price ?? 0), price_entity: config.price?.price_entity || "", tariff_profiles: Array.isArray(config.price?.tariff_profiles) ? config.price.tariff_profiles.map((p, i) => ({ id: p.id || "tariff-" + (i + 1), name: p.name || "Tarif " + (i + 1), direction: p.direction || "import", price_eur_kwh: Number(p.price_eur_kwh ?? 0), weekdays: Array.isArray(p.weekdays) ? p.weekdays : [0,1,2,3,4,5,6], start_time: p.start_time || "00:00", end_time: p.end_time || "23:59", valid_from: p.valid_from || "", valid_to: p.valid_to || "", enabled: p.enabled !== false })) : [], tariff_profiles_json: JSON.stringify(config.price?.tariff_profiles || [], null, 2) }
     };
   }
 
@@ -370,6 +370,21 @@ class HaEnergyManagerPanel extends HTMLElement {
         field.addEventListener(field.tagName === "INPUT" ? "input" : "change", () => this._setField(field.dataset.field, field.value));
       });
       this._wirePickers();
+      this.shadowRoot.querySelector("#add-tariff")?.addEventListener("click", () => {
+        this._config.price.tariff_profiles.push({id: "tariff-" + Date.now(), name: "Neuer Tarif", direction: "import", price_eur_kwh: this._config.price.import_price, weekdays: [0,1,2,3,4], start_time: "22:00", end_time: "06:00", valid_from: "", valid_to: "", enabled: true});
+        this._render();
+      });
+      this.shadowRoot.querySelectorAll("[data-remove-tariff]").forEach((button) => button.addEventListener("click", () => { this._config.price.tariff_profiles.splice(Number(button.dataset.removeTariff), 1); this._render(); }));
+      this.shadowRoot.querySelectorAll("[data-tariff][data-prop]").forEach((field) => field.addEventListener("change", () => {
+        const profile = this._config.price.tariff_profiles[Number(field.dataset.tariff)];
+        profile[field.dataset.prop] = field.type === "checkbox" ? field.checked : field.dataset.prop === "price_eur_kwh" ? Number(field.value) : field.value;
+        this._saveMessage = "";
+      }));
+      this.shadowRoot.querySelectorAll("[data-tariff-day]").forEach((field) => field.addEventListener("change", () => {
+        const profile = this._config.price.tariff_profiles[Number(field.dataset.tariff)];
+        profile.weekdays = Array.from(this.shadowRoot.querySelectorAll('[data-tariff-day="' + field.dataset.tariff + '"]:checked')).map((item) => Number(item.value));
+        this._saveMessage = "";
+      }));
       this.shadowRoot.querySelector("#save-config")?.addEventListener("click", () => this._saveConfig());
       return;
     }
