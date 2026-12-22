@@ -6,6 +6,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._hass = null;
     this._panel = null;
     this._narrow = false;
+    this._backupBusy = false;
   }
 
   set hass(value) {
@@ -58,6 +59,36 @@ class HaEnergyManagerPanel extends HTMLElement {
       </article>`;
   }
 
+  async _downloadBackup() {
+    if (this._backupBusy) return;
+    this._backupBusy = true;
+    const button = this.shadowRoot?.querySelector("#backup-button");
+    const status = this.shadowRoot?.querySelector("#backup-status");
+    if (button) button.disabled = true;
+    if (status) status.textContent = "Excel-Backup wird erstellt …";
+    try {
+      const token = this._hass?.auth?.data?.access_token;
+      if (!token) throw new Error("Home-Assistant-Anmeldung konnte nicht gelesen werden.");
+      const response = await fetch("/api/ha_energy_manager/export", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!response.ok) throw new Error(`Export fehlgeschlagen (HTTP ${response.status}).`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ha-energy-manager-backup.xlsx";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (status) status.textContent = "Excel-Backup wurde erstellt.";
+    } catch (error) {
+      if (status) status.textContent = error.message || "Export fehlgeschlagen.";
+    } finally {
+      this._backupBusy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
   _render() {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     const config = this._panel.config || {};
@@ -95,7 +126,11 @@ class HaEnergyManagerPanel extends HTMLElement {
         .notice { margin-top:24px; padding:18px 20px; border:1px solid var(--divider-color); border-radius:16px; background:var(--secondary-background-color); }
         .notice h2 { margin:0 0 7px; font-size:15px; }
         .notice p { margin:0; color:var(--secondary-text-color); font-size:13px; line-height:1.55; }
-        .backup { margin-top:18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }\n        .backup button { border:0; border-radius:10px; padding:11px 16px; background:var(--primary-color); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }\n        .backup button:disabled { opacity:.6; cursor:wait; }\n        #backup-status { color:var(--secondary-text-color); font-size:13px; }\n        .footer { margin-top:22px; color:var(--secondary-text-color); font-size:12px; }
+        .backup { margin-top:18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }\n        .backup button { border:0; border-radius:10px; padding:11px 16px; background:var(--primary-color); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }\n        .backup button:disabled { opacity:.6; cursor:wait; }\n        #backup-status { color:var(--secondary-text-color); font-size:13px; }\n        .backup { margin-top:18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+        .backup button { border:0; border-radius:10px; padding:11px 16px; background:var(--primary-color); color:var(--text-primary-color,#fff); font:inherit; font-weight:600; cursor:pointer; }
+        .backup button:disabled { opacity:.6; cursor:wait; }
+        #backup-status { color:var(--secondary-text-color); font-size:13px; }
+        .footer { margin-top:22px; color:var(--secondary-text-color); font-size:12px; }
         @media(max-width:850px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
         @media(max-width:520px) { .page { padding:16px; } .grid { grid-template-columns:1fr; } .metric { padding:16px; } }
       </style>
@@ -115,12 +150,17 @@ class HaEnergyManagerPanel extends HTMLElement {
             ${this._card(cards[5], "↑")}
           </div>
         </section>
-        <section class="backup">\n          <button id="backup-button" type="button">Excel-Backup herunterladen</button>\n          <span id="backup-status" role="status">Sichert den aktuell gespeicherten Datenstand als .xlsx.</span>\n        </section>\n        <section class="notice">
+        <section class="backup">\n          <button id="backup-button" type="button">Excel-Backup herunterladen</button>\n          <span id="backup-status" role="status">Sichert den aktuell gespeicherten Datenstand als .xlsx.</span>\n        </section>\n        <section class="backup">
+          <button id="backup-button" type="button">Excel-Backup herunterladen</button>
+          <span id="backup-status" role="status">Sichert den aktuell gespeicherten Datenstand als .xlsx.</span>
+        </section>
+        <section class="notice">
           <h2>Grundversion ist aktiv</h2>
           <p>Die Oberfläche ist eingerichtet und liest die ausgewählten Home-Assistant-Sensoren direkt aus. Als Nächstes folgen die korrekte Energiefluss-Berechnung, Tages- und Monatswerte, Tarifverwaltung und Kostenhistorie. In dieser Version werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
         </section>
         <div class="footer">HA Energy Manager 0.2.0 · Datenquelle: Home Assistant</div>
       </main>`;
+    this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
   }
 }
 
