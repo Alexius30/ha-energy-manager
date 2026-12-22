@@ -41,6 +41,14 @@ def _data_summary(data: dict) -> dict:
         "tariff_count": len(tariffs) if isinstance(tariffs, list) else 0,
         "feed_in_count": len(feed_in) if isinstance(feed_in, list) else 0,
         "invoice_count": len(invoices) if isinstance(invoices, list) else 0,
+        "energy_model_version": data.get("energy_model_version", 0),
+        "energy_source_count": len(data.get("energy_sources", [])),
+        "energy_asset_count": len(data.get("energy_assets", [])),
+        "energy_interval_count": len(data.get("energy_intervals", [])),
+        "energy_valuation_count": len(data.get("energy_valuations", [])),
+        "tariff_version_count": len(data.get("tariff_versions", [])),
+        "daily_energy_count": len(data.get("daily_energy", {})),
+        "daily_financial_count": len(data.get("daily_financials", {})),
     }
 
 
