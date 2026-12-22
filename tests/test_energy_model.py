@@ -10,7 +10,7 @@ MODULE_DIR = Path(__file__).parents[1] / "custom_components" / "ha_energy_manage
 sys.path.insert(0, str(MODULE_DIR))
 from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
-    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval,
+    make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
     sync_tariff_versions, ensure_closed_period_snapshots,
 )
@@ -27,6 +27,13 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(source["source_id"], "grid:import")
         with self.assertRaises(ValueError):
             make_energy_source("bad", "sensor.power", "house", "power", "kWh", "grid_power")
+
+    def test_generic_consumer_allocation_does_not_change_site_interval(self):
+        consumer = make_energy_consumer("consumer:heatpump", "house", "Wärmepumpe", "heating")
+        allocation = make_energy_allocation("interval-grid-1", consumer["consumer_id"], 0.75, allocation_method="submeter")
+        self.assertEqual(consumer["consumer_id"], "consumer:heatpump")
+        self.assertEqual(allocation["energy_kwh"], 0.75)
+        self.assertEqual(allocation["interval_id"], "interval-grid-1")
 
     def test_interval_rejects_bad_energy_and_has_deterministic_id(self):
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.25)
