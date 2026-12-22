@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -180,6 +180,10 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 canonical_baselines[import_baseline_key] = {"value": import_current, "timestamp": timestamp.isoformat()}
             if export_current is not None and export_quality != "invalid" and export_baseline_key:
                 canonical_baselines[export_baseline_key] = {"value": export_current, "timestamp": timestamp.isoformat()}
+            if import_quality == "reset_detected":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_meter_reset")
+            if export_quality == "reset_detected":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_meter_reset")
             price_config = candidate.get("app_config", {}).get("price", {})
             import_fallback = float(price_config.get("import_price", 0))
             feed_in_fallback = float(price_config.get("feedin_price", 0))
@@ -237,6 +241,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 previous_time = previous.get("timestamp")
                 if quality != "invalid":
                     canonical_baselines[canonical_key] = {"value": source["value"], "timestamp": timestamp.isoformat()}
+                if quality == "reset_detected":
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_reset:" + source["entity_id"])
                 if quality != "normal" or delta is None or delta <= 0 or not previous_time:
                     continue
                 try:
@@ -296,6 +302,8 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     return
                 if interval:
                     nonlocal_candidate[0] = append_energy_interval(nonlocal_candidate[0], interval)
+                elif (timestamp - previous_time).total_seconds() > 300:
+                    nonlocal_candidate[0] = mark_daily_quality(nonlocal_candidate[0], timestamp.date(), sample_id + ":sample_gap_incomplete")
 
             home_power = result.get(CONF_HOME_POWER, {}).get("value")
             if result.get(CONF_HOME_POWER, {}).get("quality") == "valid" and home_power is not None:
