@@ -359,10 +359,15 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     energy_totals: dict[str, float] = {}
     finance_totals: dict[str, float] = {}
     flags: set[str] = set()
+    self_consumption_complete = True
     cursor = start
     while cursor <= end:
         key = cursor.isoformat()
-        for field, value in data.get("daily_energy", {}).get(key, {}).items():
+        daily_energy = data.get("daily_energy", {}).get(key, {})
+        if float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
+            self_consumption_complete = False
+            flags.add("pv_self_consumption_incomplete")
+        for field, value in daily_energy.items():
             if field == "quality_flags":
                 flags.update(value)
             elif isinstance(value, (int, float)):
@@ -385,7 +390,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
-        if has_export_meter and "pv_self_consumption_kwh" in energy_totals
+        if has_export_meter and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
         and energy_totals.get("pv_generation_kwh", 0) > 0 else None,
         "grid_import_effective_price_eur_kwh": round(
             finance_totals.get("grid_import_cost_eur", 0) / import_energy, 6
