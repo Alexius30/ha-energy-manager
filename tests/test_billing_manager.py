@@ -18,6 +18,28 @@ class BillingManagerTests(unittest.TestCase):
         self.assertAlmostEqual(result["fixed_cost_eur"], 1.0)
         self.assertAlmostEqual(result["calculated_total_eur"], 1.8)
 
+    def test_canonical_billing_uses_cost_revenue_and_separate_avoided_value(self):
+        data = {
+            "energy_model_version": 1,
+            "daily_energy": {"2026-12-01": {
+                "grid_import_kwh": 2.0, "grid_export_kwh": 1.0,
+                "pv_generation_kwh": 3.0, "pv_self_consumption_kwh": 2.0,
+                "home_consumption_kwh": 4.0, "quality_flags": ["estimated"],
+            }},
+            "daily_financials": {"2026-12-01": {
+                "grid_import_cost_eur": 0.56, "feed_in_revenue_eur": 0.08,
+                "avoided_grid_cost_eur": 0.56, "net_energy_cost_eur": 0.48,
+                "quality_flags": ["estimated"],
+            }},
+            "energy_sources": [{"role": "grid_export", "enabled": True}],
+        }
+        result = BILLING.calculate_period_cost(data, "2026-12-01", "2026-12-01")
+        self.assertEqual(result["grid_import_cost_eur"], 0.56)
+        self.assertEqual(result["feed_in_revenue_eur"], 0.08)
+        self.assertEqual(result["avoided_grid_cost_eur"], 0.56)
+        self.assertEqual(result["calculated_total_eur"], 0.48)
+        self.assertEqual(result["home_consumption_kwh"], 4.0)
+
     def test_invoice_records_difference_without_mutating_energy_data(self):
         result = BILLING.create_invoice_record({"id": "invoice-01", "actual_total_eur": 12.0}, {"period_start": "2026-01-01", "period_end": "2026-01-31", "calculated_total_eur": 10.0})
         self.assertEqual(result["difference_eur"], 2.0)
