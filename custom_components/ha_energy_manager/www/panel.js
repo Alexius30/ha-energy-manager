@@ -366,7 +366,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._config = this._normalizeConfig(result.config);
       this._saveMessage = silent ? "" : "Einstellungen gespeichert.";
       this._loadError = "";
-      this._settingsOpen = true;
+      if (!silent) this._settingsOpen = true;
       this._render();
     } catch (error) {
       if (status) status.textContent = error.message || "Speichern fehlgeschlagen.";
