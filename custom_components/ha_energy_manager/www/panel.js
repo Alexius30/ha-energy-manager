@@ -164,16 +164,16 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   _sensor(entityId, label, unit) {
-    if (!entityId) return { label, value: "Nicht konfiguriert", unit, missing: true };
+    if (!entityId) return { label, value: "Nicht konfiguriert", unit, status: "empty", missing: true };
     const state = this._hass?.states?.[entityId];
     if (!state || ["unknown", "unavailable"].includes(state.state)) {
-      return { label, value: "Nicht verfügbar", unit, entity: entityId, missing: true };
+      return { label, value: "Nicht verfügbar", unit, entity: entityId, status: "error", missing: true };
     }
     const actualUnit = state.attributes?.unit_of_measurement || "";
-    if (actualUnit !== unit) return { label, value: `Falsche Einheit (erwartet ${unit})`, unit: actualUnit, entity: entityId, missing: true };
+    if (actualUnit !== unit) return { label, value: `Falsche Einheit (erwartet ${unit})`, unit: actualUnit, entity: entityId, status: "error", missing: true };
     const number = Number(state.state);
-    if (!Number.isFinite(number)) return { label, value: "Ungültiger Wert", unit, entity: entityId, missing: true };
-    return { label, value: number, unit, entity: entityId, missing: false };
+    if (!Number.isFinite(number)) return { label, value: "Ungültiger Wert", unit, entity: entityId, status: "error", missing: true };
+    return { label, value: number, unit, entity: entityId, status: "ok", missing: false };
   }
 
   _sumSensors(entityIds, label, unit) {
