@@ -8,6 +8,7 @@ import math
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .accounting import normalize_measurement
 from .const import (
     CONF_GRID_EXPORT_ENERGY, CONF_GRID_IMPORT_ENERGY, CONF_GRID_POWER,
     CONF_HOME_POWER, CONF_PV_ENERGY, CONF_PV_POWER, DOMAIN,
@@ -23,22 +24,6 @@ SENSOR_DEFINITIONS = {
     CONF_GRID_IMPORT_ENERGY: {"label": "Netzbezug", "kind": "energy", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
     CONF_GRID_EXPORT_ENERGY: {"label": "Netzeinspeisung", "kind": "energy", "unit": "kWh", "device_class": "energy", "state_class": "total_increasing"},
 }
-
-
-def _normalize(value: float, unit: str, kind: str) -> tuple[float, str] | None:
-    """Convert supported source units to canonical W or kWh."""
-    normalized_unit = unit.strip().lower().replace(" ", "")
-    if kind == "power":
-        if normalized_unit in ("w", "watt"):
-            return value, "W"
-        if normalized_unit in ("kw", "kilowatt"):
-            return value * 1000, "W"
-        return None
-    if normalized_unit in ("kwh", "kilowatthour", "kilowattstunden"):
-        return value, "kWh"
-    if normalized_unit in ("wh", "watthour", "wattstunden"):
-        return value / 1000, "kWh"
-    return None
 
 
 class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
@@ -69,7 +54,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             if not math.isfinite(raw_value):
                 result[key] = {"entity_id": entity_id, "value": None, "unit": definition["unit"], "quality": "invalid_value", "message": "Sensor liefert keinen gültigen Zahlenwert", "source_unit": source_unit}
                 continue
-            normalized = _normalize(raw_value, source_unit, definition["kind"])
+            normalized = normalize_measurement(raw_value, source_unit, definition["kind"])
             if normalized is None:
                 result[key] = {"entity_id": entity_id, "value": None, "unit": definition["unit"], "quality": "unsupported_unit", "message": f"Einheit '{source_unit or 'nicht angegeben'}' wird nicht unterstützt", "source_unit": source_unit}
                 continue
