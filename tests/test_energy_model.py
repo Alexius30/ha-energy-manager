@@ -120,6 +120,39 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["id"], interval["id"])
 
+    def test_meter_valuation_uses_old_and_new_tariff_versions_inside_one_interval(self):
+        data = ensure_energy_schema({})
+        first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        changed = first + timedelta(minutes=30)
+        price = {"import_price": 0.2, "feedin_price": 0.08, "source": "manual", "tariff_profiles": []}
+        data = sync_tariff_versions(data, price, first)
+        data = sync_tariff_versions(data, dict(price, import_price=0.4), changed)
+        data = append_meter_interval(
+            data, "grid:import", "house:grid", "grid_import",
+            first, first + timedelta(hours=1), 2.0,
+            direction="import", tariff_profiles=[], fallback_price=0.4,
+            tariff_versions=data["tariff_versions"],
+        )
+        self.assertAlmostEqual(sum(item["amount_eur"] for item in data["energy_valuations"]), 0.6)
+        versions = {item["tariff_version_id"] for item in data["energy_valuations"]}
+        self.assertEqual(len(versions), 2)
+
+    def test_migration_normalizes_legacy_intervals_without_double_counting_daily_costs(self):
+        legacy = {
+            "daily_totals": {"2026-12-22": {"pv_production_kwh": 0, "grid_import_kwh": 1, "grid_export_kwh": 0, "quality_flags": []}},
+            "daily_costs": {"2026-12-22": {"grid_import_kwh": 1, "grid_import_cost_eur": 0.2, "feed_in_revenue_eur": 0, "net_energy_cost_eur": 0.2, "quality_flags": []}},
+            "cost_intervals": [{
+                "id": "old-interval", "start": self.start.isoformat(), "end": self.end.isoformat(),
+                "import_kwh": 1, "export_kwh": 0,
+                "import_calculation": {"segments": [{"start": self.start.isoformat(), "end": self.end.isoformat(), "energy_kwh": 1, "price_eur_kwh": 0.2, "tariff_id": "night"}]},
+                "export_calculation": {"segments": []},
+            }],
+        }
+        migrated = migrate_legacy_energy_data(legacy)
+        self.assertEqual(len(migrated["energy_intervals"]), 1)
+        self.assertEqual(len(migrated["energy_valuations"]), 1)
+        self.assertAlmostEqual(migrated["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.2)
+
     def test_completed_month_snapshot_is_created_once(self):
         from datetime import date
         data = ensure_energy_schema({})
