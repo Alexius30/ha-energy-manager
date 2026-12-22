@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, flush_completed_intervals
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -331,6 +331,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             # Keep legacy daily meter totals for compatibility; all new monetary
             # accounting is written only to canonical valuations and rollups.
             update_daily_totals(candidate, energy_readings, timestamp)
+            candidate = flush_completed_intervals(candidate, timestamp)
             candidate = ensure_closed_period_snapshots(candidate, timestamp.date(), timestamp)
             if candidate != self.stored_data:
                 try:
