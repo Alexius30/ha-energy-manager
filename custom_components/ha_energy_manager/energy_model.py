@@ -550,13 +550,18 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
                     "legacy:grid:" + direction, "house:grid", flow,
                     start, end, amount, quality="estimated",
                     provenance="migrated_legacy_cost_interval",
+                    source_version_id="legacy:" + str(legacy.get("id")),
                     metadata={"legacy_interval_id": legacy.get("id")},
                 )
                 if interval["id"] not in known_intervals:
                     candidate["energy_intervals"].append(interval)
                     known_intervals.add(interval["id"])
-                calculation = legacy.get(calc_key, {})
+                calculation = legacy.get(calc_key) or {}
+                if not isinstance(calculation, dict):
+                    continue
                 for segment in calculation.get("segments", []):
+                    if not isinstance(segment, dict):
+                        continue
                     valuation = make_energy_valuation(
                         interval["id"], segment["start"], segment["end"],
                         direction, float(segment.get("energy_kwh", 0)),
