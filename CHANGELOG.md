@@ -10,7 +10,7 @@
 - Pure tariff engine supports overnight windows, profile precedence, validity filtering, and time-weighted cost segmentation.
 - Coordinator now writes independent cumulative-meter cost/revenue intervals to the durable ledger, including daily totals split over date boundaries.
 - New daily sensors for grid import costs, feed-in revenue, net energy cost, and effective average import price.
-- Invoice reconciliation helper reports actual-vs-calculated difference without rewriting past interval data.
+- Invoice reconciliation API stores actual-versus-calculated invoice differences and calculation details without rewriting past interval data; fixed monthly fees are prorated over the invoice period.
 - Store schema extended with cost intervals and daily cost totals, with validation for existing data.
 - Added tariff and cost-storage unit tests.
 
