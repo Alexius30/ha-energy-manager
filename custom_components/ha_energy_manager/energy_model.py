@@ -248,9 +248,8 @@ def append_energy_interval(
     already_exists = any(item.get("id") == interval["id"] for item in candidate["energy_intervals"])
     before_valuations = {item.get("id") for item in candidate["energy_valuations"]}
     candidate = repository.append_records(candidate, deepcopy(interval), deepcopy(valuations or []))
-    if already_exists:
-        return candidate
-    _add_daily_energy(candidate["daily_energy"], interval)
+    if not already_exists:
+        _add_daily_energy(candidate["daily_energy"], interval)
     for valuation in valuations or []:
         if valuation["id"] not in before_valuations:
             _add_daily_valuation(candidate["daily_financials"], valuation)
