@@ -4,6 +4,19 @@ A custom Home Assistant energy-management integration with its own sidebar panel
 
 > **Version 0.9.0 — preview.** Adds selectable Home Assistant themes, a dedicated sensor-management page with live values, and expanded energy statistics. Automated checks and live Home Assistant testing are required before release.
 
+## Marketplace versioning and releases
+
+The Marketplace displays GitHub release tags as the available version. A manifest version alone, or a commit on the default branch, is not enough; without a published GitHub release HACS/Marketplace falls back to the short commit SHA.
+
+For every release, keep these values identical:
+- `custom_components/ha_energy_manager/manifest.json` → `version`
+- The matching heading in `CHANGELOG.md`
+- The published GitHub release tag (without a prefix, for example `0.8.1`)
+
+The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, and `0.9.0` are supported.
+
+Do development and tests on feature branches; only merge a versioned, tested release to `main`. The workflow then publishes that exact manifest version for HACS / Marketplace.
+
 ## Installation via HACS
 
 1. Open **HACS → Integrations** in Home Assistant.

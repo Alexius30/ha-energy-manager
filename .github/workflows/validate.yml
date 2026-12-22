@@ -27,6 +27,18 @@ jobs:
       - name: Run energy accounting unit tests
         run: python -m unittest discover -s tests -v
 
+      - name: Validate GitHub Actions workflow YAML
+        run: |
+          python -m pip install pyyaml
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          for path in Path(".github/workflows").glob("*.yml"):
+              yaml.safe_load(path.read_text(encoding="utf-8"))
+              print(f"OK: {path}")
+          PY
+
       - name: Validate JSON resources
         run: |
           python - <<'PY'
