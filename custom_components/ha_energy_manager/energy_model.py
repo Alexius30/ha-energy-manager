@@ -249,11 +249,14 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
             "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
             "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
             "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
-            "pv_self_consumption_kwh": 0.0, "quality_flags": [],
+            "pv_self_consumption_kwh": None, "quality_flags": [],
         })
         field = f"{interval['flow_type']}_kwh"
         if field in row:
-            row[field] = round(float(row.get(field, 0)) + interval["energy_kwh"] * fraction, 9)
+            current = row.get(field)
+            if field == "pv_self_consumption_kwh" and current is None:
+                current = 0.0
+            row[field] = round(float(current or 0) + interval["energy_kwh"] * fraction, 9)
         if interval["quality"] != "measured" and interval["quality"] not in row["quality_flags"]:
             row["quality_flags"].append(interval["quality"])
         cursor = stop
@@ -313,12 +316,8 @@ def _refresh_daily_derived(data: dict[str, Any]) -> None:
         item.get("role") == "grid_export" and item.get("enabled", True)
         for item in data.get("energy_sources", [])
     )
-    for day, energy in data["daily_energy"].items():
-        if has_export_meter and "pv_generation_kwh" in energy:
-            pv = float(energy.get("pv_generation_kwh", 0))
-            exported = float(energy.get("grid_export_kwh", 0))
-            energy["pv_self_consumption_kwh"] = round(max(0.0, pv - exported), 9)
-        else:
+    for energy in data["daily_energy"].values():
+        if not has_export_meter:
             energy["pv_self_consumption_kwh"] = None
     for row in data["daily_financials"].values():
         cost = float(row.get("grid_import_cost_eur", 0))
@@ -386,7 +385,8 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
-        if has_export_meter and energy_totals.get("pv_generation_kwh", 0) > 0 else None,
+        if has_export_meter and "pv_self_consumption_kwh" in energy_totals
+        and energy_totals.get("pv_generation_kwh", 0) > 0 else None,
         "grid_import_effective_price_eur_kwh": round(
             finance_totals.get("grid_import_cost_eur", 0) / import_energy, 6
         ) if import_energy > 0 else None,
