@@ -1,7 +1,14 @@
 """Unit tests for pure energy accounting helpers."""
+import importlib.util
 import unittest
+from pathlib import Path
 
-from custom_components.ha_energy_manager.accounting import meter_increment, normalize_measurement
+MODULE_PATH = Path(__file__).parents[1] / "custom_components" / "ha_energy_manager" / "accounting.py"
+SPEC = importlib.util.spec_from_file_location("ha_energy_manager_accounting", MODULE_PATH)
+ACCOUNTING = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ACCOUNTING)
+meter_increment = ACCOUNTING.meter_increment
+normalize_measurement = ACCOUNTING.normalize_measurement
 
 
 class NormalizeMeasurementTests(unittest.TestCase):
