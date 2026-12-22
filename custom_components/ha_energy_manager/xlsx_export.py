@@ -79,6 +79,18 @@ def build_energy_export(data: dict, exported_at: datetime | None = None) -> byte
         ("Tarifverlauf", _records(data.get("tariff_history")), "Noch keine Tarifhistorie gespeichert"),
         ("Einspeiseverguetung", _records(data.get("feed_in_history")), "Noch keine Einspeisevergütung gespeichert"),
         ("Rechnungen", _records(data.get("invoices")), "Noch keine Rechnungen gespeichert"),
+        ("Anlagen", _records(data.get("energy_assets")), "Noch keine Energieanlagen gespeichert"),
+        ("Messquellen", _records(data.get("energy_sources")), "Noch keine Messquellen gespeichert"),
+        ("Energieintervalle", _records(data.get("energy_intervals")), "Noch keine Energieintervalle gespeichert"),
+        ("Energiebewertungen", _records(data.get("energy_valuations")), "Noch keine Energiebewertungen gespeichert"),
+        ("Tarifversionen", _records(data.get("tariff_versions")), "Noch keine Tarifversionen gespeichert"),
+        ("Tagesenergie", _records(data.get("daily_energy")), "Noch keine kanonischen Tagesenergiewerte gespeichert"),
+        ("Tagesfinanzen", _records(data.get("daily_financials")), "Noch keine kanonischen Tagesfinanzen gespeichert"),
+        ("Verbraucher", _records(data.get("energy_consumers")), "Noch keine Verbraucher registriert"),
+        ("Energiezuordnungen", _records(data.get("energy_allocations")), "Noch keine Energiezuordnungen gespeichert"),
+        ("Abrechnungsperioden", _records(data.get("billing_periods")), "Noch keine Abrechnungsperioden gespeichert"),
+        ("Legacy-Kostenintervalle", _records(data.get("cost_intervals")), "Keine alten Kostenintervalle vorhanden"),
+        ("Legacy-Tageskosten", _records(data.get("daily_costs")), "Keine alten Tageskosten vorhanden"),
     ]
     content_types = ET.Element("{http://schemas.openxmlformats.org/package/2006/content-types}Types")
     ET.SubElement(content_types, "{http://schemas.openxmlformats.org/package/2006/content-types}Default", {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"})
