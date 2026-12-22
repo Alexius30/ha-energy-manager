@@ -337,9 +337,25 @@ class EnergyReportView(HomeAssistantView):
             raise web.HTTPBadRequest(text="Bitte Start- und Enddatum als YYYY-MM-DD angeben.")
         try:
             report = summarize_period(entry["stored_data"], start, end)
+            snapshot = None
+            try:
+                from datetime import date
+                first, last = date.fromisoformat(start), date.fromisoformat(end)
+                if first.day == 1 and last == date(first.year + (first.month == 12), 1 if first.month == 12 else first.month + 1, 1) - __import__("datetime").timedelta(days=1):
+                    period_id = f"month:{first:%Y-%m}"
+                elif first.month == 1 and first.day == 1 and last.month == 12 and last.day == 31 and last.year == first.year:
+                    period_id = f"year:{first.year}"
+                else:
+                    period_id = None
+                if period_id:
+                    snapshot = next((item for item in entry["stored_data"].get("billing_periods", []) if item.get("period_id") == period_id), None)
+                    if snapshot:
+                        report = snapshot.get("report", report)
+            except ValueError:
+                period_id = None
         except ValueError as err:
             raise web.HTTPBadRequest(text=str(err)) from err
-        return self.json({"report": report})
+        return self.json({"report": report, "snapshot": snapshot})
 
 
 class EnergyInvoiceView(HomeAssistantView):
@@ -384,6 +400,18 @@ class EnergyInvoiceView(HomeAssistantView):
             if any(item.get("id") == invoice["id"] for item in invoices):
                 raise web.HTTPConflict(text="Diese Rechnungs-ID ist bereits gespeichert.")
             invoices.append(invoice)
+            period_id = "invoice:" + invoice["id"]
+            if not any(item.get("period_id") == period_id for item in candidate.setdefault("billing_periods", [])):
+                candidate["billing_periods"].append({
+                    "period_id": period_id, "period_type": "invoice",
+                    "period_start": calculation["period_start"],
+                    "period_end": calculation["period_end"],
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "locked": True, "snapshot_source": "invoice_reconciliation",
+                    "energy_model_version": candidate.get("energy_model_version", 0),
+                    "report": summarize_period(candidate, calculation["period_start"], calculation["period_end"]),
+                    "invoice_id": invoice["id"],
+                })
             try:
                 await entry["store"].async_save(candidate)
             except Exception as err:
