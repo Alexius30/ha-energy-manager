@@ -76,6 +76,7 @@ def build_energy_export(data: dict, exported_at: datetime | None = None) -> byte
     sheets = [
         ("Exportinfo", [{"Exportiert am": exported_at.isoformat(), "Format": "HA Energy Manager XLSX", "Schema": data.get("schema_version", 1)}], "Export-Metadaten"),
         ("Tageswerte", _records(data.get("daily_totals")), "Noch keine Tageswerte gespeichert"),
+        ("Messpunkt-Baselines", _records(data.get("meter_baselines")), "Noch keine Messpunkt-Baselines gespeichert"),
         ("Tarifverlauf", _records(data.get("tariff_history")), "Noch keine Tarifhistorie gespeichert"),
         ("Einspeiseverguetung", _records(data.get("feed_in_history")), "Noch keine Einspeisevergütung gespeichert"),
         ("Rechnungen", _records(data.get("invoices")), "Noch keine Rechnungen gespeichert"),
