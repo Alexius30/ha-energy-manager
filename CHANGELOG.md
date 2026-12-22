@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.6b1 — 2026-12-23 (Beta)
+
+### Added
+- Introduced a canonical, Home Assistant-independent energy schema for versioned sources, assets, energy intervals, immutable valuations, generic consumers and allocations.
+- Added safe additive migration from legacy daily totals and cost intervals without double-counting or deleting the old records.
+- Added effective-dated tariff versions, including live Home Assistant price-sensor changes, and exact interval splitting at tariff-version boundaries.
+- Added canonical measured PV/grid meter intervals and estimated household/battery energy intervals using trapezoidal power integration with a five-minute gap limit.
+- Separated actual grid-import costs, feed-in revenue and estimated avoided grid costs from PV self-consumption.
+- Added daily energy/financial rollups, frozen monthly/yearly snapshots, invoice-period snapshots and an authenticated date-range report API.
+- Added a pluggable history-provider contract. Home Assistant Store is the active provider; the InfluxDB 1.x adapter remains a separate future integration behind the contract.
+- Expanded Excel backups with canonical records and preserved legacy accounting data.
+
+### Changed
+- New monetary accounting is written only to canonical energy valuations; the legacy cost ledger is retained for migration and audit but is no longer actively duplicated.
+- Grid meter baselines are keyed by entity, and source assignments are versioned, preventing false deltas when sensors are replaced.
+- History view now displays energy consumption, PV self-consumption, import costs, feed-in revenue, avoided costs and net energy costs.
+- No EV, wallbox, charging session, charging control or consumer automation has been added.
+
+### Accuracy
+- Direct cumulative meter deltas are marked measured; time-weighted tariff allocation and power-integrated flows are explicitly estimated.
+- PV self-consumption is shown only when the PV/export meter intervals align; otherwise the report marks the value incomplete.
+- Completed months and years are snapshotted once. Later tariff edits do not rewrite previous valuations.
+
 ## 0.9.5b2 — 2026-12-22 (Beta)
 
 ### Fixed
