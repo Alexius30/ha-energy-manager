@@ -161,17 +161,25 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
         async with self.storage_lock:
             candidate = deepcopy(self.stored_data)
             timestamp = dt_util.now()
-            old_baselines = candidate.get("meter_baselines", {})
             import_entity = self.entities.get(CONF_GRID_IMPORT_ENERGY)
             export_entity = self.entities.get(CONF_GRID_EXPORT_ENERGY)
             import_key = CONF_GRID_IMPORT_ENERGY + ":" + import_entity if import_entity else None
             export_key = CONF_GRID_EXPORT_ENERGY + ":" + export_entity if export_entity else None
-            import_previous = old_baselines.get(import_key, {}) if import_key else {}
-            export_previous = old_baselines.get(export_key, {}) if export_key else {}
             import_current = energy_readings.get(import_key) if import_key else None
             export_current = energy_readings.get(export_key) if export_key else None
+            canonical_baselines = candidate.setdefault("energy_meter_baselines", {})
+            import_source = next((item for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:import" and item.get("enabled", True) and item.get("valid_to") is None), None)
+            export_source = next((item for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:export" and item.get("enabled", True) and item.get("valid_to") is None), None)
+            import_baseline_key = import_source.get("source_version_id") if import_source else import_key
+            export_baseline_key = export_source.get("source_version_id") if export_source else export_key
+            import_previous = canonical_baselines.get(import_baseline_key, {}) if import_baseline_key else {}
+            export_previous = canonical_baselines.get(export_baseline_key, {}) if export_baseline_key else {}
             import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
             export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
+            if import_current is not None and import_quality != "invalid" and import_baseline_key:
+                canonical_baselines[import_baseline_key] = {"value": import_current, "timestamp": timestamp.isoformat()}
+            if export_current is not None and export_quality != "invalid" and export_baseline_key:
+                canonical_baselines[export_baseline_key] = {"value": export_current, "timestamp": timestamp.isoformat()}
             price_config = candidate.get("app_config", {}).get("price", {})
             import_fallback = float(price_config.get("import_price", 0))
             feed_in_fallback = float(price_config.get("feedin_price", 0))
@@ -195,7 +203,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_profiles=price_config.get("tariff_profiles", []),
                             fallback_price=import_fallback,
                             tariff_versions=candidate.get("tariff_versions", []),
-                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:import" and item.get("enabled", True) and item.get("valid_to") is None), None),
+                            source_version_id=import_source.get("source_version_id") if import_source else None,
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
@@ -209,7 +217,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_profiles=price_config.get("tariff_profiles", []),
                             fallback_price=float(price_config.get("feedin_price", 0)),
                             tariff_versions=candidate.get("tariff_versions", []),
-                            source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:export" and item.get("enabled", True) and item.get("valid_to") is None), None),
+                            source_version_id=export_source.get("source_version_id") if export_source else None,
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate feed-in revenue for invalid meter interval")
