@@ -297,8 +297,8 @@ class EnergyPriceHistoryView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
-        records = entry["stored_data"].get("price_history", [])
-        return self.json({"history": sorted(records, key=lambda item: item.get("recorded_at", ""), reverse=True)})
+        records = entry["stored_data"].get("tariff_versions", [])
+        return self.json({"history": sorted(records, key=lambda item: item.get("effective_at", ""), reverse=True)})
 
 class EnergyDataView(HomeAssistantView):
     """Expose the current integration-owned data to its authenticated UI."""
