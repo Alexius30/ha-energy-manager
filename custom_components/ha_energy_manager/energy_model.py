@@ -534,6 +534,36 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
             row["grid_import_cost_eur"] - row["feed_in_revenue_eur"],
         ))
         row["quality_flags"] = sorted(set(row.get("quality_flags", [])) | set(old.get("quality_flags", [])))
+    known_tariff_versions = {item.get("tariff_version_id") for item in candidate["tariff_versions"]}
+    for legacy_tariff in candidate.get("price_history", []):
+        if not isinstance(legacy_tariff, dict):
+            continue
+        recorded = legacy_tariff.get("recorded_at")
+        if not recorded:
+            continue
+        legacy_id = "legacy:" + str(legacy_tariff.get("id") or recorded + ":" + str(legacy_tariff.get("tariff_id")))
+        if legacy_id in known_tariff_versions:
+            continue
+        profile_valid_from = legacy_tariff.get("valid_from")
+        if not isinstance(profile_valid_from, str) or len(profile_valid_from) != 10:
+            profile_valid_from = None
+        candidate["tariff_versions"].append({
+            "tariff_version_id": legacy_id,
+            "tariff_id": str(legacy_tariff.get("tariff_id") or legacy_tariff.get("id") or "legacy"),
+            "name": legacy_tariff.get("name") or "Historischer Tarif",
+            "direction": legacy_tariff.get("direction", "import"),
+            "price_eur_kwh": float(legacy_tariff.get("price_eur_kwh", 0)),
+            "valid_from": profile_valid_from, "valid_to": None,
+            "effective_at": recorded, "effective_to": legacy_tariff.get("valid_to"),
+            "start_time": legacy_tariff.get("start_time"),
+            "end_time": legacy_tariff.get("end_time"),
+            "weekdays": list(legacy_tariff.get("weekdays", range(7))),
+            "enabled": legacy_tariff.get("enabled", True),
+            "is_base": bool(legacy_tariff.get("is_base", False)),
+            "source": "legacy_price_history",
+            "schema_version": ENERGY_MODEL_VERSION,
+        })
+        known_tariff_versions.add(legacy_id)
     known_intervals = {item.get("id") for item in candidate["energy_intervals"]}
     known_valuations = {item.get("id") for item in candidate["energy_valuations"]}
     for legacy in candidate.get("cost_intervals", []):
