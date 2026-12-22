@@ -297,8 +297,13 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   _priceHistoryMarkup() {
-    const rows = this._priceHistory.map((item) => `<tr><td>${this._escape(item.name || item.tariff_id || "Tarif")}</td><td>${this._format(Number(item.price_eur_kwh))} €/kWh</td><td>${this._escape(item.valid_from || "–")}</td><td>${this._escape(item.valid_to || "Aktuell")}</td><td>${this._escape(item.recorded_at || "–")}</td></tr>`).join("");
-    return `<div class="subsection"><h3>Preishistorie</h3><p class="hint">Änderungen werden mit Zeitpunkt und Gültigkeitszeitraum gespeichert. Rechnungskorrekturen bleiben gesondert nachvollziehbar.</p><div class="table-wrap"><table><thead><tr><th>Tarif</th><th>Preis</th><th>Gültig ab</th><th>Gültig bis</th><th>Erfasst am</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Noch keine Preisänderungen erfasst.</td></tr>'}</tbody></table></div></div>`;
+    const rows = this._priceHistory.map((item) => {
+      const direction = item.direction === "feed_in" ? "Einspeisung" : "Netzbezug";
+      const days = Array.isArray(item.weekdays) ? item.weekdays.map((d) => ["Mo","Di","Mi","Do","Fr","Sa","So"][d]).filter(Boolean).join(", ") : "–";
+      const window = item.start_time && item.end_time ? item.start_time + "–" + item.end_time + " · " + days : (item.is_base ? "Fallback-Grundtarif" : "–");
+      return `<tr><td>${this._escape(item.name || item.tariff_id || "Tarif")}</td><td>${direction}</td><td>${Number(item.price_eur_kwh).toLocaleString("de-AT", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} €/kWh</td><td>${this._escape(window)}</td><td>${this._escape(item.valid_from || "–")}</td><td>${this._escape(item.valid_to || "Aktuell")}</td><td>${this._escape(item.recorded_at || "–")}</td></tr>`;
+    }).join("");
+    return `<div class="subsection"><h3>Preishistorie</h3><p class="hint">Jede gespeicherte Tarifkonfiguration wird als Snapshot erfasst. Grundtarife und Tarifzonen werden separat gezeigt, inklusive Richtung und Zeitfenster. „Gültig bis Aktuell“ bedeutet, dass der Eintrag noch nicht durch eine spätere Konfigurationsänderung geschlossen wurde.</p><div class="table-wrap"><table><thead><tr><th>Tarif</th><th>Richtung</th><th>Preis</th><th>Regel</th><th>Gültig ab</th><th>Gültig bis</th><th>Erfasst am</th></tr></thead><tbody>${rows || '<tr><td colspan="7">Noch keine Preisänderungen erfasst.</td></tr>'}</tbody></table></div></div>`;
   }
 
   async _loadPriceHistory() {
