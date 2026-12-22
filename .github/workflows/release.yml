@@ -75,4 +75,4 @@ jobs:
           if [[ "$VERSION" =~ (a[0-9]+|b[0-9]+|rc[0-9]+)$ ]]; then
             ARGS+=(--prerelease)
           fi
-          gh release create "\${ARGS[@]}" --repo "$GITHUB_REPOSITORY"
+          gh release create "${ARGS[@]}" --repo "$GITHUB_REPOSITORY"
