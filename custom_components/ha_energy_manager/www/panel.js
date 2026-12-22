@@ -131,7 +131,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const current = themes[name];
       const inherited = current.extends ? resolveTheme(current.extends, seen) : {};
       const merged = { ...inherited, ...current };
-      if (inherited.modes || current.modes) merged.modes = { ...(inherited.modes || {}), ...(current.modes || {}) };
+      if (inherited.modes || current.modes) merged.modes = { light: { ...(inherited.modes?.light || {}), ...(current.modes?.light || {}) }, dark: { ...(inherited.modes?.dark || {}), ...(current.modes?.dark || {}) } };
       return merged;
     };
     const theme = resolveTheme(this._config.theme);
