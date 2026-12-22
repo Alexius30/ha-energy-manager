@@ -45,6 +45,7 @@ def _data_summary(data: dict) -> dict:
         "energy_source_count": len(data.get("energy_sources", [])),
         "energy_asset_count": len(data.get("energy_assets", [])),
         "energy_interval_count": len(data.get("energy_intervals", [])),
+        "energy_pending_buffer_count": len(data.get("energy_interval_buffers", {})),
         "energy_valuation_count": len(data.get("energy_valuations", [])),
         "tariff_version_count": len(data.get("tariff_versions", [])),
         "daily_energy_count": len(data.get("daily_energy", {})),
