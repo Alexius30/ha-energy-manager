@@ -257,7 +257,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             tariff_profiles=price_config.get("tariff_profiles", []),
                             fallback_price=import_fallback,
                             tariff_versions=candidate.get("tariff_versions", []),
-                            quality="estimated", provenance="pv_generation_minus_grid_export",
+                            interval_quality="estimated", valuation_quality="estimated", provenance="pv_generation_minus_grid_export",
                             valuation_type="avoided_cost",
                         )
 
