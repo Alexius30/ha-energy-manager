@@ -20,6 +20,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._customStart = this._historyDate;
     this._customEnd = this._historyDate;
     this._saveMessage = "";
+    this._priceHistory = [];
   }
 
   set hass(value) {
@@ -256,6 +257,22 @@ class HaEnergyManagerPanel extends HTMLElement {
     </article>`;
   }
 
+  _priceHistoryMarkup() {
+    const rows = this._priceHistory.map((item) => `<tr><td>${this._escape(item.name || item.tariff_id || "Tarif")}</td><td>${this._format(Number(item.price_eur_kwh))} €/kWh</td><td>${this._escape(item.valid_from || "–")}</td><td>${this._escape(item.valid_to || "Aktuell")}</td><td>${this._escape(item.recorded_at || "–")}</td></tr>`).join("");
+    return `<div class="subsection"><h3>Preishistorie</h3><p class="hint">Änderungen werden mit Zeitpunkt und Gültigkeitszeitraum gespeichert. Rechnungskorrekturen bleiben gesondert nachvollziehbar.</p><div class="table-wrap"><table><thead><tr><th>Tarif</th><th>Preis</th><th>Gültig ab</th><th>Gültig bis</th><th>Erfasst am</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Noch keine Preisänderungen erfasst.</td></tr>'}</tbody></table></div></div>`;
+  }
+
+  async _loadPriceHistory() {
+    try {
+      const response = await this._api("/api/ha_energy_manager/price_history");
+      const payload = await response.json();
+      this._priceHistory = Array.isArray(payload.history) ? payload.history : [];
+      if (this._settingsOpen) this._render();
+    } catch (error) {
+      this._saveMessage = "Preishistorie konnte nicht geladen werden: " + error.message;
+    }
+  }
+
   _settingsMarkup() {
     if (!this._settingsOpen) return "";
     const c = this._config;
@@ -370,6 +387,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         field.addEventListener(field.tagName === "INPUT" ? "input" : "change", () => this._setField(field.dataset.field, field.value));
       });
       this._wirePickers();
+      if (!this._priceHistoryLoaded) { this._priceHistoryLoaded = true; this._loadPriceHistory(); }
       this.shadowRoot.querySelector("#add-tariff")?.addEventListener("click", () => {
         this._config.price.tariff_profiles.push({id: "tariff-" + Date.now(), name: "Neuer Tarif", direction: "import", price_eur_kwh: this._config.price.import_price, weekdays: [0,1,2,3,4], start_time: "22:00", end_time: "06:00", valid_from: "", valid_to: "", enabled: true});
         this._render();
