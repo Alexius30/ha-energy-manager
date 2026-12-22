@@ -96,7 +96,7 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Netzsensor.")
     if not isinstance(battery_sign, str) or battery_sign not in {"discharge_positive", "charge_positive"}:
         raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
-    if not isinstance(theme, str) or not re.fullmatch(r"[a-zA-Z0-9 _.-]{1,128}", theme) or not isinstance(period, str) or period not in PERIODS:
+    if not isinstance(theme, str) or not theme.strip() or len(theme) > 128 or any(ord(char) < 32 for char in theme) or not isinstance(period, str) or period not in PERIODS:
         raise web.HTTPBadRequest(text="Ungültiges Theme oder Zeitfilter.")
     return {
         "display_name": name, "plants": clean_plants,
