@@ -53,6 +53,9 @@ class HomeAssistantStoreHistoryProvider:
     ) -> dict[str, Any]:
         buffers = data.setdefault("energy_interval_buffers", {})
         input_id = interval["id"]
+        processed = data.setdefault("energy_processed_interval_ids", [])
+        if input_id in processed:
+            return data
         start = datetime.fromisoformat(interval["start"])
         end = datetime.fromisoformat(interval["end"])
         total_seconds = (end - start).total_seconds()
@@ -91,6 +94,10 @@ class HomeAssistantStoreHistoryProvider:
                 buffer["quality"] = self._merge_quality(buffer["quality"], interval["quality"])
                 buffer["input_interval_ids"].append(input_id)
             cursor = stop
+
+        processed.append(input_id)
+        if len(processed) > 1024:
+            del processed[:-1024]
 
         # Allocate valuation samples into the same five-minute buckets. Adjacent
         # segments with identical tariff identity and price are coalesced.
