@@ -259,13 +259,18 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   _currentTariff(direction) {
-    const now = new Date(); const day = (now.getDay() + 6) % 7;
-    const time = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-    const date = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+    const now = new Date(); const time = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
     const profiles = this._config.price.tariff_profiles.filter((p) => {
-      if (!p.enabled || p.direction !== direction || !p.weekdays.includes(day)) return false;
+      if (!p.enabled || p.direction !== direction) return false;
+      const overnight = p.start_time > p.end_time;
+      const matchesTime = overnight ? (time >= p.start_time || time <= p.end_time) : (time >= p.start_time && time <= p.end_time);
+      if (!matchesTime) return false;
+      const anchor = new Date(now); if (overnight && time <= p.end_time) anchor.setDate(anchor.getDate() - 1);
+      const day = (anchor.getDay() + 6) % 7;
+      const date = anchor.getFullYear() + "-" + String(anchor.getMonth() + 1).padStart(2, "0") + "-" + String(anchor.getDate()).padStart(2, "0");
+      if (!p.weekdays.includes(day)) return false;
       if (p.valid_from && date < p.valid_from) return false; if (p.valid_to && date > p.valid_to) return false;
-      return p.start_time <= p.end_time ? time >= p.start_time && time < p.end_time : time >= p.start_time || time < p.end_time;
+      return true;
     });
     return profiles.length ? { ...profiles[profiles.length - 1], isBase: false } : { name: "Grundtarif", price_eur_kwh: direction === "import" ? this._config.price.import_price : this._config.price.feedin_price, isBase: true };
   }
