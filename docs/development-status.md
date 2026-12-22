@@ -24,4 +24,11 @@ Implemented and committed:
 
 Source changes are committed to GitHub. They have **not yet been installed or run on the user's Home Assistant instance**. No claim of runtime compatibility or stable operation is made yet.
 
-The next development steps are automated static validation, unit tests for the conversion and accounting rules, then a controlled HACS installation test. Installation must not require changes to Proxmox, the Home Assistant operating system, or the base HA configuration.
+The next development steps are:
+1. Unit tests for unit conversion, meter resets, and energy accounting.
+2. Robust cumulative-meter processing with persistent daily totals and clearly defined handling of downtime.
+3. Tariff and feed-in remuneration history, invoice entry, and historical calculations.
+4. Dashboard expansion with live energy flow and historical views.
+5. A controlled runtime test after the integration has passed the automated checks.
+
+The intended installation channel is the built-in Home Assistant Marketplace. Marketplace distribution requires a public GitHub repository; this repository remains private unless the owner explicitly approves making it public. Installation must not require changes to Proxmox, the Home Assistant operating system, or the base HA configuration.
