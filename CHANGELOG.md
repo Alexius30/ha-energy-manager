@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.4 — 2026-12-22
+
+### Fixed
+- Overnight tariff windows now apply the weekday and validity date of the day on which the tariff window starts, including after midnight.
+- Daily import costs and feed-in revenue are allocated from the individual tariff calculation segments instead of spreading interval totals uniformly across calendar days.
+- Invoice reconciliation rejects non-numeric, negative, NaN, and infinite amounts.
+
+### Improved
+- Added regression tests for overnight weekday/date boundaries, midnight segmentation, and accurate daily cost allocation across different tariffs.
+- CI tests can import the pure tariff and cost helpers without initializing Home Assistant, so they run in the lightweight unit-test environment.
+
+### Accuracy note
+- Cumulative meter deltas crossing tariff changes remain time-weighted estimates, not exact interval metering. Cost records are flagged `estimated_time_weighted`.
+
 ## 0.9.3 — 2026-12-22
 
 ### Added
