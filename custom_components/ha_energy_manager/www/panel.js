@@ -365,7 +365,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   _priceHistoryMarkup() {
     const groups = new Map();
     for (const item of this._priceHistory) {
-      const key = item.recorded_at || "unknown";
+      const key = item.effective_at || item.recorded_at || "unknown";
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(item);
     }
@@ -385,11 +385,13 @@ class HaEnergyManagerPanel extends HTMLElement {
         const validity = item.valid_from || item.valid_to
           ? "Profil-Datum: " + (item.valid_from || "offen") + " bis " + (item.valid_to || "offen")
           : "Keine zusätzliche Datumsbegrenzung";
-        return '<article class="price-history-entry"><div class="history-entry-main"><strong>' + this._escape(item.name || item.tariff_id || "Tarif") + '</strong><span class="history-direction">' + direction + '</span></div><div class="history-entry-price">' + this._formatTariffPrice(item.price_eur_kwh) + ' €/kWh</div><p>' + this._escape(schedule) + '</p><small>' + this._escape(validity) + ' · ' + (item.enabled === false ? "Deaktiviert" : "Konfiguriert") + '</small></article>';
+        const effectiveStatus = item.effective_to ? "Ersetzt am " + formatStamp(item.effective_to) : "Aktuelle Version";
+        const sourceLabel = item.source === "ha_entity" ? "Preissensor" : item.source === "legacy_price_history" ? "Migrierte Historie" : "Manueller Tarif";
+        return '<article class="price-history-entry"><div class="history-entry-main"><strong>' + this._escape(item.name || item.tariff_id || "Tarif") + '</strong><span class="history-direction">' + direction + '</span></div><div class="history-entry-price">' + this._formatTariffPrice(item.price_eur_kwh) + ' €/kWh</div><p>' + this._escape(schedule) + '</p><small>' + this._escape(validity) + ' · ' + this._escape(effectiveStatus) + ' · ' + this._escape(sourceLabel) + ' · ' + (item.enabled === false ? "Deaktiviert" : "Aktiv") + '</small></article>';
       }).join("");
-      return '<details class="price-history-group"><summary><span><strong>' + this._escape(formatStamp(stamp)) + '</strong><small>' + items.length + ' Tarifdatensätze in dieser gespeicherten Konfiguration</small></span><span class="history-chevron">Details anzeigen</span></summary><div class="price-history-grid">' + entries + '</div></details>';
+      return '<details class="price-history-group"><summary><span><strong>' + this._escape(formatStamp(stamp)) + '</strong><small>' + items.length + ' Tarifversionen zu diesem Änderungszeitpunkt</small></span><span class="history-chevron">Details anzeigen</span></summary><div class="price-history-grid">' + entries + '</div></details>';
     }).join("");
-    return '<section class="price-history-section"><div class="section-head"><div><h3>Preishistorie</h3><p class="hint">Nach Speicherzeitpunkt gruppiert. Die Einträge dokumentieren gespeicherte Tarifkonfigurationen – nicht nachträglich rekonstruierte Einzelverbrauchsintervalle.</p></div><span class="history-count">' + this._priceHistory.length + ' Einträge</span></div>' + (cards || '<p class="empty">Noch keine Preisänderungen erfasst.</p>') + '</section>';
+    return '<section class="price-history-section"><div class="section-head"><div><h3>Preishistorie</h3><p class="hint">Nach Wirksamkeitszeitpunkt gruppierte, unveränderliche Tarifversionen. Sie dokumentieren den Preis, der für die jeweilige Zeitspanne galt.</p></div><span class="history-count">' + this._priceHistory.length + ' Einträge</span></div>' + (cards || '<p class="empty">Noch keine Tarifversionen erfasst.</p>') + '</section>';
   }
 
   async _loadPriceHistory() {
