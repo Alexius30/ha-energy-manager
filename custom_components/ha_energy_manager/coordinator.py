@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .accounting import normalize_measurement, update_daily_totals
+from .accounting import calculate_home_power, update_daily_totals
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -129,9 +129,9 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             battery_value = battery["value"] if battery_configured else 0.0
             if battery_configured and self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
                 battery_value = -battery_value
-            home_value = pv["value"] + grid_value + battery_value
+            home_value = calculate_home_power(pv["value"], grid_value, battery_value)
             result[CONF_HOME_POWER] = {
-                "entity_id": None, "value": round(max(0.0, home_value), 3),
+                "entity_id": None, "value": home_value,
                 "unit": "W", "quality": "valid",
                 "message": "Berechnet: PV + Netzleistung + Speicherleistung",
                 "calculation": "PV + grid_signed + battery_signed",
