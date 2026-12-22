@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.5.0 */
+/* HA Energy Manager — panel shell, version 0.6.0 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -44,11 +44,43 @@ class HaEnergyManagerPanel extends HTMLElement {
     const value = state.state === "unknown" || state.state === "unavailable"
       ? "Nicht verfügbar"
       : state.state;
+    const unit = state.attributes?.unit_of_measurement || "";
+    if (unitFallback && unit !== unitFallback) {
+      return { label, value: "Falsche Einheit (erwartet " + unitFallback + ")", unit, entity: entityId, missing: true };
+    }
+    return { label, value, unit: unit || unitFallback, entity: entityId, missing: false };
+  }
+
+  _sensorMany(entityIds, label, unit) {
+    if (!Array.isArray(entityIds) || entityIds.length === 0) {
+      return { label, value: "Noch nicht konfiguriert", unit: "", missing: true };
+    }
+    const items = entityIds.map((entityId) => this._sensor(entityId, label, unit));
+    if (items.some((item) => item.missing || !Number.isFinite(Number(item.value)))) {
+      return { label, value: "Mindestens ein Sensor nicht verfügbar", unit, missing: true };
+    }
     return {
       label,
-      value,
-      unit: state.attributes?.unit_of_measurement || unitFallback,
-      entity: entityId,
+      value: items.reduce((total, item) => total + Number(item.value), 0).toFixed(0),
+      unit,
+      entity: entityIds.join(", "),
+      missing: false
+    };
+  }
+
+  _calculatedHomePower(pv, grid, battery, entities) {
+    const batteryConfigured = Boolean(entities.battery_power_entity);
+    if (pv.missing || grid.missing || (batteryConfigured && battery.missing)) {
+      return { label: "Hausverbrauch (berechnet)", value: "Quellsensor fehlt", unit: "", missing: true };
+    }
+    let gridValue = Number(grid.value);
+    let batteryValue = batteryConfigured ? Number(battery.value) : 0;
+    if (entities.grid_power_sign === "export_positive") gridValue *= -1;
+    if (batteryConfigured && entities.battery_power_sign === "charge_positive") batteryValue *= -1;
+    return {
+      label: "Hausverbrauch (berechnet)",
+      value: Math.max(0, Number(pv.value) + gridValue + batteryValue).toFixed(0),
+      unit: "W",
       missing: false
     };
   }
@@ -144,11 +176,17 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     const config = this._panel.config || {};
     const entities = config.entities || {};
+    const pvPower = this._sensorMany(entities.pv_power_entities, "PV-Gesamtleistung", "W");
+    const gridPower = this._sensor(entities.grid_power_entity, "Netzleistung", "W");
+    const batteryPower = this._sensor(entities.battery_power_entity, "Speicherleistung", "W");
+    const homePower = this._calculatedHomePower(pvPower, gridPower, batteryPower, entities);
     const cards = [
-      this._sensor(entities.pv_power_entity, "PV-Leistung", "W"),
-      this._sensor(entities.grid_power_entity, "Netzleistung", "W"),
-      this._sensor(entities.home_power_entity, "Hausverbrauch", "W"),
-      this._sensor(entities.pv_energy_entity, "PV-Energie", "kWh"),
+      pvPower,
+      gridPower,
+      batteryPower,
+      homePower,
+      this._sensor(entities.battery_soc_entity, "Speicher-Ladezustand", "%"),
+      this._sensorMany(entities.pv_energy_entities, "PV-Energie", "kWh"),
       this._sensor(entities.grid_import_energy_entity, "Netzbezug", "kWh"),
       this._sensor(entities.grid_export_energy_entity, "Netzeinspeisung", "kWh")
     ];
@@ -166,7 +204,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         .status { display:flex; align-items:center; gap:9px; border:1px solid var(--divider-color); border-radius:999px; padding:9px 14px; color:var(--secondary-text-color); font-size:13px; }
         .dot { width:8px; height:8px; border-radius:50%; background:var(--success-color,#43a047); }
         .section-title { margin:0 0 13px; font-size:17px; font-weight:600; }
-        .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+        .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
         .metric { min-width:0; border:1px solid var(--divider-color); border-radius:16px; padding:18px; background:var(--card-background-color,var(--secondary-background-color)); box-shadow:var(--ha-card-box-shadow,none); }
         .metric-top { display:flex; align-items:center; gap:9px; color:var(--secondary-text-color); font-size:13px; }
         .icon { color:var(--primary-color); font-size:18px; }
@@ -203,11 +241,17 @@ class HaEnergyManagerPanel extends HTMLElement {
           <div class="grid">
             ${this._card(cards[0], "☀")}
             ${this._card(cards[1], "↔")}
-            ${this._card(cards[2], "⌂")}
-            ${this._card(cards[3], "▤")}
-            ${this._card(cards[4], "↓")}
-            ${this._card(cards[5], "↑")}
+            ${this._card(cards[2], "▣")}
+            ${this._card(cards[3], "⌂")}
+            ${this._card(cards[4], "%")}
+            ${this._card(cards[5], "▤")}
+            ${this._card(cards[6], "↓")}
+            ${this._card(cards[7], "↑")}
           </div>
+        </section>
+        <section class="backup">
+          <button id="configure-button" type="button">Sensoren verwalten / ergänzen</button>
+          <span>Weitere PV-Anlagen, Speicher und Zähler können jederzeit ergänzt werden.</span>
         </section>
         <section class="backup">
           <button id="backup-button" type="button">Excel-Backup herunterladen</button>
@@ -220,11 +264,14 @@ class HaEnergyManagerPanel extends HTMLElement {
         </section>
         <section class="notice">
           <h2>Grundversion ist aktiv</h2>
-          <p>Die Oberfläche ist eingerichtet und liest die ausgewählten Home-Assistant-Sensoren direkt aus. Als Nächstes folgen die korrekte Energiefluss-Berechnung, Tages- und Monatswerte, Tarifverwaltung und Kostenhistorie. In dieser Version werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
+          <p>PV-Leistungen mehrerer Anlagen werden addiert. Der Hausverbrauch wird aus PV-Leistung, Netzleistung und Speicherleistung berechnet. Vorzeichen: Netz positiv = Bezug, Speicher positiv = Entladen (beides in den Einstellungen umkehrbar). Es werden keine Geräte geschaltet und keine Ladevorgänge gestartet.</p>
         </section>
         <div class="footer">HA Energy Manager · Datenquelle: Home Assistant</div>
       </main>`;
     this.shadowRoot.querySelector("#backup-button")?.addEventListener("click", () => this._downloadBackup());
+    this.shadowRoot.querySelector("#configure-button")?.addEventListener("click", () => {
+      window.location.assign("/config/integrations/integration/ha_energy_manager");
+    });
     this.shadowRoot.querySelector("#data-toggle")?.addEventListener("click", () => {
       this._dataVisible = !this._dataVisible;
       this._render();
