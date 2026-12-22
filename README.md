@@ -37,12 +37,12 @@ The panel only lists compatible units and validates assignments again on the ser
 - Calculated instantaneous household power.
 - Automatic inheritance of the active Home Assistant theme, including custom themes.
 - Daily, monthly, yearly and custom date-range filters with Recorder-backed energy and power charts.
-- Locally stored daily energy totals and authenticated Excel export.
+- Locally stored daily energy totals, authenticated Excel export and an automatic pre-upgrade data snapshot.
 - Existing 0.6.0 sensor assignments are migrated automatically.
 
 ## Historical data and InfluxDB
 
-The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.8.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
+Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.8.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
 ## Safety and scope
 
