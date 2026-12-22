@@ -109,7 +109,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _themeSelectorMarkup() {
     const names = this._availableThemes();
-    const options = ['<option value="default">Home Assistant Standard</option>']
+    const options = ['<option value="default">Standarddesign (unabhängig vom HA-Theme)</option>']
       .concat(names.map((name) => '<option value="' + this._escape(name) + '"' +
         (this._config.theme === name ? ' selected' : '') + '>' + this._escape(name) + '</option>'));
     if (this._config.theme !== "default" && !names.includes(this._config.theme)) {
@@ -123,20 +123,40 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this._config || !this.style) return;
     for (const property of (this._themeProperties || [])) this.style.removeProperty(property);
     this._themeProperties = [];
-    if (!this._config.theme || this._config.theme === "default") return;
-    const themes = this._hass?.themes?.themes || {};
-    const resolveTheme = (name, seen = new Set()) => {
-      if (seen.has(name) || !themes[name] || typeof themes[name] !== "object") return {};
-      seen.add(name);
-      const current = themes[name];
-      const inherited = current.extends ? resolveTheme(current.extends, seen) : {};
-      const merged = { ...inherited, ...current };
-      if (inherited.modes || current.modes) merged.modes = { light: { ...(inherited.modes?.light || {}), ...(current.modes?.light || {}) }, dark: { ...(inherited.modes?.dark || {}), ...(current.modes?.dark || {}) } };
-      return merged;
-    };
-    const theme = resolveTheme(this._config.theme);
-    if (!Object.keys(theme).length) return;
     const dark = !!(this._hass?.themes?.darkMode ?? this._hass?.themes?.dark);
+    const themes = this._hass?.themes?.themes || {};
+    let theme;
+    if (!this._config.theme || this._config.theme === "default") {
+      theme = dark ? {
+        "primary-color": "#4b9be8", "primary-background-color": "#111827",
+        "secondary-background-color": "#172033", "card-background-color": "#1f2937",
+        "ha-card-background": "#1f2937", "primary-text-color": "#f3f4f6",
+        "secondary-text-color": "#aab4c4", "divider-color": "#374151",
+        "input-fill-color": "#172033", "text-primary-color": "#ffffff",
+        "success-color": "#43a047", "warning-color": "#d99b20",
+        "error-color": "#e35d6a", "info-color": "#3985c6"
+      } : {
+        "primary-color": "#2879c7", "primary-background-color": "#f5f7fa",
+        "secondary-background-color": "#edf1f5", "card-background-color": "#ffffff",
+        "ha-card-background": "#ffffff", "primary-text-color": "#1f2937",
+        "secondary-text-color": "#64748b", "divider-color": "#dbe2ea",
+        "input-fill-color": "#ffffff", "text-primary-color": "#ffffff",
+        "success-color": "#43a047", "warning-color": "#d99b20",
+        "error-color": "#d32f2f", "info-color": "#3985c6"
+      };
+    } else {
+      const resolveTheme = (name, seen = new Set()) => {
+        if (seen.has(name) || !themes[name] || typeof themes[name] !== "object") return {};
+        seen.add(name);
+        const current = themes[name];
+        const inherited = current.extends ? resolveTheme(current.extends, seen) : {};
+        const merged = { ...inherited, ...current };
+        if (inherited.modes || current.modes) merged.modes = { light: { ...(inherited.modes?.light || {}), ...(current.modes?.light || {}) }, dark: { ...(inherited.modes?.dark || {}), ...(current.modes?.dark || {}) } };
+        return merged;
+      };
+      theme = resolveTheme(this._config.theme);
+      if (!Object.keys(theme).length) return;
+    }
     const variables = { ...theme };
     delete variables.modes;
     delete variables.extends;
