@@ -3,13 +3,16 @@
     "step": {
       "user": {
         "title": "HA Energy Manager einrichten",
-        "description": "Wähle die vorhandenen Sensoren aus. Alle Sensorfelder sind optional und können später ergänzt werden.",
+        "description": "Wähle Sensoren mit exakt passender Einheit. Mehrere PV-Anlagen können gemeinsam ausgewählt werden. Der Hausverbrauch wird automatisch berechnet.",
         "data": {
           "name": "Anzeigename",
-          "pv_power_entity": "PV-Leistung (W)",
+          "pv_power_entities": "PV-Leistung aller Anlagen (W, Mehrfachauswahl)",
           "grid_power_entity": "Netzleistung (W)",
-          "home_power_entity": "Hausverbrauch (W)",
-          "pv_energy_entity": "PV-Energie (kWh)",
+          "battery_power_entity": "Speicherleistung (W)",
+          "grid_power_sign": "Vorzeichen Netzleistung",
+          "battery_power_sign": "Vorzeichen Speicherleistung",
+          "battery_soc_entity": "Speicher-Ladezustand (%)",
+          "pv_energy_entities": "PV-Energiezähler aller Anlagen (kWh, Mehrfachauswahl)",
           "grid_import_energy_entity": "Netzbezug (kWh)",
           "grid_export_energy_entity": "Netzeinspeisung (kWh)"
         }
@@ -19,13 +22,17 @@
   "options": {
     "step": {
       "init": {
-        "title": "Sensoren konfigurieren",
+        "title": "Sensoren verwalten",
+        "description": "Sensoren können jederzeit ergänzt oder geändert werden. Es werden nur Sensoren mit passender Einheit angeboten.",
         "data": {
           "name": "Anzeigename",
-          "pv_power_entity": "PV-Leistung (W)",
+          "pv_power_entities": "PV-Leistung aller Anlagen (W, Mehrfachauswahl)",
           "grid_power_entity": "Netzleistung (W)",
-          "home_power_entity": "Hausverbrauch (W)",
-          "pv_energy_entity": "PV-Energie (kWh)",
+          "battery_power_entity": "Speicherleistung (W)",
+          "grid_power_sign": "Vorzeichen Netzleistung",
+          "battery_power_sign": "Vorzeichen Speicherleistung",
+          "battery_soc_entity": "Speicher-Ladezustand (%)",
+          "pv_energy_entities": "PV-Energiezähler aller Anlagen (kWh, Mehrfachauswahl)",
           "grid_import_energy_entity": "Netzbezug (kWh)",
           "grid_export_energy_entity": "Netzeinspeisung (kWh)"
         }
