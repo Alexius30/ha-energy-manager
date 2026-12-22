@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.5b2 — 2026-12-22 (Beta)
+
+### Fixed
+- Fixed a JavaScript syntax error in the settings navigation click handler that blocked panel initialization and caused CI to fail.
+- Initialized the active settings subsection and removed the malformed escaped newline from the event wiring.
+
+### Release process
+- Beta releases are published automatically only after the integration validation workflow succeeds on `main`.
+- Stable releases are not created automatically and require explicit authorization.
+
 ## 0.9.5b1 — 2026-12-22 (Beta)
 
 ### Added
