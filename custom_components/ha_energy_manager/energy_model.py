@@ -98,6 +98,45 @@ def sources_from_config(config: dict[str, Any]) -> list[dict[str, Any]]:
     return sources
 
 
+def make_energy_consumer(
+    consumer_id: str, asset_id: str, name: str, category: str, *,
+    enabled: bool = True, metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Define a generic metered or allocated consumer without adding device logic."""
+    if not consumer_id or len(consumer_id) > 128:
+        raise ValueError("consumer_id muss 1 bis 128 Zeichen lang sein.")
+    if not asset_id or not name or not category:
+        raise ValueError("asset_id, name und category sind erforderlich.")
+    return {
+        "consumer_id": consumer_id, "asset_id": asset_id, "name": name,
+        "category": category, "enabled": bool(enabled),
+        "metadata": deepcopy(metadata or {}),
+    }
+
+
+def make_energy_allocation(
+    interval_id: str, consumer_id: str, energy_kwh: float, *,
+    allocation_method: str, quality: str = "estimated",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Allocate part of an upstream interval without creating extra site energy."""
+    amount = float(energy_kwh)
+    if not interval_id or not consumer_id or not allocation_method:
+        raise ValueError("Intervall, Verbraucher und Zuordnungsmethode sind erforderlich.")
+    if not isfinite(amount) or amount < 0:
+        raise ValueError("Zuordnungsenergie muss endlich und nicht negativ sein.")
+    if quality not in QUALITY_LEVELS:
+        raise ValueError("Unbekannte Datenqualitätsstufe.")
+    identity = "|".join((interval_id, consumer_id, str(round(amount, 9)), allocation_method))
+    return {
+        "id": sha256(identity.encode("utf-8")).hexdigest(),
+        "interval_id": interval_id, "consumer_id": consumer_id,
+        "energy_kwh": round(amount, 9), "unit": "kWh",
+        "allocation_method": allocation_method, "quality": quality,
+        "metadata": deepcopy(metadata or {}),
+    }
+
+
 def make_energy_interval(
     source_id: str, asset_id: str, flow_type: str,
     start: datetime | str, end: datetime | str, energy_kwh: float, *,
