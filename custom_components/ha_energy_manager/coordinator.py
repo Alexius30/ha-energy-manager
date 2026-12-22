@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import math
 
@@ -10,7 +10,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .accounting import calculate_home_power, update_daily_totals
+from .accounting import calculate_home_power, meter_increment, update_daily_totals
+from .cost_storage import append_cost_interval
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -158,7 +159,35 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
         # never leave the in-memory store ahead of the durable copy.
         async with self.storage_lock:
             candidate = deepcopy(self.stored_data)
-            update_daily_totals(candidate, energy_readings, dt_util.now())
+            timestamp = dt_util.now()
+            old_baselines = candidate.get("meter_baselines", {})
+            import_current = energy_readings.get(CONF_GRID_IMPORT_ENERGY)
+            export_current = energy_readings.get(CONF_GRID_EXPORT_ENERGY)
+            import_previous = old_baselines.get(CONF_GRID_IMPORT_ENERGY, {})
+            export_previous = old_baselines.get(CONF_GRID_EXPORT_ENERGY, {})
+            import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
+            export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
+            if (
+                import_quality == "normal" and export_quality == "normal"
+                and import_delta is not None and export_delta is not None
+                and import_previous.get("timestamp") and export_previous.get("timestamp")
+            ):
+                try:
+                    import_start = datetime.fromisoformat(import_previous["timestamp"])
+                    export_start = datetime.fromisoformat(export_previous["timestamp"])
+                    interval_start = max(import_start, export_start)
+                    if interval_start < timestamp:
+                        price_config = candidate.get("app_config", {}).get("price", {})
+                        candidate = append_cost_interval(
+                            candidate, interval_start, timestamp,
+                            import_delta, export_delta,
+                            price_config.get("tariff_profiles", []),
+                            float(price_config.get("import_price", 0)),
+                            float(price_config.get("feedin_price", 0)),
+                        )
+                except (TypeError, ValueError):
+                    _LOGGER.warning("Unable to calculate tariff cost for invalid meter interval")
+            update_daily_totals(candidate, energy_readings, timestamp)
             if candidate != self.stored_data:
                 try:
                     await self.store.async_save(candidate)
