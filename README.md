@@ -2,54 +2,50 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
-> **Project status:** Preview build 0.7.0. Automated source checks and Home Assistant hassfest validation are run on every change. Version 0.5.0 was installed in a live Home Assistant instance. The 0.7.0 UI and API changes require CI and live Home Assistant verification before being treated as install-ready.
+> **Version 0.7.0 — preview.** Automated Python, JavaScript, accounting, JSON, HACS and Home Assistant hassfest checks pass. Live testing on a Home Assistant instance is still required.
 
-## Goals
+## Installation via HACS
 
-- Run locally inside Home Assistant; no dependency on evcc.
-- Install and update through HACS as a custom integration repository.
-- Provide its own page in the Home Assistant sidebar.
-- Manage all PV plants and sensor assignments directly inside the Energy Manager panel.
-- Provide selectable dashboard themes and daily, monthly, yearly, and custom date filters.
-- Use Home Assistant entities for live readings.
-- Keep historical data sources separate from configuration storage; InfluxDB history is planned for a later phase.
-- Persist tariff values, monthly bill data, and feed-in remuneration so historical reports never change when current prices are edited.
-- Add energy-management and EV charging strategies in later phases, with configurable rules and safe manual overrides.
-- Make installation, setup, and operation understandable without editing YAML.
+1. Open **HACS → Integrations** in Home Assistant.
+2. Open the three-dot menu and choose **Custom repositories**.
+3. Add `Alexius30/ha-energy-manager` as an **Integration**.
+4. Find **HA Energy Manager** in HACS and select **Download**.
+5. Restart Home Assistant.
+6. Open **Settings → Devices & services → Add integration**.
+7. Search for **HA Energy Manager** and add it. This step only creates the integration entry; sensor assignments are not entered here.
+8. Open **Energiemanagement** from the Home Assistant sidebar.
+9. Choose **Sensoren verwalten / ergänzen**, create each PV plant and assign its sensors. Configure grid and battery sensors there as well.
 
-## Target environment
+If the integration was already installed, update it through HACS and restart Home Assistant. Existing sensor selections from 0.6.0 are migrated to the new panel settings.
 
-Home Assistant 2026.12.2 running as a virtual machine on Proxmox. Installation is intended through HACS as a public custom integration repository. No direct Proxmox, host OS, or Home Assistant base-system changes are part of the installation plan.
+## Requirements
 
-## Current implementation
+- Home Assistant 2026.12 or newer.
+- HACS.
+- Sensor entities with exact units:
+  - power: `W`
+  - energy counters: `kWh`
+  - battery state of charge: `%`
 
-### 0.7.0 — in-panel configuration and dashboard controls
+The panel only lists compatible units and validates assignments again on the server.
 
-- Minimal integration setup: sensor assignments are no longer requested in the HA integration setup/options page.
-- Existing 0.6.0 sensor assignments are migrated into the integration-owned settings store.
-- Multiple PV plants are represented separately, each with its own name, power sensor (W), and cumulative energy sensor (kWh).
-- Grid power, import/export counters, battery power, battery state of charge, and sign conventions are managed in the panel.
-- Authenticated server-side API for reading and saving settings and listing eligible Home Assistant sensors.
-- Sensor selectors are filtered by exact unit (W, kWh, %); the server validates every assignment before saving.
-- Selectable dashboard themes: Home Assistant automatic, dark, light, blue, and green.
-- Historical filters: daily, monthly, yearly, and custom date range.
-- Local history currently uses the integration's stored daily aggregates. **InfluxDB is intentionally not implemented in this phase.** The planned target is InfluxDB 1.x running on the same Home Assistant host; its connection/query implementation will be developed separately after the basic system is stable.
-- Live PV, grid, battery, state-of-charge, and calculated home-power dashboard values.
-- 30-second read-only data coordinator.
-- Private integration-owned JSON storage through Home Assistant Store.
-- Authenticated Excel export of the integration-owned data.
-- No device control, charging control, or tariff changes.
-- No writes to source entities or other integrations.
+## Current functionality
 
-## Planned phases
+- Multiple separately named PV plants, each with its own power and cumulative energy sensor.
+- Grid power, import counter, export counter and configurable power sign.
+- Battery power, state of charge and configurable power sign.
+- Calculated instantaneous household power.
+- Dashboard theme selection: Home Assistant automatic, dark, light, blue or green.
+- Daily, monthly, yearly and custom date-range history filters.
+- Locally stored daily energy totals and authenticated Excel export.
+- Existing 0.6.0 sensor assignments are migrated automatically.
 
-1. **Integration and panel foundation** — config flow, storage, dedicated sidebar panel.
-2. **Sensor data and energy accounting** — verified sign conventions, cumulative meter handling, daily/monthly/yearly aggregation and downtime behavior.
-3. **Dashboard configuration and history** — in-panel sensor management, multiple PV plants, themes, period filters; InfluxDB 1.x history query support follows after the basic system is stable.
-4. **Tariffs and billing** — time-based tariff configuration, month-specific price snapshots, invoice and feed-in remuneration entries.
-5. **Energy management** — configurable strategies and controls, added only after the monitoring/calculation base is reliable.
-6. **Marketplace installation and release** — public release repository, versioned release, installation guide, test checklist, backups and migrations.
+## Historical data and InfluxDB
 
-## Important accounting principle
+The current history view uses locally stored daily aggregates. **InfluxDB is deliberately not connected in version 0.7.0.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
-Historical tariff and remuneration values must be stored with the period they apply to. Updating a current price must not rewrite earlier months. A total invoice average price is useful for actual-cost reporting, but it cannot accurately reconstruct separate day/night costs unless the corresponding tariff consumption or bill breakdown is available.
+## Safety and scope
+
+Version 0.7.0 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
+
+See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
