@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+from datetime import datetime
+from copy import deepcopy
+from typing import Any
+
+from .tariff_engine import calculate_interval_cost
+
+
+def append_cost_interval(
+    stored_data: dict[str, Any], start: datetime, end: datetime,
+    import_delta_kwh: float, export_delta_kwh: float,
+    tariff_profiles: list[dict], import_fallback: float = 0.0,
+    feed_in_fallback: float = 0.0,
+) -> dict[str, Any]:
+    """Append one import/export meter interval and refresh day aggregates.
+
+    Callers must provide monotonic, already reset-checked meter deltas. A deep
+    copy is returned so a caller can persist it transactionally before commit.
+    """
+    candidate = deepcopy(stored_data)
+    imports = calculate_interval_cost(start, end, import_delta_kwh, tariff_profiles,
+                                      "import", import_fallback)
+    exports = calculate_interval_cost(start, end, export_delta_kwh, tariff_profiles,
+                                      "feed_in", feed_in_fallback)
+    record = {
+        "id": f"{start.isoformat()}__{end.isoformat()}",
+        "start": start.isoformat(), "end": end.isoformat(),
+        "import_kwh": imports["energy_kwh"], "import_cost_eur": imports["cost_eur"],
+        "export_kwh": exports["energy_kwh"], "export_revenue_eur": exports["cost_eur"],
+        "net_cost_eur": round(imports["cost_eur"] - exports["cost_eur"], 6),
+        "quality": "estimated_time_weighted",
+        "import_calculation": imports, "export_calculation": exports,
+    }
+    intervals = candidate.setdefault("cost_intervals", [])
+    if any(item.get("id") == record["id"] for item in intervals if isinstance(item, dict)):
+        return candidate
+    intervals.append(record)
+    day = start.date().isoformat()
+    daily = candidate.setdefault("daily_costs", {})
+    summary = daily.setdefault(day, {
+        "grid_import_kwh": 0.0, "grid_import_cost_eur": 0.0,
+        "grid_export_kwh": 0.0, "feed_in_revenue_eur": 0.0,
+        "net_energy_cost_eur": 0.0, "quality_flags": [],
+    })
+    summary["grid_import_kwh"] = round(summary["grid_import_kwh"] + record["import_kwh"], 9)
+    summary["grid_import_cost_eur"] = round(summary["grid_import_cost_eur"] + record["import_cost_eur"], 6)
+    summary["grid_export_kwh"] = round(summary["grid_export_kwh"] + record["export_kwh"], 9)
+    summary["feed_in_revenue_eur"] = round(summary["feed_in_revenue_eur"] + record["export_revenue_eur"], 6)
+    summary["net_energy_cost_eur"] = round(summary["grid_import_cost_eur"] - summary["feed_in_revenue_eur"], 6)
+    if record["quality"] not in summary["quality_flags"]:
+        summary["quality_flags"].append(record["quality"])
+    return candidate
+
+
+def reconcile_invoice(invoice: dict[str, Any], calculated_cost_eur: float) -> dict[str, Any]:
+    """Normalize a bill reconciliation without silently altering old intervals."""
+    actual = float(invoice.get("actual_cost_eur", 0))
+    if actual < 0:
+        raise ValueError("Rechnungsbetrag darf nicht negativ sein.")
+    return {
+        "id": str(invoice.get("id") or ""),
+        "period_start": invoice.get("period_start"),
+        "period_end": invoice.get("period_end"),
+        "actual_cost_eur": round(actual, 2),
+        "calculated_cost_eur": round(float(calculated_cost_eur), 2),
+        "difference_eur": round(actual - float(calculated_cost_eur), 2),
+        "note": str(invoice.get("note", ""))[:1000],
+        "created_at": invoice.get("created_at"),
+        "correction_method": invoice.get("correction_method", "manual_reference"),
+    }
