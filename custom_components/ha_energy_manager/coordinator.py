@@ -258,6 +258,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                             fallback_price=import_fallback,
                             tariff_versions=candidate.get("tariff_versions", []),
                             quality="estimated", provenance="pv_generation_minus_grid_export",
+                            valuation_type="avoided_cost",
                         )
 
             # Integrate household and battery power using trapezoidal samples.
