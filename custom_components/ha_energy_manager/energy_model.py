@@ -461,7 +461,7 @@ def append_meter_interval(
             float(segment.get("energy_kwh", 0)), float(segment.get("price_eur_kwh", fallback_price)),
             tariff_id=tariff_id,
             tariff_version_id=version.get("tariff_version_id") if version else "unversioned:" + tariff_id,
-            quality=quality,
+            quality=quality, valuation_type=valuation_type,
             metadata={"source_provenance": provenance},
         ))
     return append_energy_interval(data, interval, valuations)
