@@ -43,15 +43,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if stored_data is None:
         stored_data = {
             "schema_version": STORAGE_VERSION, "created_at": None,
-            "daily_totals": {}, "tariff_history": [], "feed_in_history": [], "invoices": [],
+            "daily_totals": {}, "meter_baselines": {}, "tariff_history": [], "feed_in_history": [], "invoices": [],
         }
         await store.async_save(stored_data)
+
+    stored_data.setdefault("schema_version", STORAGE_VERSION)
+    stored_data.setdefault("daily_totals", {})
+    stored_data.setdefault("meter_baselines", {})
+    stored_data.setdefault("tariff_history", [])
+    stored_data.setdefault("feed_in_history", [])
+    stored_data.setdefault("invoices", [])
 
     if not hass.data[DOMAIN].get("_export_view_registered"):
         hass.http.register_view(EnergyExportView(hass))
         hass.data[DOMAIN]["_export_view_registered"] = True
 
-    coordinator = EnergyDataCoordinator(hass, entry)
+    coordinator = EnergyDataCoordinator(hass, entry, store, stored_data)
     await coordinator.async_config_entry_first_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "store": store, "stored_data": stored_data, "coordinator": coordinator,
