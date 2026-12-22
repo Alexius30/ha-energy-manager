@@ -168,6 +168,17 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
             export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
             price_config = candidate.get("app_config", {}).get("price", {})
+            import_fallback = float(price_config.get("import_price", 0))
+            feed_in_fallback = float(price_config.get("feedin_price", 0))
+            if price_config.get("source") == "ha_entity":
+                price_state = self.hass.states.get(price_config.get("price_entity"))
+                if price_state and price_state.attributes.get("unit_of_measurement") == "€/kWh":
+                    try:
+                        sensor_price = float(price_state.state)
+                        if math.isfinite(sensor_price) and 0 <= sensor_price <= 100:
+                            import_fallback = sensor_price
+                    except (TypeError, ValueError):
+                        pass
             if import_quality == "normal" and import_delta is not None and import_delta > 0 and import_previous.get("timestamp"):
                 try:
                     import_start = datetime.fromisoformat(import_previous["timestamp"])
