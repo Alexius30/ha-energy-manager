@@ -58,13 +58,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             old_energy = [old_energy]
         power_list = old_power if isinstance(old_power, list) else []
         energy_list = old_energy if isinstance(old_energy, list) else []
+        plant_count = max(len(power_list), len(energy_list))
+        migrated_plants = []
+        for index in range(plant_count):
+            migrated_plants.append({
+                "id": f"pv-{index + 1}",
+                "name": f"PV-Anlage {index + 1}",
+                "power_entity": power_list[index] if index < len(power_list) else None,
+                "energy_entity": energy_list[index] if index < len(energy_list) else None,
+            })
         stored_data["app_config"] = {
             "display_name": old.get("name", entry.title),
-            "plants": [{
-                "id": "pv-1", "name": "PV-Anlage 1",
-                "power_entity": power_list[0] if power_list else None,
-                "energy_entity": energy_list[0] if energy_list else None,
-            }] if power_list or energy_list else [],
+            "plants": migrated_plants,
             "grid": {
                 "power_entity": old.get("grid_power_entity"),
                 "import_energy_entity": old.get("grid_import_energy_entity"),
