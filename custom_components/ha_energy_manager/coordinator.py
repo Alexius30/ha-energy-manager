@@ -48,6 +48,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
         self.entry = entry
         self.store = store
         self.stored_data = stored_data
+        self.storage_lock = storage_lock
         self.entities = {**entry.data, **entry.options}
         if CONF_PV_POWER_ENTITIES not in self.entities:
             legacy = self.entities.get(CONF_PV_POWER)
