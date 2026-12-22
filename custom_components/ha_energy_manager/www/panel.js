@@ -291,9 +291,18 @@ class HaEnergyManagerPanel extends HTMLElement {
       if (p.valid_to && date > p.valid_to) return false;
       return true;
     });
-    return profiles.length
-      ? { ...profiles[profiles.length - 1], isBase: false }
-      : { id: "base_" + direction, name: "Grundtarif", price_eur_kwh: direction === "import" ? this._config.price.import_price : this._config.price.feedin_price, isBase: true };
+    if (profiles.length) return { ...profiles[profiles.length - 1], isBase: false };
+    let basePrice = direction === "import" ? this._config.price.import_price : this._config.price.feedin_price;
+    let baseName = "Grundtarif";
+    if (direction === "import" && this._config.price.source === "ha_entity") {
+      const priceState = this._hass?.states?.[this._config.price.price_entity];
+      const sensorPrice = Number(priceState?.state);
+      if (priceState?.attributes?.unit_of_measurement === "€/kWh" && Number.isFinite(sensorPrice) && sensorPrice >= 0 && sensorPrice <= 100) {
+        basePrice = sensorPrice;
+        baseName = "Preis-Sensor (aktueller Wert)";
+      }
+    }
+    return { id: "base_" + direction, name: baseName, price_eur_kwh: basePrice, isBase: true };
   }
 
   _currentTariff(direction) { return this._tariffAt(direction, new Date()); }
@@ -328,7 +337,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const rows = segments.map((segment) => '<div class="forecast-entry"><time>' + this._escape(formatDateTime(segment.start)) + ' – ' + this._escape(formatDateTime(segment.end)) + '</time><strong>' + this._escape(segment.tariff.name) + '</strong><span>' + this._formatTariffPrice(segment.tariff.price_eur_kwh) + ' €/kWh</span></div>').join("");
       return '<section class="forecast-lane"><div class="forecast-lane-head"><strong>' + label + '</strong><span>' + segments.length + ' Preisabschnitte</span></div><div class="tariff-timeline">' + bars + '</div><div class="timeline-ticks"><span>Jetzt</span><span>+12 h</span><span>+24 h</span><span>+36 h</span><span>+48 h</span></div><div class="forecast-entries">' + rows + '</div></section>';
     };
-    return '<div class="tariff-forecast"><div class="forecast-heading"><div><h3>Preisvorschau – nächste 48 Stunden</h3><p class="hint">Zeitachse in lokaler Home-Assistant-Zeit. Jeder Abschnitt zeigt den geltenden Preis in €/kWh; Tarifzonen ersetzen den Grundtarif.</p></div><span class="forecast-range">' + this._escape(formatDateTime(start)) + ' – ' + this._escape(formatDateTime(end)) + '</span></div>' + lane("import", "Netzbezug") + lane("feed_in", "Einspeisung") + '</div>';
+    return '<div class="tariff-forecast"><div class="forecast-heading"><div><h3>Preisvorschau – nächste 48 Stunden</h3><p class="hint">Zeitachse in lokaler Home-Assistant-Zeit. Jeder Abschnitt zeigt den geltenden Preis in €/kWh; Tarifzonen ersetzen den Grundtarif. Bei einem HA-Preissensor wird dessen aktueller Wert als Fallback angezeigt – künftige Sensoränderungen sind nicht vorhersagbar.</p></div><span class="forecast-range">' + this._escape(formatDateTime(start)) + ' – ' + this._escape(formatDateTime(end)) + '</span></div>' + lane("import", "Netzbezug") + lane("feed_in", "Einspeisung") + '</div>';
   }
 
   _currentTariffMarkup() {
