@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
 from .cost_storage import append_cost_interval
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, record_live_import_price, ensure_closed_period_snapshots
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -272,14 +272,13 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 try:
                     previous_time = datetime.fromisoformat(previous["timestamp"])
                     previous_power = float(previous["power_w"])
-                    seconds = (timestamp - previous_time).total_seconds()
+                    interval = integrate_power_interval(
+                        sample_id, asset_id, flow_type, previous_time, timestamp,
+                        previous_power, power_w,
+                    )
                 except (KeyError, TypeError, ValueError):
                     return
-                if seconds <= 0 or seconds > 300 or not math.isfinite(previous_power):
-                    return
-                energy = max(0.0, (previous_power + power_w) / 2.0) * seconds / 3_600_000
-                if energy > 0:
-                    interval = make_energy_interval(sample_id, asset_id, flow_type, previous_time, timestamp, energy, quality="estimated", provenance="trapezoidal_power_integration", metadata={"sample_seconds": round(seconds, 3)})
+                if interval:
                     nonlocal_candidate[0] = append_energy_interval(nonlocal_candidate[0], interval)
 
             home_power = result.get(CONF_HOME_POWER, {}).get("value")
