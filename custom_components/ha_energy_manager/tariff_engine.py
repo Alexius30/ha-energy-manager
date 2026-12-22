@@ -64,23 +64,36 @@ def validate_tariff_profile(profile: object) -> dict[str, Any]:
 
 
 def profile_matches(profile: dict[str, Any], moment: datetime, direction: str) -> bool:
-    """Return whether a normalized profile applies at local moment."""
+    """Return whether a normalized profile applies at local moment.
+
+    For the after-midnight part of an overnight tariff, weekday and validity
+    belong to the day on which the tariff window started, not the current day.
+    """
     if not profile.get("enabled", True) or profile.get("direction") != direction:
-        return False
-    day = moment.date().isoformat()
-    if profile.get("valid_from") and day < profile["valid_from"]:
-        return False
-    if profile.get("valid_to") and day > profile["valid_to"]:
-        return False
-    if moment.weekday() not in profile.get("weekdays", range(7)):
         return False
     current = moment.strftime("%H:%M")
     start = profile.get("start_time", "00:00")
     end = profile.get("end_time", "23:59")
     if start <= end:
-        return start <= current <= end
-    # Overnight window, e.g. 22:00–06:00, is active on either side.
-    return current >= start or current <= end
+        tariff_day = moment.date()
+        time_matches = start <= current <= end
+    elif current >= start:
+        tariff_day = moment.date()
+        time_matches = True
+    elif current <= end:
+        tariff_day = moment.date() - timedelta(days=1)
+        time_matches = True
+    else:
+        time_matches = False
+        tariff_day = moment.date()
+    if not time_matches:
+        return False
+    day = tariff_day.isoformat()
+    if profile.get("valid_from") and day < profile["valid_from"]:
+        return False
+    if profile.get("valid_to") and day > profile["valid_to"]:
+        return False
+    return tariff_day.weekday() in profile.get("weekdays", range(7))
 
 
 def resolve_price(profiles: list[dict[str, Any]], moment: datetime, direction: str, fallback: float = 0.0) -> tuple[float, str | None]:
@@ -118,7 +131,8 @@ def calculate_interval_cost(
     weighted_price = 0.0
     segments = []
     while cursor < end:
-        next_point = min(end, cursor + step)
+        next_midnight = datetime.combine(cursor.date() + timedelta(days=1), time.min, tzinfo=cursor.tzinfo)
+        next_point = min(end, cursor + step, next_midnight)
         seconds = (next_point - cursor).total_seconds()
         portion = energy_kwh * seconds / total_seconds
         price, profile_id = resolve_price(profiles, cursor, direction, fallback_price)
