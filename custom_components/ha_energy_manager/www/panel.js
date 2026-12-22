@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.9.2 */
+/* HA Energy Manager — panel shell, version 0.9.3 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -287,14 +287,14 @@ class HaEnergyManagerPanel extends HTMLElement {
         <label class="field"><span>Preisquelle</span><select data-field="price.source">
           <option value="manual" ${c.price.source === "manual" ? "selected" : ""}>Manuell</option>
           <option value="ha_entity" ${c.price.source === "ha_entity" ? "selected" : ""}>Home-Assistant-Preissensor</option>
-          <option value="external" ${c.price.source === "external" ? "selected" : ""}>Externe Quelle (erweiterbar)</option>
+          <option value="external" ${c.price.source === "external" ? "selected" : ""}>Externe Quelle (noch nicht angebunden)</option>
         </select></label>
         <label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="${c.price.import_price}"></label>
         <label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="${c.price.feedin_price}"></label>
         <label class="field"><span>Monatliche Grundgebühr (€)</span><input type="number" min="0" max="10000" step="0.01" data-field="price.monthly_fee" value="${c.price.monthly_fee}"></label>
         <label class="field"><span>Tarifprofile JSON (Wochentage, Zeitfenster, Preis und Gültigkeit)</span><textarea rows="10" data-field="price.tariff_profiles_json">${this._escape(c.price.tariff_profiles_json || "[]")}</textarea></label>
         ${c.price.source === "ha_entity" ? '<label class="field"><span>Preis-Sensor (€/kWh)</span><input data-field="price.price_entity" value="' + this._escape(c.price.price_entity) + '" placeholder="sensor.strompreis"></label>' : ""}
-        <p class="hint">Tarifprofile mit Zeitfenstern, Wochentagen und Gültigkeitsdaten sowie Kostenberechnung werden als nächste Ausbaustufe ergänzt.</p>
+        <p class="hint">Tarifprofile werden aktuell als JSON gepflegt. Kosten werden aus kumulativen Zählerdifferenzen zeitgewichtet geschätzt und im Verlauf gespeichert; Rechnungskorrekturen sind derzeit nur über die API verfügbar. Eine echte externe Preisquelle ist noch nicht angebunden.</p>
       </div>
       </div></section><section id="settings-other"><div class="subsection"><h3>Sonstiges</h3>${this._themeSelectorMarkup()}</div></section>
       <div class="actions"><span id="save-status" role="status">${this._escape(this._saveMessage)}</span><button id="save-config" type="button">Einstellungen speichern</button></div>
