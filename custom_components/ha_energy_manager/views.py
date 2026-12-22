@@ -1,8 +1,9 @@
-"""Authenticated data and backup endpoints for HA Energy Manager."""
+"""Authenticated API and backup endpoints for HA Energy Manager."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
@@ -11,17 +12,20 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
 
+THEMES = {"ha", "dark", "light", "blue", "green"}
+PERIODS = {"day", "month", "year", "custom"}
+MAX_PLANTS = 20
+
 
 def _stored_entry(hass: HomeAssistant) -> dict | None:
     entries = hass.data.get(DOMAIN, {})
     return next(
-        (value for key, value in entries.items() if isinstance(value, dict) and "stored_data" in value),
+        (value for value in entries.values() if isinstance(value, dict) and "stored_data" in value),
         None,
     )
 
 
 def _data_summary(data: dict) -> dict:
-    """Return compact counts and serialized storage size."""
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     daily = data.get("daily_totals", {})
     baselines = data.get("meter_baselines", {})
@@ -29,14 +33,161 @@ def _data_summary(data: dict) -> dict:
     feed_in = data.get("feed_in_history", [])
     invoices = data.get("invoices", [])
     return {
-        "storage_bytes": len(encoded),
-        "storage_kib": round(len(encoded) / 1024, 2),
+        "storage_bytes": len(encoded), "storage_kib": round(len(encoded) / 1024, 2),
         "daily_count": len(daily) if isinstance(daily, dict) else 0,
         "baseline_count": len(baselines) if isinstance(baselines, dict) else 0,
         "tariff_count": len(tariffs) if isinstance(tariffs, list) else 0,
         "feed_in_count": len(feed_in) if isinstance(feed_in, list) else 0,
         "invoice_count": len(invoices) if isinstance(invoices, list) else 0,
     }
+
+
+def _entity_is_valid(hass: HomeAssistant, entity_id: str | None, unit: str) -> bool:
+    if entity_id in (None, ""):
+        return True
+    if not isinstance(entity_id, str) or not re.fullmatch(r"sensor\.[a-z0-9_]+", entity_id):
+        return False
+    state = hass.states.get(entity_id)
+    return bool(state and state.attributes.get("unit_of_measurement") == unit)
+
+
+def _validate_config(hass: HomeAssistant, payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
+    name = str(payload.get("display_name", "HA Energy Manager")).strip()
+    if not name or len(name) > 64:
+        raise web.HTTPBadRequest(text="Der Anzeigename muss 1 bis 64 Zeichen lang sein.")
+    plants = payload.get("plants", [])
+    if not isinstance(plants, list) or len(plants) > MAX_PLANTS:
+        raise web.HTTPBadRequest(text=f"Es sind höchstens {MAX_PLANTS} PV-Anlagen erlaubt.")
+    clean_plants = []
+    seen = set()
+    for index, plant in enumerate(plants):
+        if not isinstance(plant, dict):
+            raise web.HTTPBadRequest(text="Ungültige PV-Anlage.")
+        plant_id = str(plant.get("id", f"pv-{index + 1}"))[:64]
+        plant_name = str(plant.get("name", f"PV-Anlage {index + 1}")).strip()[:64]
+        if not plant_name or plant_id in seen:
+            raise web.HTTPBadRequest(text="PV-Anlagen benötigen eindeutige IDs und Namen.")
+        seen.add(plant_id)
+        power = plant.get("power_entity") or None
+        energy = plant.get("energy_entity") or None
+        if not _entity_is_valid(hass, power, "W") or not _entity_is_valid(hass, energy, "kWh"):
+            raise web.HTTPBadRequest(text=f"Sensor-Einheit bei {plant_name} stimmt nicht (Leistung: W, Energie: kWh).")
+        clean_plants.append({"id": plant_id, "name": plant_name, "power_entity": power, "energy_entity": energy})
+    grid = payload.get("grid") or {}
+    battery = payload.get("battery") or {}
+    if not isinstance(grid, dict) or not isinstance(battery, dict):
+        raise web.HTTPBadRequest(text="Ungültige Zählerkonfiguration.")
+    grid_fields = {
+        "power_entity": ("W", grid.get("power_entity")),
+        "import_energy_entity": ("kWh", grid.get("import_energy_entity")),
+        "export_energy_entity": ("kWh", grid.get("export_energy_entity")),
+    }
+    battery_fields = {
+        "power_entity": ("W", battery.get("power_entity")),
+        "soc_entity": ("%", battery.get("soc_entity")),
+    }
+    for field, (unit, entity_id) in {**grid_fields, **battery_fields}.items():
+        if not _entity_is_valid(hass, entity_id, unit):
+            raise web.HTTPBadRequest(text=f"Sensor {field} muss die Einheit {unit} haben.")
+    grid_sign = grid.get("power_sign", "import_positive")
+    battery_sign = battery.get("power_sign", "discharge_positive")
+    theme = payload.get("theme", "ha")
+    period = payload.get("period", "day")
+    if grid_sign not in {"import_positive", "export_positive"}:
+        raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Netzsensor.")
+    if battery_sign not in {"discharge_positive", "charge_positive"}:
+        raise web.HTTPBadRequest(text="Ungültige Vorzeichen-Einstellung für den Speicher.")
+    if theme not in THEMES or period not in PERIODS:
+        raise web.HTTPBadRequest(text="Ungültiges Design oder Zeitfilter.")
+    return {
+        "display_name": name, "plants": clean_plants,
+        "grid": {
+            "power_entity": grid.get("power_entity") or None,
+            "import_energy_entity": grid.get("import_energy_entity") or None,
+            "export_energy_entity": grid.get("export_energy_entity") or None,
+            "power_sign": grid_sign,
+        },
+        "battery": {
+            "power_entity": battery.get("power_entity") or None,
+            "soc_entity": battery.get("soc_entity") or None,
+            "power_sign": battery_sign,
+        },
+        "theme": theme, "period": period,
+    }
+
+
+class EnergyConfigView(HomeAssistantView):
+    """Read and save panel-owned settings."""
+
+    url = "/api/ha_energy_manager/config"
+    name = "api:ha_energy_manager:config"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        return self.json({"config": entry["stored_data"].get("app_config", {})})
+
+    async def post(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        try:
+            payload = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            raise web.HTTPBadRequest(text="Ungültiges JSON.")
+        config = _validate_config(self.hass, payload)
+        data = entry["stored_data"]
+        data["app_config"] = config
+        await entry["store"].async_save(data)
+        coordinator = entry.get("coordinator")
+        if coordinator:
+            plants = config["plants"]
+            coordinator.entities.update({
+                "pv_power_entities": [p["power_entity"] for p in plants if p["power_entity"]],
+                "pv_energy_entities": [p["energy_entity"] for p in plants if p["energy_entity"]],
+                "grid_power_entity": config["grid"]["power_entity"],
+                "grid_import_energy_entity": config["grid"]["import_energy_entity"],
+                "grid_export_energy_entity": config["grid"]["export_energy_entity"],
+                "grid_power_sign": config["grid"]["power_sign"],
+                "battery_power_entity": config["battery"]["power_entity"],
+                "battery_soc_entity": config["battery"]["soc_entity"],
+                "battery_power_sign": config["battery"]["power_sign"],
+            })
+            await coordinator.async_request_refresh()
+        return self.json({"saved": True, "config": config})
+
+
+class EnergyEntitiesView(HomeAssistantView):
+    """List selectable HA sensor entities grouped by exact unit."""
+
+    url = "/api/ha_energy_manager/entities"
+    name = "api:ha_energy_manager:entities"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entities = []
+        for state in self.hass.states.async_all("sensor"):
+            unit = state.attributes.get("unit_of_measurement")
+            if unit not in {"W", "kWh", "%"}:
+                continue
+            entities.append({
+                "entity_id": state.entity_id,
+                "name": state.attributes.get("friendly_name", state.entity_id),
+                "unit": unit,
+                "state": state.state,
+            })
+        entities.sort(key=lambda item: (item["unit"], item["name"].casefold()))
+        return self.json({"entities": entities})
 
 
 class EnergyDataView(HomeAssistantView):
@@ -54,10 +205,7 @@ class EnergyDataView(HomeAssistantView):
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
         data = entry["stored_data"]
-        return self.json({
-            "summary": _data_summary(data),
-            "data": data,
-        })
+        return self.json({"summary": _data_summary(data), "data": data})
 
 
 class EnergyExportView(HomeAssistantView):
@@ -71,7 +219,6 @@ class EnergyExportView(HomeAssistantView):
         self.hass = hass
 
     async def get(self, request: web.Request) -> web.Response:
-        """Return the current persisted data as an Excel workbook."""
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
