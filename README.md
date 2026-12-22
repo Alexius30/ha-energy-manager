@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
-> **Version 0.9.0 — preview.** Adds selectable Home Assistant themes, a dedicated sensor-management page with live values, and expanded energy statistics. Automated checks and live Home Assistant testing are required before release.
+> **Version 0.9.1 — maintenance update.** Adds selectable Home Assistant themes, a dedicated sensor-management page with live values, and expanded energy statistics. Automated checks and live Home Assistant testing are required before release.
 
 ## Marketplace versioning and releases
 
@@ -13,7 +13,7 @@ For every release, keep these values identical:
 - The matching heading in `CHANGELOG.md`
 - The published GitHub release tag (without a prefix, for example `0.8.1`)
 
-The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, and `0.9.0` are supported.
+The `Publish Marketplace version` workflow runs on pushes to `main`. It validates the manifest version, compares it with the latest published release, and creates a tagged GitHub release with generated notes only when the version is new and greater. Repeated commits at the same version do not create duplicate releases. Patch versions such as `0.8.1`, `0.8.2`, `0.9.0`, and `0.9.1` are supported.
 
 Do development and tests on feature branches; only merge a versioned, tested release to `main`. The workflow then publishes that exact manifest version for HACS / Marketplace.
 
