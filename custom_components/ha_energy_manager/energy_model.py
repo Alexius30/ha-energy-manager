@@ -82,6 +82,19 @@ def sources_from_config(config: dict[str, Any]) -> list[dict[str, Any]]:
     ):
         if battery.get(field):
             sources.append(make_energy_source(source_id, battery[field], "house:battery", measurement, unit, role))
+    if grid.get("export_energy_entity"):
+        sources.append(make_energy_source(
+            "derived:pv_self_consumption", None, "house:pv", "energy", "kWh", "pv_self_consumption",
+        ))
+    if grid.get("power_entity") and config.get("plants"):
+        sources.append(make_energy_source(
+            "derived:home_consumption", None, "house", "energy", "kWh", "home_consumption",
+        ))
+    if battery.get("power_entity"):
+        sources.extend([
+            make_energy_source("battery:charge", None, "house:battery", "energy", "kWh", "battery_charge"),
+            make_energy_source("battery:discharge", None, "house:battery", "energy", "kWh", "battery_discharge"),
+        ])
     return sources
 
 
@@ -216,7 +229,7 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
         field = f"{interval['flow_type']}_kwh"
         if field in row:
             row[field] = round(float(row.get(field, 0)) + interval["energy_kwh"] * fraction, 9)
-        if interval["quality"] not in {"measured"} and interval["quality"] not in row["quality_flags"]:
+        if interval["quality"] != "measured" and interval["quality"] not in row["quality_flags"]:
             row["quality_flags"].append(interval["quality"])
         cursor = stop
 
@@ -268,10 +281,17 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
 
 
 def _refresh_daily_derived(data: dict[str, Any]) -> None:
+    has_export_meter = any(
+        item.get("role") == "grid_export" and item.get("enabled", True)
+        for item in data.get("energy_sources", [])
+    )
     for day, energy in data["daily_energy"].items():
-        pv = float(energy.get("pv_generation_kwh", 0))
-        exported = float(energy.get("grid_export_kwh", 0))
-        energy["pv_self_consumption_kwh"] = round(max(0.0, pv - exported), 9)
+        if has_export_meter and "pv_generation_kwh" in energy:
+            pv = float(energy.get("pv_generation_kwh", 0))
+            exported = float(energy.get("grid_export_kwh", 0))
+            energy["pv_self_consumption_kwh"] = round(max(0.0, pv - exported), 9)
+        else:
+            energy["pv_self_consumption_kwh"] = None
     for row in data["daily_financials"].values():
         cost = float(row.get("grid_import_cost_eur", 0))
         revenue = float(row.get("feed_in_revenue_eur", 0))
@@ -329,12 +349,16 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     pv_self = energy_totals.get("pv_self_consumption_kwh", 0.0)
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
     export_energy = energy_totals.get("grid_export_kwh", 0.0)
+    has_export_meter = any(
+        item.get("role") == "grid_export" and item.get("enabled", True)
+        for item in data.get("energy_sources", [])
+    )
     return {
         "period_start": start_date, "period_end": end_date,
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
-        if energy_totals.get("pv_generation_kwh", 0) > 0 else None,
+        if has_export_meter and energy_totals.get("pv_generation_kwh", 0) > 0 else None,
         "grid_import_effective_price_eur_kwh": round(
             finance_totals.get("grid_import_cost_eur", 0) / import_energy, 6
         ) if import_energy > 0 else None,
@@ -438,7 +462,7 @@ def append_meter_interval(
         from tariff_engine import calculate_interval_cost
     interval = make_energy_interval(
         source_id, asset_id, flow_type, start, end, energy_kwh,
-        quality=quality, provenance=provenance,
+        quality=interval_quality, provenance=provenance,
     )
     calculation = calculate_interval_cost(
         start, end, energy_kwh, tariff_profiles, direction, fallback_price,
@@ -461,7 +485,7 @@ def append_meter_interval(
             float(segment.get("energy_kwh", 0)), float(segment.get("price_eur_kwh", fallback_price)),
             tariff_id=tariff_id,
             tariff_version_id=version.get("tariff_version_id") if version else "unversioned:" + tariff_id,
-            quality=quality, valuation_type=valuation_type,
+            quality=valuation_quality, valuation_type=valuation_type,
             metadata={"source_provenance": provenance},
         ))
     return append_energy_interval(data, interval, valuations)
