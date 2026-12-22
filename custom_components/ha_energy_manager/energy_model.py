@@ -117,7 +117,7 @@ def make_energy_interval(
     amount = float(energy_kwh)
     if not isfinite(amount) or amount < 0:
         raise ValueError("Intervallenergie muss endlich und nicht negativ sein.")
-    identity = "|".join((source_id, flow_type, start_iso, end_iso))
+    identity = "|".join((source_id, source_version_id or "unversioned", flow_type, start_iso, end_iso))
     return {
         "id": sha256(identity.encode("utf-8")).hexdigest(),
         "schema_version": ENERGY_MODEL_VERSION,
