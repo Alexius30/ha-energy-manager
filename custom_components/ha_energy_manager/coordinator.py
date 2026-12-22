@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
 from .cost_storage import append_cost_interval
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, record_live_import_price
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, record_live_import_price, ensure_closed_period_snapshots
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -296,6 +296,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             candidate = nonlocal_candidate[0]
 
             update_daily_totals(candidate, energy_readings, timestamp)
+            candidate = ensure_closed_period_snapshots(candidate, timestamp.date(), timestamp)
             if candidate != self.stored_data:
                 try:
                     await self.store.async_save(candidate)
