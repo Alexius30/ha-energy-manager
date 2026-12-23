@@ -243,7 +243,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     canonical_baselines[canonical_key] = {"value": source["value"], "timestamp": timestamp.isoformat()}
                 if quality == "reset_detected":
                     candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_reset:" + source["entity_id"])
-                if quality != "normal" or delta is None or delta <= 0 or not previous_time:
+                if quality != "normal" or delta is None or delta < 0 or not previous_time:
                     continue
                 try:
                     interval_start = datetime.fromisoformat(previous_time)
