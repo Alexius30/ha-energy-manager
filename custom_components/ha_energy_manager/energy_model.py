@@ -321,7 +321,27 @@ def sync_energy_sources(
             plant_id = asset_id.split(":", 1)[1]
             plant = next((item for item in config.get("plants", []) if item.get("id") == plant_id), {})
             assets[asset_id] = {"asset_id": asset_id, "asset_type": "generation", "name": plant.get("name", plant_id)}
-    candidate["energy_assets"] = list(assets.values())
+    previous_assets = candidate["energy_assets"]
+    current_assets = []
+    for asset_id, asset in assets.items():
+        previous = next((item for item in reversed(previous_assets) if item.get("asset_id") == asset_id and item.get("enabled", True) and item.get("valid_to") is None), None)
+        current = deepcopy(previous) if previous else deepcopy(asset)
+        current.update(asset)
+        current.setdefault("valid_from", effective)
+        current["valid_to"] = None
+        current["enabled"] = True
+        current_assets.append(current)
+    retired_assets = []
+    active_ids = set(assets)
+    for old_asset in previous_assets:
+        if old_asset.get("asset_id") not in active_ids and old_asset.get("enabled", True) and old_asset.get("valid_to") is None:
+            retired = deepcopy(old_asset)
+            retired["enabled"] = False
+            retired["valid_to"] = effective
+            retired_assets.append(retired)
+        elif old_asset.get("asset_id") not in active_ids:
+            retired_assets.append(old_asset)
+    candidate["energy_assets"] = retired_assets + current_assets
     # Consumer and allocation registries are intentionally empty in this release.
     # Their schema is ready for future consumers; no EV or charger is configured.
     return candidate
