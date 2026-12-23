@@ -471,7 +471,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     const snapshotEnergy = snapshot?.report?.energy_kwh || {};
     const snapshotFinance = snapshot?.report?.financial_eur || {};
     const observedFlows = new Set(snapshot?.report?.observed_flows || keys.flatMap((key) => (daily[key] || {}).observed_flows || []));
-    let hasCostData = false, hasRevenueData = false, hasAvoidedData = false, hasNetData = false;
+    const observedValuations = new Set(snapshot?.report?.observed_valuations || keys.flatMap((key) => (finance[key] || data.daily_costs?.[key] || {}).observed_valuations || []));
+    let hasCostData = observedValuations.has("cost"), hasRevenueData = observedValuations.has("revenue"), hasAvoidedData = observedValuations.has("avoided_cost"), hasNetData = hasCostData || hasRevenueData;
     const totals = {
       pv: 0, home: 0, self: 0, import: 0, export: 0,
       cost: 0, revenue: 0, avoided: 0, net: 0
@@ -500,16 +501,19 @@ class HaEnergyManagerPanel extends HTMLElement {
       const net = Number(money.net_energy_cost_eur ?? (cost - revenue));
       const qualityFlags = [...new Set([...(energy.quality_flags || []), ...(money.quality_flags || [])])];
       const qualityLabel = qualityFlags.length ? qualityFlags.join(", ") : "Keine Qualitätswarnung";
-      if (Object.keys(money).length) {
-        hasCostData ||= "grid_import_cost_eur" in money;
-        hasRevenueData ||= "feed_in_revenue_eur" in money;
-        hasAvoidedData ||= "avoided_grid_cost_eur" in money;
-        hasNetData ||= "net_energy_cost_eur" in money;
+      const valuations = new Set(money.observed_valuations || []);
+      if (!money.observed_valuations && data.daily_costs?.[key]) {
+        if ("grid_import_cost_eur" in money) valuations.add("cost");
+        if ("feed_in_revenue_eur" in money) valuations.add("revenue");
       }
+      hasCostData ||= valuations.has("cost");
+      hasRevenueData ||= valuations.has("revenue");
+      hasAvoidedData ||= valuations.has("avoided_cost");
+      hasNetData ||= valuations.has("cost") || valuations.has("revenue");
       totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
       totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
       if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
-      return `<tr><td>${key}</td><td>${flows.has("pv_generation") ? this._format(pv) : "–"}</td><td>${flows.has("home_consumption") ? this._format(home) : "–"}</td><td>${selfIncomplete ? "Unvollständig" : flows.has("pv_self_consumption") && typeof self === "number" ? this._format(self) : "–"}</td><td>${flows.has("grid_import") ? this._format(imp) : "–"}</td><td>${flows.has("grid_export") ? this._format(exp) : "–"}</td><td>${"grid_import_cost_eur" in money ? this._format(cost) + " €" : "–"}</td><td>${"feed_in_revenue_eur" in money ? this._format(revenue) + " €" : "–"}</td><td>${"avoided_grid_cost_eur" in money ? this._format(avoided) + " €" : "–"}</td><td>${"net_energy_cost_eur" in money ? this._format(net) + " €" : "–"}</td><td>${this._escape(qualityLabel)}</td></tr>`;
+      return `<tr><td>${key}</td><td>${flows.has("pv_generation") ? this._format(pv) : "–"}</td><td>${flows.has("home_consumption") ? this._format(home) : "–"}</td><td>${selfIncomplete ? "Unvollständig" : flows.has("pv_self_consumption") && typeof self === "number" ? this._format(self) : "–"}</td><td>${flows.has("grid_import") ? this._format(imp) : "–"}</td><td>${flows.has("grid_export") ? this._format(exp) : "–"}</td><td>${valuations.has("cost") ? this._format(cost) + " €" : "–"}</td><td>${valuations.has("revenue") ? this._format(revenue) + " €" : "–"}</td><td>${valuations.has("avoided_cost") ? this._format(avoided) + " €" : "–"}</td><td>${valuations.has("cost") || valuations.has("revenue") ? this._format(net) + " €" : "–"}</td><td>${this._escape(qualityLabel)}</td></tr>`;
     }).join("");
     if (snapshot) {
       totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
@@ -523,9 +527,9 @@ class HaEnergyManagerPanel extends HTMLElement {
       totals.net = totals.cost - totals.revenue;
       hasSelfConsumption = typeof snapshotEnergy.pv_self_consumption_kwh === "number";
       hasSelfConsumptionIncomplete = (snapshot.report?.quality_flags || []).includes("pv_self_consumption_incomplete");
-      hasCostData = "grid_import_cost_eur" in snapshotFinance;
-      hasRevenueData = "feed_in_revenue_eur" in snapshotFinance;
-      hasAvoidedData = "avoided_grid_cost_eur" in snapshotFinance;
+      hasCostData = observedValuations.has("cost");
+      hasRevenueData = observedValuations.has("revenue");
+      hasAvoidedData = observedValuations.has("avoided_cost");
       hasNetData = hasCostData || hasRevenueData;
     }
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
