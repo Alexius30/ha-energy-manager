@@ -334,13 +334,13 @@ def sync_energy_sources(
     retired_assets = []
     active_ids = set(assets)
     for old_asset in previous_assets:
-        if old_asset.get("asset_id") not in active_ids and old_asset.get("enabled", True) and old_asset.get("valid_to") is None:
+        if not old_asset.get("enabled", True) or old_asset.get("valid_to") is not None:
+            retired_assets.append(old_asset)
+        elif old_asset.get("asset_id") not in active_ids:
             retired = deepcopy(old_asset)
             retired["enabled"] = False
             retired["valid_to"] = effective
             retired_assets.append(retired)
-        elif old_asset.get("asset_id") not in active_ids:
-            retired_assets.append(old_asset)
     candidate["energy_assets"] = retired_assets + current_assets
     # Consumer and allocation registries are intentionally empty in this release.
     # Their schema is ready for future consumers; no EV or charger is configured.
