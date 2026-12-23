@@ -290,6 +290,34 @@ class EnergyModelTests(unittest.TestCase):
         self.assertFalse(pv_meter_intervals_aligned([(first, end), (first + timedelta(minutes=1), end)], 2, first.isoformat(), "normal"))
         self.assertFalse(pv_meter_intervals_aligned(bounds, 2, first.isoformat(), "invalid"))
 
+    def test_interval_rejects_mixed_timezone_awareness(self):
+        start = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 22, 11)
+        with self.assertRaises(ValueError):
+            make_energy_interval("grid:import", "house:grid", "grid_import", start, end, 1.0)
+
+    def test_valuation_rejects_mixed_timezone_awareness(self):
+        start = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 22, 11)
+        with self.assertRaises(ValueError):
+            make_energy_valuation("interval-1", start, end, "import", 1.0, 0.2)
+
+    def test_tariff_price_entity_change_creates_new_version(self):
+        first = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        second = first + timedelta(hours=1)
+        original = {
+            "source": "ha_entity", "price_entity": "sensor.price_old",
+            "import_price": 0.2, "feedin_price": 0.08, "tariff_profiles": [],
+        }
+        changed = dict(original, price_entity="sensor.price_new")
+        data = sync_tariff_versions({}, original, first, live_import_price=0.2)
+        data = sync_tariff_versions(data, changed, second, live_import_price=0.2)
+        versions = [item for item in data["tariff_versions"] if item["tariff_id"] == "base_import"]
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0]["effective_to"], second.isoformat())
+        self.assertEqual(versions[1]["source_entity_id"], "sensor.price_new")
+        self.assertIsNone(versions[1]["effective_to"])
+
     def test_tariff_version_identity_changes_when_rule_changes_same_price_and_time(self):
         effective = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
         base = {
