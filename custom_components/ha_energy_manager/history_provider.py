@@ -150,6 +150,11 @@ class HomeAssistantStoreHistoryProvider:
         buffers = data.setdefault("energy_interval_buffers", {})
         intervals = data.setdefault("energy_intervals", [])
         valuations = data.setdefault("energy_valuations", [])
+        # Build lookup indexes once per flush. Scanning the full history for
+        # every bucket makes repeated coordinator flushes degrade toward
+        # O(history × pending buckets) as the Store grows.
+        interval_ids = {item.get("id") for item in intervals}
+        valuation_ids = {item.get("id") for item in valuations}
         for key, buffer in list(buffers.items()):
             if datetime.fromisoformat(buffer["bucket_end"]) > now:
                 continue
@@ -171,14 +176,15 @@ class HomeAssistantStoreHistoryProvider:
                 "metadata": deepcopy(buffer.get("metadata", {})),
                 "aggregation_seconds": BUCKET_SECONDS,
             }
-            if not any(item.get("id") == interval_id for item in intervals):
+            if interval_id not in interval_ids:
                 intervals.append(interval)
+                interval_ids.add(interval_id)
             for part in buffer.get("valuations", []):
                 kind = part["valuation_type"]
                 tariff_identity = part.get("tariff_version_id") or part.get("tariff_id") or "base"
                 valuation_identity = "|".join((interval_id, part["start"], part["end"], kind, tariff_identity))
                 valuation_id = sha256(valuation_identity.encode("utf-8")).hexdigest()
-                if any(item.get("id") == valuation_id for item in valuations):
+                if valuation_id in valuation_ids:
                     continue
                 valuations.append({
                     "id": valuation_id, "schema_version": 1,
@@ -193,6 +199,7 @@ class HomeAssistantStoreHistoryProvider:
                     "valuation_type": kind, "quality": part["quality"],
                     "metadata": deepcopy(part.get("metadata", {})),
                 })
+                valuation_ids.add(valuation_id)
             del buffers[key]
         return data
 
