@@ -385,6 +385,20 @@ def _refresh_daily_derived(data: dict[str, Any]) -> None:
         row["net_energy_cost_eur"] = round(cost - revenue, 9)
 
 
+def mark_daily_flow_observed(data: dict[str, Any], day: date, flow_type: str) -> dict[str, Any]:
+    """Record a valid source even when its energy delta is exactly zero."""
+    candidate = ensure_energy_schema(data)
+    row = candidate["daily_energy"].setdefault(day.isoformat(), {
+        "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
+        "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
+        "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
+        "pv_self_consumption_kwh": None, "observed_flows": [], "quality_flags": [],
+    })
+    if flow_type not in row["observed_flows"]:
+        row["observed_flows"].append(flow_type)
+    return candidate
+
+
 def mark_daily_quality(data: dict[str, Any], day: date, flag: str) -> dict[str, Any]:
     """Attach an explicit incomplete/estimated-data marker to a daily rollup."""
     candidate = ensure_energy_schema(data)
