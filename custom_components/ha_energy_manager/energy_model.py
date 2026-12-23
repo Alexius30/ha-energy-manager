@@ -7,7 +7,7 @@ meters and assets can be added without changing the accounting engine.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from math import isfinite
 from typing import Any
