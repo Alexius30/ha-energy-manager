@@ -491,6 +491,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     finance_totals: dict[str, float] = {}
     flags: set[str] = set()
     observed_flows: set[str] = set()
+    observed_valuations: set[str] = set()
     flow_day_counts: dict[str, int] = {}
     days_with_data: set[str] = set()
     self_consumption_complete = True
@@ -514,11 +515,20 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
             if flow in day_flows and isinstance(value, (int, float)):
                 energy_totals[field] = energy_totals.get(field, 0.0) + float(value)
         flags.update(daily_energy.get("quality_flags", []))
-        for field, value in data.get("daily_financials", {}).get(key, {}).items():
-            if field == "quality_flags":
-                flags.update(value)
-            elif isinstance(value, (int, float)):
+        daily_finance = data.get("daily_financials", {}).get(key, {})
+        day_valuations = set(daily_finance.get("observed_valuations", []))
+        for kind, field in (
+            ("cost", "grid_import_cost_eur"),
+            ("revenue", "feed_in_revenue_eur"),
+            ("avoided_cost", "avoided_grid_cost_eur"),
+        ):
+            value = daily_finance.get(field)
+            if kind in day_valuations and isinstance(value, (int, float)):
                 finance_totals[field] = finance_totals.get(field, 0.0) + float(value)
+        if day_valuations.intersection({"cost", "revenue"}):
+            finance_totals["net_energy_cost_eur"] = finance_totals.get("net_energy_cost_eur", 0.0) + float(daily_finance.get("net_energy_cost_eur", 0))
+        observed_valuations.update(day_valuations)
+        flags.update(daily_finance.get("quality_flags", []))
         cursor += timedelta(days=1)
     pv_self = energy_totals.get("pv_self_consumption_kwh", 0.0)
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
@@ -536,6 +546,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "period_start": start_date, "period_end": end_date,
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "observed_flows": sorted(observed_flows),
+        "observed_valuations": sorted(observed_valuations),
         "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data)} for flow, count in flow_day_counts.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
