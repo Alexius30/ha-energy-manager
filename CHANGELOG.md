@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.6b2 — 2026-12-23 (Beta)
+
+### Hardened energy accounting and tariff history
+- Fixed tariff-version identity so the complete tariff rule and effective timestamp are included, preventing collisions when schedules, validity, source or names change at the same price.
+- Fixed live Home Assistant price-entity replacement so the old tariff version is closed and the new entity starts a new effective-dated version.
+- Preserve validated effective tariff timestamps and reject invalid ranges or incompatible timezone-aware/naive interval boundaries with explicit validation errors.
+- Report flow coverage now compares available data against every calendar day in the requested period, including days with no readings; coverage ratios retain precision.
+- Require every configured PV meter to have a valid delta over the same export interval before reporting combined PV self-consumption.
+- Battery flow observations only mark the actually observed charge/discharge direction; idle samples no longer imply both directions.
+
+### Performance and future database readiness
+- Optimize completed-history flush by indexing interval and valuation IDs once rather than repeatedly scanning persisted records.
+- Add an injectable history-provider boundary for interval/valuation append and completed-bucket flush operations.
+- Extend the history-provider contract with time-range and type-filtered immutable valuation queries, keeping the accounting calculations independent of the storage backend.
+- Home Assistant Store remains the active backend. InfluxDB 1.x is not connected in this release.
+
+### Validation
+- Add regression coverage for tariff source replacement, tariff identity and effective-time handling, timezone compatibility, incomplete period coverage and history-provider interchangeability/querying.
+- Automated CI validation is tracked in GitHub Actions. Live Home Assistant VM verification, DST/long-gap real sensor tests, restore/migration testing and final storage-retention review are still required before production billing reliance.
+
+### Scope
+- Still read-only for source sensors/devices; no EV/wallbox, charger control or consumer automation.
+- This beta prepares the storage interface for a future DB adapter; it does not include that adapter.
+
 ## 0.9.6b1 — 2026-12-23 (Beta)
 
 ### Added
