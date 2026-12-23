@@ -367,9 +367,11 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
         row = daily.setdefault(cursor.date().isoformat(), {
             "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
             "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
-            "quality_flags": [],
+            "observed_valuations": [], "quality_flags": [],
         })
         row[field] = round(float(row.get(field, 0)) + float(valuation["amount_eur"]) * fraction, 9)
+        if valuation["valuation_type"] not in row["observed_valuations"]:
+            row["observed_valuations"].append(valuation["valuation_type"])
         if valuation.get("quality") != "measured" and valuation.get("quality") not in row["quality_flags"]:
             row["quality_flags"].append(valuation["quality"])
         row["net_energy_cost_eur"] = round(
