@@ -329,11 +329,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
 
             home_power = result.get(CONF_HOME_POWER, {}).get("value")
             if result.get(CONF_HOME_POWER, {}).get("quality") == "valid" and home_power is not None:
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "home_consumption")
                 append_power_sample("derived:home_consumption", "house", "home_consumption", float(home_power))
             if battery_configured and battery.get("quality") == "valid":
                 battery_signed = float(battery["value"])
                 if self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
                     battery_signed = -battery_signed
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_charge")
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_discharge")
                 if battery_signed >= 0:
                     append_power_sample("battery:discharge", "house:battery", "battery_discharge", battery_signed)
                 else:
