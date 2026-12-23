@@ -17,6 +17,7 @@ FLOW_TYPES = {
     "pv_generation", "grid_import", "grid_export",
     "home_consumption", "battery_charge", "battery_discharge", "pv_self_consumption",
 }
+FLOW_FIELDS = {flow: flow + "_kwh" for flow in FLOW_TYPES}
 QUALITY_LEVELS = {"measured", "estimated", "incomplete"}
 DIRECTIONS = {"import", "feed_in"}
 
