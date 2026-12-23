@@ -49,6 +49,24 @@ class TariffEngineTests(unittest.TestCase):
         moment = datetime(2026, 12, 22, 12, 0)
         self.assertEqual(resolve_price([night, day], moment, "import")[0], 0.31)
 
+    def test_rejects_mixed_timezone_awareness_in_interval(self):
+        start = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 22, 11)
+        with self.assertRaises(ValueError):
+            calculate_interval_cost(start, end, 1.0, [])
+
+    def test_rejects_tariff_version_with_invalid_effective_range(self):
+        with self.assertRaises(ValueError):
+            validate_tariff_profile(self.profile(
+                effective_at="2026-12-23T00:00:00+00:00",
+                effective_to="2026-12-22T00:00:00+00:00",
+            ))
+
+    def test_rejects_tariff_version_timezone_mismatch(self):
+        with self.assertRaises(ValueError):
+            resolve_price([self.profile(effective_at="2026-12-22T00:00:00")],
+                          datetime(2026, 12, 22, 1, tzinfo=timezone.utc), "import")
+
     def test_interval_cost_is_split_by_time_and_price(self):
         profiles = [
             self.profile(id="cheap", price_eur_kwh=0.20, start_time="00:00", end_time="00:29"),
