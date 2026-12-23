@@ -524,14 +524,19 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         item.get("role") == "grid_export"
         for item in data.get("energy_sources", [])
     )
+    for flow, count in flow_day_counts.items():
+        if days_with_data and count < len(days_with_data):
+            flags.add("flow_coverage_incomplete:" + flow)
     if not self_consumption_complete:
         energy_totals.pop("pv_self_consumption_kwh", None)
     return {
         "period_start": start_date, "period_end": end_date,
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
+        "observed_flows": sorted(observed_flows),
+        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data)} for flow, count in flow_day_counts.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
-        if has_export_meter and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
+        if has_export_meter and "pv_self_consumption" in observed_flows and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
         and energy_totals.get("pv_generation_kwh", 0) > 0 else None,
         "grid_import_effective_price_eur_kwh": round(
             finance_totals.get("grid_import_cost_eur", 0) / import_energy, 6
