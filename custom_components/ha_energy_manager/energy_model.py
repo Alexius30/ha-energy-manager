@@ -419,6 +419,7 @@ def create_tariff_version(
         "enabled": tariff.get("enabled", True),
         "is_base": bool(tariff.get("is_base", False)),
         "source": tariff.get("source", "manual"),
+        "source_entity_id": tariff.get("source_entity_id"),
         "schema_version": ENERGY_MODEL_VERSION,
     }
 
