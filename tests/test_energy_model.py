@@ -12,7 +12,7 @@ from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
     make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality, flush_completed_intervals,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
-    sync_tariff_versions, ensure_closed_period_snapshots,
+    sync_tariff_versions, ensure_closed_period_snapshots, create_tariff_version,
 )
 from history_provider import HomeAssistantStoreHistoryProvider
 
@@ -265,6 +265,18 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(sum(1 for item in versions if item["enabled"]), 1)
         retired = next(item for item in versions if not item["enabled"])
         self.assertEqual(retired["valid_to"], second.isoformat())
+
+    def test_tariff_version_identity_changes_when_rule_changes_same_price_and_time(self):
+        effective = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+        base = {
+            "id": "night", "name": "Nacht", "direction": "import",
+            "price_eur_kwh": 0.2, "start_time": "22:00", "end_time": "06:00",
+            "weekdays": list(range(5)), "enabled": True,
+        }
+        changed_rule = dict(base, start_time="23:00")
+        first = create_tariff_version(base, effective)
+        second = create_tariff_version(changed_rule, effective)
+        self.assertNotEqual(first["tariff_version_id"], second["tariff_version_id"])
 
     def test_tariff_versions_are_immutable_and_idempotent(self):
         data = ensure_energy_schema({})
