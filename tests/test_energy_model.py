@@ -12,7 +12,7 @@ from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
     make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality, flush_completed_intervals,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
-    sync_tariff_versions, ensure_closed_period_snapshots, create_tariff_version,
+    sync_tariff_versions, ensure_closed_period_snapshots, create_tariff_version, pv_meter_intervals_aligned,
 )
 from history_provider import HomeAssistantStoreHistoryProvider
 
@@ -265,6 +265,15 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(sum(1 for item in versions if item["enabled"]), 1)
         retired = next(item for item in versions if not item["enabled"])
         self.assertEqual(retired["valid_to"], second.isoformat())
+
+    def test_pv_self_consumption_requires_every_meter_on_same_interval(self):
+        first = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+        end = first + timedelta(minutes=5)
+        bounds = [(first, end), (first, end)]
+        self.assertTrue(pv_meter_intervals_aligned(bounds, 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned(bounds[:1], 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned([(first, end), (first + timedelta(minutes=1), end)], 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned(bounds, 2, first.isoformat(), "invalid"))
 
     def test_tariff_version_identity_changes_when_rule_changes_same_price_and_time(self):
         effective = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
