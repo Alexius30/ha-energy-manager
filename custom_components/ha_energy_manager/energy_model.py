@@ -487,21 +487,30 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     energy_totals: dict[str, float] = {}
     finance_totals: dict[str, float] = {}
     flags: set[str] = set()
+    observed_flows: set[str] = set()
+    flow_day_counts: dict[str, int] = {}
+    days_with_data: set[str] = set()
     self_consumption_complete = True
     cursor = start
     while cursor <= end:
         key = cursor.isoformat()
         daily_energy = data.get("daily_energy", {}).get(key, {})
+        if daily_energy:
+            days_with_data.add(key)
+        day_flows = set(daily_energy.get("observed_flows", []))
+        for flow in day_flows:
+            observed_flows.add(flow)
+            flow_day_counts[flow] = flow_day_counts.get(flow, 0) + 1
         if "pv_self_consumption_incomplete" in daily_energy.get("quality_flags", []):
             self_consumption_complete = False
-        if float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
+        if "pv_generation" in day_flows and float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
             self_consumption_complete = False
             flags.add("pv_self_consumption_incomplete")
-        for field, value in daily_energy.items():
-            if field == "quality_flags":
-                flags.update(value)
-            elif isinstance(value, (int, float)):
+        for flow, field in FLOW_FIELDS.items():
+            value = daily_energy.get(field)
+            if flow in day_flows and isinstance(value, (int, float)):
                 energy_totals[field] = energy_totals.get(field, 0.0) + float(value)
+        flags.update(daily_energy.get("quality_flags", []))
         for field, value in data.get("daily_financials", {}).get(key, {}).items():
             if field == "quality_flags":
                 flags.update(value)
