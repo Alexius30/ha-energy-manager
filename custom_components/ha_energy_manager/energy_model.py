@@ -624,7 +624,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "observed_flows": sorted(observed_flows),
         "observed_valuations": sorted(observed_valuations),
-        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data), "days_expected": expected_days, "coverage_ratio": round(count / expected_days, 6)} for flow, count in flow_day_counts.items()},
+        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data), "days_expected": expected_days, "coverage_ratio": round(count / expected_days, 9)} for flow, count in flow_day_counts.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
         if has_export_meter and "pv_self_consumption" in observed_flows and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
