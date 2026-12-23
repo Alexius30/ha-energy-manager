@@ -494,7 +494,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
       totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
       if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
-      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${selfIncomplete ? "Unvollständig" : typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td></tr>`;
+      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${selfIncomplete ? "Unvollständig" : typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td><td>${this._escape(qualityLabel)}</td></tr>`;
     }).join("");
     if (snapshot) {
       totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
@@ -536,7 +536,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         ${metric("Nettostromkosten", this._format(totals.net), "€")}
       </div>
       ${this._statisticsChartsMarkup()}
-      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th></tr></thead><tbody>${rows || '<tr><td colspan="10">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th><th>Datenqualität</th></tr></thead><tbody>${rows || '<tr><td colspan="11">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
       <p class="hint">Direkte Zählerintervalle werden als gemessen ausgewiesen. Hausverbrauch und Speicherflüsse aus Leistungssensoren sind zeitintegrierte Schätzungen. Tarifbewertungen zwischen zwei Zählerständen sind zeitgewichtet; vermiedene Kosten sind ein rechnerischer PV-Vorteil und keine Auszahlung.</p>
     </section>`;
   }
