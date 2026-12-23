@@ -24,7 +24,7 @@ class BillingManagerTests(unittest.TestCase):
             "daily_energy": {"2026-12-01": {
                 "grid_import_kwh": 2.0, "grid_export_kwh": 1.0,
                 "pv_generation_kwh": 3.0, "pv_self_consumption_kwh": 2.0,
-                "home_consumption_kwh": 4.0, "quality_flags": ["estimated"],
+                "home_consumption_kwh": 4.0, "observed_flows": ["grid_import", "grid_export", "pv_generation", "pv_self_consumption", "home_consumption"], "quality_flags": ["estimated"],
             }},
             "daily_financials": {"2026-12-01": {
                 "grid_import_cost_eur": 0.56, "feed_in_revenue_eur": 0.08,
