@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+import json
 from math import isfinite
 from typing import Any
 
@@ -152,8 +153,13 @@ def make_energy_interval(
         raise ValueError("Unbekannte Datenqualitätsstufe.")
     start_iso, end_iso = _iso(start), _iso(end)
     start_dt, end_dt = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
-    if end_dt <= start_dt:
-        raise ValueError("Intervallende muss nach Intervallbeginn liegen.")
+    if (start_dt.tzinfo is None) != (end_dt.tzinfo is None):
+        raise ValueError("Intervallbeginn und -ende müssen beide Zeitzonen besitzen oder beide ohne Zeitzone sein.")
+    try:
+        if end_dt <= start_dt:
+            raise ValueError("Intervallende muss nach Intervallbeginn liegen.")
+    except TypeError as err:
+        raise ValueError("Intervallbeginn und -ende verwenden inkompatible Zeitzonen.") from err
     amount = float(energy_kwh)
     if not isfinite(amount) or amount < 0:
         raise ValueError("Intervallenergie muss endlich und nicht negativ sein.")
@@ -211,8 +217,14 @@ def make_energy_valuation(
     if quality not in QUALITY_LEVELS:
         raise ValueError("Unbekannte Datenqualitätsstufe.")
     start_iso, end_iso = _iso(segment_start), _iso(segment_end)
-    if datetime.fromisoformat(end_iso) <= datetime.fromisoformat(start_iso):
-        raise ValueError("Bewertungsende muss nach Bewertungsbeginn liegen.")
+    start_dt, end_dt = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
+    if (start_dt.tzinfo is None) != (end_dt.tzinfo is None):
+        raise ValueError("Bewertungsbeginn und -ende müssen beide Zeitzonen besitzen oder beide ohne Zeitzone sein.")
+    try:
+        if end_dt <= start_dt:
+            raise ValueError("Bewertungsende muss nach Bewertungsbeginn liegen.")
+    except TypeError as err:
+        raise ValueError("Bewertungsbeginn und -ende verwenden inkompatible Zeitzonen.") from err
     kind = valuation_type or ("cost" if direction == "import" else "revenue")
     if kind not in {"cost", "revenue", "avoided_cost"}:
         raise ValueError("Ungültiger Bewertungstyp.")
@@ -457,6 +469,7 @@ def mark_daily_quality(data: dict[str, Any], day: date, flag: str) -> dict[str, 
 def append_energy_interval(
     data: dict[str, Any], interval: dict[str, Any],
     valuations: list[dict[str, Any]] | None = None,
+    history_provider: Any | None = None,
 ) -> dict[str, Any]:
     """Aggregate a raw interval, update daily rollups, and buffer its history."""
     candidate = ensure_energy_schema(data)
@@ -468,11 +481,13 @@ def append_energy_interval(
     already_exists = interval["id"] in processed or buffered or any(
         item.get("id") == interval["id"] for item in candidate["energy_intervals"]
     )
-    try:
-        from .history_provider import HomeAssistantStoreHistoryProvider
-    except ImportError:
-        from history_provider import HomeAssistantStoreHistoryProvider
-    repository = HomeAssistantStoreHistoryProvider()
+    repository = history_provider
+    if repository is None:
+        try:
+            from .history_provider import HomeAssistantStoreHistoryProvider
+        except ImportError:
+            from history_provider import HomeAssistantStoreHistoryProvider
+        repository = HomeAssistantStoreHistoryProvider()
     candidate = repository.append_records(candidate, deepcopy(interval), deepcopy(valuations or []))
     if already_exists:
         return candidate
@@ -483,14 +498,19 @@ def append_energy_interval(
     return candidate
 
 
-def flush_completed_intervals(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+def flush_completed_intervals(
+    data: dict[str, Any], now: datetime, history_provider: Any | None = None,
+) -> dict[str, Any]:
     """Freeze completed five-minute history buckets in the active provider."""
     candidate = ensure_energy_schema(data)
-    try:
-        from .history_provider import HomeAssistantStoreHistoryProvider
-    except ImportError:
-        from history_provider import HomeAssistantStoreHistoryProvider
-    return HomeAssistantStoreHistoryProvider().flush_completed(candidate, now)
+    repository = history_provider
+    if repository is None:
+        try:
+            from .history_provider import HomeAssistantStoreHistoryProvider
+        except ImportError:
+            from history_provider import HomeAssistantStoreHistoryProvider
+        repository = HomeAssistantStoreHistoryProvider()
+    return repository.flush_completed(candidate, now)
 
 
 def create_tariff_version(
@@ -499,9 +519,14 @@ def create_tariff_version(
 ) -> dict[str, Any]:
     """Freeze a tariff rule and price as a versioned historical object."""
     effective = _iso(effective_at)
-    identity = version_id or sha256(
-        (str(tariff.get("id")) + "|" + effective + "|" + str(tariff.get("price_eur_kwh"))).encode("utf-8")
-    ).hexdigest()
+    # Include the complete tariff rule in the identity. Price-only identities
+    # collide when a schedule/name/validity/source changes at the same effective
+    # timestamp while keeping the same price, which would break auditability.
+    identity_payload = json.dumps(
+        {"tariff": tariff, "effective_at": effective},
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    identity = version_id or sha256(identity_payload.encode("utf-8")).hexdigest()
     return {
         "tariff_version_id": identity, "tariff_id": str(tariff.get("id", "base")),
         "name": str(tariff.get("name", "Grundtarif")),
@@ -520,6 +545,30 @@ def create_tariff_version(
     }
 
 
+def pv_meter_intervals_aligned(
+    pv_bounds: list[tuple[datetime, datetime]],
+    expected_meter_count: int,
+    export_previous_time: str | None,
+    export_quality: str,
+) -> bool:
+    """Require every configured PV meter and export meter to cover one identical interval.
+
+    Partial plant readings must never be treated as total PV generation for
+    self-consumption or avoided-cost calculations.
+    """
+    if expected_meter_count <= 0 or len(pv_bounds) != expected_meter_count:
+        return False
+    if export_quality != "normal" or not export_previous_time:
+        return False
+    first = pv_bounds[0]
+    if any(bounds != first for bounds in pv_bounds):
+        return False
+    try:
+        return datetime.fromisoformat(export_previous_time) == first[0]
+    except (TypeError, ValueError):
+        return False
+
+
 def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> dict[str, Any]:
     """Aggregate canonical energy and financial records for an inclusive date range."""
     start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
@@ -532,6 +581,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     observed_valuations: set[str] = set()
     flow_day_counts: dict[str, int] = {}
     days_with_data: set[str] = set()
+    expected_days = (end - start).days + 1
     self_consumption_complete = True
     has_export_meter = any(item.get("role") == "grid_export" for item in data.get("energy_sources", []))
     cursor = start
@@ -573,7 +623,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
     export_energy = energy_totals.get("grid_export_kwh", 0.0)
     for flow, count in flow_day_counts.items():
-        if days_with_data and count < len(days_with_data):
+        if count < expected_days:
             flags.add("flow_coverage_incomplete:" + flow)
     if not self_consumption_complete:
         energy_totals.pop("pv_self_consumption_kwh", None)
@@ -582,7 +632,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "observed_flows": sorted(observed_flows),
         "observed_valuations": sorted(observed_valuations),
-        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data)} for flow, count in flow_day_counts.items()},
+        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data), "days_expected": expected_days, "coverage_ratio": round(count / expected_days, 9)} for flow, count in flow_day_counts.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
         if has_export_meter and "pv_self_consumption" in observed_flows and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
@@ -836,7 +886,7 @@ def sync_tariff_versions(
             old["effective_to"] = effective
     for key, version in desired.items():
         old = active.get(key)
-        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source")
+        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source", "source_entity_id", "is_base")
         if old is None or any(old.get(field) != version.get(field) for field in comparable):
             candidate["tariff_versions"].append(version)
     return candidate

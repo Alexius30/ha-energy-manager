@@ -12,7 +12,7 @@ from energy_model import (
     append_energy_interval, append_meter_interval, ensure_energy_schema,
     make_energy_interval, make_energy_source, make_energy_valuation, integrate_power_interval, make_energy_consumer, make_energy_allocation, mark_daily_quality, flush_completed_intervals,
     migrate_legacy_energy_data, summarize_period, sync_energy_sources,
-    sync_tariff_versions, ensure_closed_period_snapshots,
+    sync_tariff_versions, ensure_closed_period_snapshots, create_tariff_version, pv_meter_intervals_aligned,
 )
 from history_provider import HomeAssistantStoreHistoryProvider
 
@@ -95,6 +95,21 @@ class EnergyModelTests(unittest.TestCase):
         self.assertAlmostEqual(report["financial_eur"]["grid_import_cost_eur"], 0.28)
         self.assertIn("estimated", report["quality_flags"])
 
+    def test_report_coverage_uses_all_calendar_days_in_requested_range(self):
+        data = ensure_energy_schema({})
+        data["daily_energy"]["2026-12-22"] = {
+            "grid_import_kwh": 1.0,
+            "observed_flows": ["grid_import"],
+            "quality_flags": [],
+        }
+        report = summarize_period(data, "2026-12-22", "2026-12-24")
+        coverage = report["flow_coverage"]["grid_import"]
+        self.assertEqual(coverage["days_with_data"], 1)
+        self.assertEqual(coverage["days_with_any_data"], 1)
+        self.assertEqual(coverage["days_expected"], 3)
+        self.assertAlmostEqual(coverage["coverage_ratio"], 1 / 3)
+        self.assertIn("flow_coverage_incomplete:grid_import", report["quality_flags"])
+
     def test_legacy_migration_preserves_totals_without_double_count(self):
         legacy = {
             "daily_totals": {"2026-12-22": {"pv_production_kwh": 4.0, "grid_import_kwh": 1.0, "grid_export_kwh": 2.0, "quality_flags": []}},
@@ -131,6 +146,48 @@ class EnergyModelTests(unittest.TestCase):
         data = append_energy_interval(data, interval)
         self.assertAlmostEqual(data["daily_energy"]["2026-12-22"]["home_consumption_kwh"], 0.1)
         self.assertEqual(len(data["energy_intervals"]), 1)
+
+    def test_accounting_accepts_an_injected_history_backend(self):
+        class ExternalHistoryBackend:
+            def __init__(self):
+                self.appended = []
+                self.flushed = False
+            def append_records(self, data, interval, valuations):
+                self.appended.append((interval, valuations))
+                return data
+            def flush_completed(self, data, now):
+                self.flushed = True
+                data["external_history_backend_used"] = True
+                return data
+            def query_intervals(self, data, start, end, source_ids=None):
+                return []
+
+        backend = ExternalHistoryBackend()
+        interval = make_energy_interval(
+            "grid:import", "house:grid", "grid_import",
+            datetime(2026, 12, 22, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 22, 10, 5, tzinfo=timezone.utc), 0.25,
+        )
+        data = append_energy_interval({}, interval, history_provider=backend)
+        self.assertEqual(len(backend.appended), 1)
+        self.assertEqual(data["daily_energy"]["2026-12-22"]["grid_import_kwh"], 0.25)
+        data = flush_completed_intervals(data, datetime(2026, 12, 22, 10, 10, tzinfo=timezone.utc), backend)
+        self.assertTrue(backend.flushed)
+        self.assertTrue(data["external_history_backend_used"])
+
+    def test_history_provider_queries_valuations_by_time_and_type(self):
+        data = ensure_energy_schema({})
+        valuation = make_energy_valuation(
+            "interval-1", self.start, self.end, "import", 1.0, 0.25,
+            valuation_type="cost",
+        )
+        data["energy_valuations"].append(valuation)
+        provider = HomeAssistantStoreHistoryProvider()
+        start = self.start + timedelta(minutes=2)
+        end = self.end + timedelta(minutes=2)
+        self.assertEqual(provider.query_valuations(data, start, end), [valuation])
+        self.assertEqual(provider.query_valuations(data, start, end, {"revenue"}), [])
+        self.assertEqual(provider.query_valuations(data, self.end, end), [])
 
     def test_history_provider_queries_overlapping_intervals(self):
         data = ensure_energy_schema({})
@@ -265,6 +322,55 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(sum(1 for item in versions if item["enabled"]), 1)
         retired = next(item for item in versions if not item["enabled"])
         self.assertEqual(retired["valid_to"], second.isoformat())
+
+    def test_pv_self_consumption_requires_every_meter_on_same_interval(self):
+        first = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+        end = first + timedelta(minutes=5)
+        bounds = [(first, end), (first, end)]
+        self.assertTrue(pv_meter_intervals_aligned(bounds, 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned(bounds[:1], 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned([(first, end), (first + timedelta(minutes=1), end)], 2, first.isoformat(), "normal"))
+        self.assertFalse(pv_meter_intervals_aligned(bounds, 2, first.isoformat(), "invalid"))
+
+    def test_interval_rejects_mixed_timezone_awareness(self):
+        start = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 22, 11)
+        with self.assertRaises(ValueError):
+            make_energy_interval("grid:import", "house:grid", "grid_import", start, end, 1.0)
+
+    def test_valuation_rejects_mixed_timezone_awareness(self):
+        start = datetime(2026, 12, 22, 10, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 22, 11)
+        with self.assertRaises(ValueError):
+            make_energy_valuation("interval-1", start, end, "import", 1.0, 0.2)
+
+    def test_tariff_price_entity_change_creates_new_version(self):
+        first = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        second = first + timedelta(hours=1)
+        original = {
+            "source": "ha_entity", "price_entity": "sensor.price_old",
+            "import_price": 0.2, "feedin_price": 0.08, "tariff_profiles": [],
+        }
+        changed = dict(original, price_entity="sensor.price_new")
+        data = sync_tariff_versions({}, original, first, live_import_price=0.2)
+        data = sync_tariff_versions(data, changed, second, live_import_price=0.2)
+        versions = [item for item in data["tariff_versions"] if item["tariff_id"] == "base_import"]
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0]["effective_to"], second.isoformat())
+        self.assertEqual(versions[1]["source_entity_id"], "sensor.price_new")
+        self.assertIsNone(versions[1]["effective_to"])
+
+    def test_tariff_version_identity_changes_when_rule_changes_same_price_and_time(self):
+        effective = datetime(2026, 12, 23, 0, 0, tzinfo=timezone.utc)
+        base = {
+            "id": "night", "name": "Nacht", "direction": "import",
+            "price_eur_kwh": 0.2, "start_time": "22:00", "end_time": "06:00",
+            "weekdays": list(range(5)), "enabled": True,
+        }
+        changed_rule = dict(base, start_time="23:00")
+        first = create_tariff_version(base, effective)
+        second = create_tariff_version(changed_rule, effective)
+        self.assertNotEqual(first["tariff_version_id"], second["tariff_version_id"])
 
     def test_tariff_versions_are_immutable_and_idempotent(self):
         data = ensure_energy_schema({})
