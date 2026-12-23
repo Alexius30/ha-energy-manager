@@ -117,11 +117,23 @@ class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
         finance = self.coordinator.stored_data.get("daily_financials", {}).get(day, {})
         energy = self.coordinator.stored_data.get("daily_energy", {}).get(day, {})
         legacy = self.coordinator.stored_data.get("daily_costs", {}).get(day, {})
+        observed = set(finance.get("observed_valuations", []))
         if self.key == "effective_price_eur_kwh":
             amount = float(finance.get("grid_import_cost_eur", legacy.get("grid_import_cost_eur", 0)))
             quantity = float(energy.get("grid_import_kwh", legacy.get("grid_import_kwh", 0)))
+            if observed and "cost" not in observed:
+                return None
             return round(amount / quantity, 6) if quantity > 0 else None
         if not finance and not legacy:
+            return None
+        valuation_type = {
+            "grid_import_cost_eur": "cost",
+            "feed_in_revenue_eur": "revenue",
+            "avoided_grid_cost_eur": "avoided_cost",
+        }.get(self.key)
+        if valuation_type and observed and valuation_type not in observed:
+            return None
+        if self.key == "net_energy_cost_eur" and observed and not observed.intersection({"cost", "revenue"}):
             return None
         return round(float(finance.get(self.key, legacy.get(self.key, 0))), 6)
 
