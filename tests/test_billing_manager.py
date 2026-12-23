@@ -29,6 +29,7 @@ class BillingManagerTests(unittest.TestCase):
             "daily_financials": {"2026-12-01": {
                 "grid_import_cost_eur": 0.56, "feed_in_revenue_eur": 0.08,
                 "avoided_grid_cost_eur": 0.56, "net_energy_cost_eur": 0.48,
+                "observed_valuations": ["cost", "revenue", "avoided_cost"],
                 "quality_flags": ["estimated"],
             }},
             "energy_sources": [{"role": "grid_export", "enabled": True}],
