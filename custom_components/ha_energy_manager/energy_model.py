@@ -254,6 +254,15 @@ def ensure_energy_schema(data: dict[str, Any]) -> dict[str, Any]:
     for key in ("energy_sources", "energy_assets", "energy_consumers", "energy_allocations", "energy_intervals", "energy_valuations", "tariff_versions"):
         if any(not isinstance(item, dict) for item in candidate[key]):
             raise ValueError(f"Datensätze in '{key}' müssen Objekte sein.")
+    for row in candidate["daily_energy"].values():
+        if isinstance(row, dict):
+            row.setdefault("observed_flows", [])
+            row.setdefault("quality_flags", [])
+            row.setdefault("pv_self_consumption_kwh", None)
+    for row in candidate["daily_financials"].values():
+        if isinstance(row, dict):
+            row.setdefault("observed_valuations", [])
+            row.setdefault("quality_flags", [])
     return candidate
 
 
