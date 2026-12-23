@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, mark_daily_flow_observed, flush_completed_intervals
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, mark_daily_flow_observed, flush_completed_intervals, pv_meter_intervals_aligned
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -281,14 +281,12 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             # The PV self-consumption energy is generation minus export. Only
             # create an avoided-cost valuation when the cumulative intervals align.
             if pv_deltas and export_source:
-                aligned = (
-                    export_delta is not None
-                    and export_quality == "normal"
-                    and bool(export_previous.get("timestamp"))
-                    and bool(pv_bounds)
-                    and all(item == pv_bounds[0] for item in pv_bounds)
-                    and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]
-                )
+                aligned = pv_meter_intervals_aligned(
+                    pv_bounds,
+                    len(self.entities.get(CONF_PV_ENERGY_ENTITIES, [])),
+                    export_previous.get("timestamp"),
+                    export_quality,
+                ) and export_delta is not None
                 if aligned:
                     self_consumed = max(0.0, sum(pv_deltas) - export_delta)
                     candidate = append_meter_interval(
@@ -338,11 +336,11 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 battery_signed = float(battery["value"])
                 if self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
                     battery_signed = -battery_signed
-                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_charge")
-                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_discharge")
-                if battery_signed >= 0:
+                if battery_signed > 0:
+                    nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_discharge")
                     append_power_sample("battery:discharge", "house:battery", "battery_discharge", battery_signed)
-                else:
+                elif battery_signed < 0:
+                    nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_charge")
                     append_power_sample("battery:charge", "house:battery", "battery_charge", -battery_signed)
             candidate = nonlocal_candidate[0]
 
