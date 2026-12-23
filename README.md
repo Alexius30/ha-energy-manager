@@ -2,7 +2,7 @@
 
 A custom Home Assistant energy-management integration with its own sidebar panel, in-panel PV and sensor configuration, local daily energy records, tariff history storage, and later automation capabilities.
 
- > **Version 0.9.6b1 — Beta: unified energy data model, immutable tariff valuations and financial reporting.** This prerelease introduces a unified, versioned energy and financial data model for PV, grid import/export, household consumption and battery flows. Please validate the calculations in a live Home Assistant instance before relying on them for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
+ > **Version 0.9.6b2 — Beta: hardened energy accounting and pluggable history storage.** This beta hardens tariff versioning, timezone validation, report coverage and history performance on top of the unified, versioned energy and financial model. The history-provider boundary is now injectable and supports immutable valuation queries, preparing for a future InfluxDB adapter. Please validate the calculations in a live Home Assistant instance before relying on them for billing. Automated CI and live HA testing status should be checked in GitHub Actions.
 
 ## Marketplace versioning and releases
 
@@ -65,10 +65,10 @@ The Home Assistant native searchable entity picker filters by these exact units;
 
 ## Historical data and InfluxDB
 
-Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.9.5b2.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
+Before each integration-version upgrade, the integration stores a separate snapshot of the existing configuration, daily totals, tariffs, feed-in records and invoices. Ordinary restarts do not overwrite that snapshot. The history view combines locally stored daily aggregates with Home Assistant Recorder statistics. Energy sensors need valid long-term statistics; power charts use short-term or long-term statistics as appropriate. **InfluxDB is deliberately not connected in version 0.9.6b2.** The planned target is InfluxDB 1.x on the same Home Assistant host; this will be implemented separately after the basic integration has been tested.
 
 ## Safety and scope
 
-Version 0.9.5b2 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
+Version 0.9.6b2 is read-only with respect to the source sensors and devices. It does not control chargers, relays, inverters, batteries or other equipment. It does not depend on evcc.
 
 See [docs/ENERGY_DATA_MODEL.md](docs/ENERGY_DATA_MODEL.md) for the canonical schema and accounting rules, [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Actions](https://github.com/Alexius30/ha-energy-manager/actions) for automated checks.
