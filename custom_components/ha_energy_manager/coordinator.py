@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, flush_completed_intervals
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, mark_daily_flow_observed, flush_completed_intervals
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
