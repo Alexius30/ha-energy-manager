@@ -54,6 +54,19 @@ def validate_tariff_profile(profile: object) -> dict[str, Any]:
         if str(err) == "Tarifende liegt vor Tarifbeginn.":
             raise
         raise ValueError("Tarifgültigkeit muss ISO-Datum YYYY-MM-DD sein.") from None
+    effective_at = profile.get("effective_at")
+    effective_to = profile.get("effective_to")
+    try:
+        effective_start = datetime.fromisoformat(effective_at) if effective_at else None
+        effective_end = datetime.fromisoformat(effective_to) if effective_to else None
+        if effective_start and effective_end and effective_end <= effective_start:
+            raise ValueError("Tarifversion endet vor ihrem Beginn.")
+    except (TypeError, ValueError) as err:
+        if str(err) == "Tarifversion endet vor ihrem Beginn.":
+            raise
+        raise ValueError("Tarifversion effective_at/effective_to müssen ISO-Zeitstempel sein.") from None
+    if effective_start and effective_end and ((effective_start.tzinfo is None) != (effective_end.tzinfo is None)):
+        raise ValueError("Tarifversion effective_at/effective_to müssen dieselbe Zeitzonenart verwenden.")
     return {
         "id": str(profile.get("id") or ""),
         "name": name, "direction": direction, "price_eur_kwh": round(price, 6),
@@ -73,10 +86,13 @@ def profile_matches(profile: dict[str, Any], moment: datetime, direction: str) -
         return False
     effective_at = profile.get("effective_at")
     effective_to = profile.get("effective_to")
-    if effective_at and moment < datetime.fromisoformat(effective_at):
-        return False
-    if effective_to and moment >= datetime.fromisoformat(effective_to):
-        return False
+    try:
+        if effective_at and moment < datetime.fromisoformat(effective_at):
+            return False
+        if effective_to and moment >= datetime.fromisoformat(effective_to):
+            return False
+    except TypeError as err:
+        raise ValueError("Tarifzeitstempel und Abfragezeitpunkt verwenden inkompatible Zeitzonen.") from err
     current = moment.strftime("%H:%M")
     start = profile.get("start_time", "00:00")
     end = profile.get("end_time", "23:59")
@@ -124,8 +140,13 @@ def calculate_interval_cost(
     The result is estimated whenever the interval spans more than one sample
     point; tariff-boundary allocation cannot be exact without interval meters.
     """
-    if end <= start:
-        raise ValueError("Endzeit muss nach Startzeit liegen.")
+    if (start.tzinfo is None) != (end.tzinfo is None):
+        raise ValueError("Start und Ende müssen beide Zeitzonen besitzen oder beide ohne Zeitzone sein.")
+    try:
+        if end <= start:
+            raise ValueError("Endzeit muss nach Startzeit liegen.")
+    except TypeError as err:
+        raise ValueError("Start und Ende verwenden inkompatible Zeitzonen.") from err
     if not isfinite(energy_kwh) or energy_kwh < 0:
         raise ValueError("Energie muss ein endlicher, nicht negativer kWh-Wert sein.")
     if direction not in {"import", "feed_in"}:
