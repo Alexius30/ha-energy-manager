@@ -503,11 +503,14 @@ def flush_completed_intervals(
 ) -> dict[str, Any]:
     """Freeze completed five-minute history buckets in the active provider."""
     candidate = ensure_energy_schema(data)
-    try:
-        from .history_provider import HomeAssistantStoreHistoryProvider
-    except ImportError:
-        from history_provider import HomeAssistantStoreHistoryProvider
-    return HomeAssistantStoreHistoryProvider().flush_completed(candidate, now)
+    repository = history_provider
+    if repository is None:
+        try:
+            from .history_provider import HomeAssistantStoreHistoryProvider
+        except ImportError:
+            from history_provider import HomeAssistantStoreHistoryProvider
+        repository = HomeAssistantStoreHistoryProvider()
+    return repository.flush_completed(candidate, now)
 
 
 def create_tariff_version(
