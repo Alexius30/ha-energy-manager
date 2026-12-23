@@ -469,6 +469,7 @@ def mark_daily_quality(data: dict[str, Any], day: date, flag: str) -> dict[str, 
 def append_energy_interval(
     data: dict[str, Any], interval: dict[str, Any],
     valuations: list[dict[str, Any]] | None = None,
+    history_provider: Any | None = None,
 ) -> dict[str, Any]:
     """Aggregate a raw interval, update daily rollups, and buffer its history."""
     candidate = ensure_energy_schema(data)
@@ -480,11 +481,13 @@ def append_energy_interval(
     already_exists = interval["id"] in processed or buffered or any(
         item.get("id") == interval["id"] for item in candidate["energy_intervals"]
     )
-    try:
-        from .history_provider import HomeAssistantStoreHistoryProvider
-    except ImportError:
-        from history_provider import HomeAssistantStoreHistoryProvider
-    repository = HomeAssistantStoreHistoryProvider()
+    repository = history_provider
+    if repository is None:
+        try:
+            from .history_provider import HomeAssistantStoreHistoryProvider
+        except ImportError:
+            from history_provider import HomeAssistantStoreHistoryProvider
+        repository = HomeAssistantStoreHistoryProvider()
     candidate = repository.append_records(candidate, deepcopy(interval), deepcopy(valuations or []))
     if already_exists:
         return candidate
@@ -495,7 +498,9 @@ def append_energy_interval(
     return candidate
 
 
-def flush_completed_intervals(data: dict[str, Any], now: datetime) -> dict[str, Any]:
+def flush_completed_intervals(
+    data: dict[str, Any], now: datetime, history_provider: Any | None = None,
+) -> dict[str, Any]:
     """Freeze completed five-minute history buckets in the active provider."""
     candidate = ensure_energy_schema(data)
     try:
