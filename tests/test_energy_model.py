@@ -140,7 +140,8 @@ class EnergyModelTests(unittest.TestCase):
         repository = HomeAssistantStoreHistoryProvider()
         found = repository.query_intervals(data, self.start + timedelta(minutes=2), self.start + timedelta(minutes=4))
         self.assertEqual(len(found), 1)
-        self.assertEqual(found[0]["id"], interval["id"])
+        self.assertEqual(found[0]["source_id"], interval["source_id"])
+        self.assertAlmostEqual(found[0]["energy_kwh"], interval["energy_kwh"])
 
     def test_meter_valuation_uses_old_and_new_tariff_versions_inside_one_interval(self):
         data = ensure_energy_schema({})
