@@ -331,7 +331,7 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
             "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
             "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
             "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
-            "pv_self_consumption_kwh": None, "quality_flags": [],
+            "pv_self_consumption_kwh": None, "observed_flows": [], "quality_flags": [],
         })
         field = f"{interval['flow_type']}_kwh"
         if field in row:
