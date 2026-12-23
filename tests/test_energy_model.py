@@ -209,6 +209,21 @@ class EnergyModelTests(unittest.TestCase):
         data = sync_energy_sources(data, changed, self.end)
         self.assertEqual(data["daily_energy"]["2026-12-22"]["pv_self_consumption_kwh"], historical)
 
+    def test_legacy_price_history_migrates_to_effective_dated_versions(self):
+        legacy = {"price_history": [{
+            "id": "night-old", "tariff_id": "night", "name": "Nacht",
+            "direction": "import", "price_eur_kwh": 0.21,
+            "recorded_at": "2026-11-01T00:00:00+00:00",
+            "valid_to": "2026-12-01T00:00:00+00:00",
+            "start_time": "22:00", "end_time": "06:00",
+            "weekdays": list(range(7)), "enabled": True,
+        }]}
+        migrated = migrate_legacy_energy_data(legacy)
+        version = next(item for item in migrated["tariff_versions"] if item["tariff_version_id"] == "legacy:night-old")
+        self.assertEqual(version["effective_at"], "2026-11-01T00:00:00+00:00")
+        self.assertEqual(version["effective_to"], "2026-12-01T00:00:00+00:00")
+        self.assertEqual(version["price_eur_kwh"], 0.21)
+
     def test_live_price_sensor_value_survives_restart_without_a_reading(self):
         first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
         config = {"source": "ha_entity", "price_entity": "sensor.energy_price", "import_price": 0.2, "feedin_price": 0.08, "tariff_profiles": []}
