@@ -526,6 +526,30 @@ def create_tariff_version(
     }
 
 
+def pv_meter_intervals_aligned(
+    pv_bounds: list[tuple[datetime, datetime]],
+    expected_meter_count: int,
+    export_previous_time: str | None,
+    export_quality: str,
+) -> bool:
+    """Require every configured PV meter and export meter to cover one identical interval.
+
+    Partial plant readings must never be treated as total PV generation for
+    self-consumption or avoided-cost calculations.
+    """
+    if expected_meter_count <= 0 or len(pv_bounds) != expected_meter_count:
+        return False
+    if export_quality != "normal" or not export_previous_time:
+        return False
+    first = pv_bounds[0]
+    if any(bounds != first for bounds in pv_bounds):
+        return False
+    try:
+        return datetime.fromisoformat(export_previous_time) == first[0]
+    except (TypeError, ValueError):
+        return False
+
+
 def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> dict[str, Any]:
     """Aggregate canonical energy and financial records for an inclusive date range."""
     start, end = date.fromisoformat(start_date), date.fromisoformat(end_date)
