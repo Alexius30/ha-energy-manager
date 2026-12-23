@@ -14,7 +14,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION
 from .coordinator import EnergyDataCoordinator
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
@@ -23,7 +23,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.6b1"
+PANEL_VERSION = "0.9.7b1"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -184,7 +184,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass)):
+        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 

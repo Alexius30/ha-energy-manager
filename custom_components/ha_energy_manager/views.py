@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
+from .tariff_forecast import build_tariff_forecast
 from .billing_manager import calculate_period_cost, create_invoice_record
 from .energy_model import summarize_period, sync_energy_sources, sync_tariff_versions
 
@@ -259,6 +260,38 @@ class EnergyConfigView(HomeAssistantView):
             })
             await coordinator.async_request_refresh()
         return self.json({"saved": True, "config": config})
+
+
+class EnergyTariffForecastView(HomeAssistantView):
+    """Expose the same tariff rules as billing, without writing any data."""
+    url = "/api/ha_energy_manager/tariff_forecast"
+    name = "api:ha_energy_manager:tariff_forecast"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        price = entry["stored_data"].get("app_config", {}).get("price", {})
+        live_price = None
+        if price.get("source") == "ha_entity" and price.get("price_entity"):
+            state = self.hass.states.get(price["price_entity"])
+            if state and state.attributes.get("unit_of_measurement") == "€/kWh":
+                try:
+                    live_price = float(state.state)
+                except (TypeError, ValueError):
+                    pass
+        try:
+            result = await self.hass.async_add_executor_job(
+                build_tariff_forecast, price, datetime.now(timezone.utc),
+                self.hass.config.time_zone, live_price,
+            )
+        except (ValueError, KeyError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        return self.json(result)
 
 
 class EnergyPriceHistoryView(HomeAssistantView):

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.7b1 — 2026-12-23 (Beta)
+
+- Unified theme-aware navigation and responsive design system for overview, energy analysis, tariffs, costs and settings.
+- Separate settings sections with draft editing, exact sensor-unit filtering, live readings and Excel export.
+- Add read-only 48-hour tariff API using existing tariff resolution, DST-safe interval timestamps and unknown future sensor prices. Reusable timeline supports future independent planning tracks.
+- Lazy history loading, filtered tariff history, invoice comparison via existing API and targeted live updates.
+- No changes to accounting, storage schema or device control. Browser smoke test uses simulated HA inputs; live HA verification remains required.
+
 ## 0.9.6b2 — 2026-12-23 (Beta)
 
 ### Hardened energy accounting and tariff history
