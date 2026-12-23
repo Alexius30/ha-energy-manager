@@ -180,6 +180,14 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 canonical_baselines[import_baseline_key] = {"value": import_current, "timestamp": timestamp.isoformat()}
             if export_current is not None and export_quality != "invalid" and export_baseline_key:
                 canonical_baselines[export_baseline_key] = {"value": export_current, "timestamp": timestamp.isoformat()}
+            if import_quality == "baseline":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_initial_baseline")
+            elif import_quality == "invalid" and import_entity:
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_meter_unavailable")
+            if export_quality == "baseline":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_initial_baseline")
+            elif export_quality == "invalid" and export_entity:
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_meter_unavailable")
             if import_quality == "reset_detected":
                 candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_meter_reset")
             if export_quality == "reset_detected":
