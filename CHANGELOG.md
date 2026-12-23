@@ -22,6 +22,7 @@
 
 ### Accuracy
 - Direct cumulative meter deltas are marked measured; time-weighted tariff allocation and power-integrated flows are explicitly estimated.
+- Daily reports distinguish observed zero readings from unavailable sources and omit unobserved flows rather than presenting them as zero.
 - PV self-consumption is shown only when the PV/export meter intervals align; otherwise the report marks the value incomplete.
 - Completed months and years are snapshotted once. Later tariff edits do not rewrite previous valuations.
 
