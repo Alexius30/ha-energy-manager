@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+import json
 from math import isfinite
 from typing import Any
 
@@ -499,9 +500,14 @@ def create_tariff_version(
 ) -> dict[str, Any]:
     """Freeze a tariff rule and price as a versioned historical object."""
     effective = _iso(effective_at)
-    identity = version_id or sha256(
-        (str(tariff.get("id")) + "|" + effective + "|" + str(tariff.get("price_eur_kwh"))).encode("utf-8")
-    ).hexdigest()
+    # Include the complete tariff rule in the identity. Price-only identities
+    # collide when a schedule/name/validity/source changes at the same effective
+    # timestamp while keeping the same price, which would break auditability.
+    identity_payload = json.dumps(
+        {"tariff": tariff, "effective_at": effective},
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    identity = version_id or sha256(identity_payload.encode("utf-8")).hexdigest()
     return {
         "tariff_version_id": identity, "tariff_id": str(tariff.get("id", "base")),
         "name": str(tariff.get("name", "Grundtarif")),
