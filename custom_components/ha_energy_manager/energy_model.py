@@ -352,7 +352,7 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
     end = datetime.fromisoformat(interval["end"])
     total_seconds = (end - start).total_seconds()
     daily_quality = interval["quality"]
-    if total_seconds > 300 or start.date() != end.date():
+    if (total_seconds > 300 or start.date() != end.date()) and daily_quality == "measured":
         daily_quality = "estimated"
     cursor = start
     while cursor < end:
@@ -388,7 +388,7 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
     if seconds <= 0:
         return
     daily_quality = valuation.get("quality", "estimated")
-    if seconds > 300 or start.date() != end.date():
+    if (seconds > 300 or start.date() != end.date()) and daily_quality == "measured":
         daily_quality = "estimated"
     field = {
         "cost": "grid_import_cost_eur",
