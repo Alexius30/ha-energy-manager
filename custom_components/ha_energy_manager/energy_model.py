@@ -507,6 +507,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     flow_day_counts: dict[str, int] = {}
     days_with_data: set[str] = set()
     self_consumption_complete = True
+    has_export_meter = any(item.get("role") == "grid_export" for item in data.get("energy_sources", []))
     cursor = start
     while cursor <= end:
         key = cursor.isoformat()
@@ -517,9 +518,9 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         for flow in day_flows:
             observed_flows.add(flow)
             flow_day_counts[flow] = flow_day_counts.get(flow, 0) + 1
-        if "pv_self_consumption_incomplete" in daily_energy.get("quality_flags", []):
+        if has_export_meter and "pv_self_consumption_incomplete" in daily_energy.get("quality_flags", []):
             self_consumption_complete = False
-        if "pv_generation" in day_flows and float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
+        if has_export_meter and "pv_generation" in day_flows and float(daily_energy.get("pv_generation_kwh", 0) or 0) > 0 and not isinstance(daily_energy.get("pv_self_consumption_kwh"), (int, float)):
             self_consumption_complete = False
             flags.add("pv_self_consumption_incomplete")
         for flow, field in FLOW_FIELDS.items():
@@ -545,10 +546,6 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     pv_self = energy_totals.get("pv_self_consumption_kwh", 0.0)
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
     export_energy = energy_totals.get("grid_export_kwh", 0.0)
-    has_export_meter = any(
-        item.get("role") == "grid_export"
-        for item in data.get("energy_sources", [])
-    )
     for flow, count in flow_day_counts.items():
         if days_with_data and count < len(days_with_data):
             flags.add("flow_coverage_incomplete:" + flow)
