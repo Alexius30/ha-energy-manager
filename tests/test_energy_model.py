@@ -147,6 +147,34 @@ class EnergyModelTests(unittest.TestCase):
         self.assertAlmostEqual(data["daily_energy"]["2026-12-22"]["home_consumption_kwh"], 0.1)
         self.assertEqual(len(data["energy_intervals"]), 1)
 
+    def test_accounting_accepts_an_injected_history_backend(self):
+        class ExternalHistoryBackend:
+            def __init__(self):
+                self.appended = []
+                self.flushed = False
+            def append_records(self, data, interval, valuations):
+                self.appended.append((interval, valuations))
+                return data
+            def flush_completed(self, data, now):
+                self.flushed = True
+                data["external_history_backend_used"] = True
+                return data
+            def query_intervals(self, data, start, end, source_ids=None):
+                return []
+
+        backend = ExternalHistoryBackend()
+        interval = make_energy_interval(
+            "grid:import", "house:grid", "grid_import",
+            datetime(2026, 12, 22, 10, tzinfo=timezone.utc),
+            datetime(2026, 12, 22, 10, 5, tzinfo=timezone.utc), 0.25,
+        )
+        data = append_energy_interval({}, interval, history_provider=backend)
+        self.assertEqual(len(backend.appended), 1)
+        self.assertEqual(data["daily_energy"]["2026-12-22"]["grid_import_kwh"], 0.25)
+        data = flush_completed_intervals(data, datetime(2026, 12, 22, 10, 10, tzinfo=timezone.utc), backend)
+        self.assertTrue(backend.flushed)
+        self.assertTrue(data["external_history_backend_used"])
+
     def test_history_provider_queries_overlapping_intervals(self):
         data = ensure_energy_schema({})
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
