@@ -563,14 +563,17 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
             "pv_generation_kwh": 0.0, "grid_import_kwh": 0.0,
             "grid_export_kwh": 0.0, "home_consumption_kwh": 0.0,
             "battery_charge_kwh": 0.0, "battery_discharge_kwh": 0.0,
-            "pv_self_consumption_kwh": 0.0, "quality_flags": [],
+            "pv_self_consumption_kwh": None, "observed_flows": [], "quality_flags": [],
         })
-        for source, target in (
-            ("pv_production_kwh", "pv_generation_kwh"),
-            ("grid_import_kwh", "grid_import_kwh"),
-            ("grid_export_kwh", "grid_export_kwh"),
+        for source, target, flow in (
+            ("pv_production_kwh", "pv_generation_kwh", "pv_generation"),
+            ("grid_import_kwh", "grid_import_kwh", "grid_import"),
+            ("grid_export_kwh", "grid_export_kwh", "grid_export"),
         ):
-            row[target] = float(old.get(source, row.get(target, 0.0)))
+            if source in old:
+                row[target] = float(old[source])
+                if flow not in row["observed_flows"]:
+                    row["observed_flows"].append(flow)
         row["quality_flags"] = sorted(set(row.get("quality_flags", [])) | set(old.get("quality_flags", [])))
     for day, old in candidate.get("daily_costs", {}).items():
         row = candidate["daily_financials"].setdefault(day, {
