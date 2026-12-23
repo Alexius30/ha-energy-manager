@@ -209,6 +209,17 @@ class EnergyModelTests(unittest.TestCase):
         data = sync_energy_sources(data, changed, self.end)
         self.assertEqual(data["daily_energy"]["2026-12-22"]["pv_self_consumption_kwh"], historical)
 
+    def test_live_price_sensor_value_survives_restart_without_a_reading(self):
+        first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        config = {"source": "ha_entity", "price_entity": "sensor.energy_price", "import_price": 0.2, "feedin_price": 0.08, "tariff_profiles": []}
+        data = sync_tariff_versions({}, config, first, live_import_price=0.34)
+        count = len(data["tariff_versions"])
+        data = sync_tariff_versions(data, config, first + timedelta(minutes=5))
+        self.assertEqual(len(data["tariff_versions"]), count)
+        active = next(item for item in data["tariff_versions"] if item["tariff_id"] == "base_import" and item["effective_to"] is None)
+        self.assertEqual(active["price_eur_kwh"], 0.34)
+        self.assertEqual(active["source_entity_id"], "sensor.energy_price")
+
     def test_source_assignment_changes_create_a_new_version(self):
         first = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
         second = first + timedelta(days=1)
