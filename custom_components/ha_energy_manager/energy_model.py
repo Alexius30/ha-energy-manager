@@ -387,6 +387,9 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
     seconds = (end - start).total_seconds()
     if seconds <= 0:
         return
+    daily_quality = valuation.get("quality", "estimated")
+    if seconds > 300 or start.date() != end.date():
+        daily_quality = "estimated"
     field = {
         "cost": "grid_import_cost_eur",
         "revenue": "feed_in_revenue_eur",
@@ -407,8 +410,8 @@ def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> No
         row[field] = round(float(row.get(field, 0)) + float(valuation["amount_eur"]) * fraction, 9)
         if valuation["valuation_type"] not in row["observed_valuations"]:
             row["observed_valuations"].append(valuation["valuation_type"])
-        if valuation.get("quality") != "measured" and valuation.get("quality") not in row["quality_flags"]:
-            row["quality_flags"].append(valuation["quality"])
+        if daily_quality != "measured" and daily_quality not in row["quality_flags"]:
+            row["quality_flags"].append(daily_quality)
         row["net_energy_cost_eur"] = round(
             float(row.get("grid_import_cost_eur", 0)) - float(row.get("feed_in_revenue_eur", 0)), 9
         )
