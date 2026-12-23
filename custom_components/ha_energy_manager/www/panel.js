@@ -207,12 +207,14 @@ class HaEnergyManagerPanel extends HTMLElement {
   _wirePickers() {
     this.shadowRoot.querySelectorAll("ha-entity-picker").forEach((picker) => {
       picker.hass = this._hass;
+      picker.disabled = this._busy;
       picker.includeDomains = ["sensor"];
       picker.includeUnitOfMeasurement = [picker.dataset.unit];
       // Explicit include list also protects older native pickers without unit filters.
       picker.includeEntities = this._unitEntities(picker.dataset.unit);
       picker.value = picker.getAttribute("value") || "";
       picker.addEventListener("value-changed", (event) => {
+        if(this._busy)return;
         const value = event.detail?.value || "";
         if (value && !this._unitEntities(picker.dataset.unit).includes(value)) {
           picker.value = this._getField(this._draft, picker.dataset.field) || "";
@@ -363,12 +365,14 @@ class HaEnergyManagerPanel extends HTMLElement {
     // Do not steal focus or close expanded intervals during automatic refresh.
     const active=this.shadowRoot.activeElement;
     const focusedIndex = active && node.contains(active) ? active.dataset.timelineDescription : undefined;
-    if(active && node.contains(active) && focusedIndex === undefined && !active.matches("[data-refresh-forecast]")) return;
+    const summaryIndex=[...node.querySelectorAll("summary")].indexOf(active);
+    if(active && node.contains(active) && focusedIndex === undefined && summaryIndex===-1 && !active.matches("[data-refresh-forecast]")) return;
     const open=[...node.querySelectorAll("details")].map(d=>d.open);
     node.innerHTML=this._forecastMarkup();
     node.querySelectorAll("details").forEach((d,i)=>d.open=!!open[i]);
     wireTimelines(node);
     if(focusedIndex!==undefined) node.querySelector('[data-timeline-description="'+focusedIndex+'"]')?.focus();
+    else if(summaryIndex>=0)node.querySelectorAll("summary")[summaryIndex]?.focus();
   }
 
   _tariffEditor(profile, index) {
