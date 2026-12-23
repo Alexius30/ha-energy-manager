@@ -27,7 +27,15 @@ class XlsxExportTests(TestCase):
             self.assertTrue(archive.testzip() is None)
             workbook = ET.fromstring(archive.read("xl/workbook.xml"))
             names = [item.attrib["name"] for item in workbook.findall(".//{*}sheet")]
-            self.assertEqual(names, ["Exportinfo", "Tageswerte", "Messpunkt-Baselines", "Tarifverlauf", "Einspeiseverguetung", "Rechnungen"])
+            self.assertEqual(names, [
+                "Exportinfo", "Tageswerte", "Messpunkt-Baselines", "Tarifverlauf",
+                "Einspeiseverguetung", "Rechnungen", "Anlagen", "Messquellen",
+                "Energieintervalle", "Energiebewertungen", "Tarifversionen",
+                "Tagesenergie", "Tagesfinanzen", "Verbraucher",
+                "Energiezuordnungen", "Laufende Energieintervalle",
+                "History-Deduplizierung", "Abrechnungsperioden",
+                "Legacy-Kostenintervalle", "Legacy-Tageskosten",
+            ])
             baseline = ET.fromstring(archive.read("xl/worksheets/sheet3.xml"))
             baseline_values = [node.text for node in baseline.findall(".//{*}t")]
             self.assertIn("pv_energy_entity", baseline_values)

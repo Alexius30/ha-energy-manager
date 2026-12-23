@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
-from .cost_storage import append_cost_interval
+from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, mark_daily_flow_observed, flush_completed_intervals
 from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
@@ -146,27 +146,52 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
             }
 
         pv_energy = result[CONF_PV_ENERGY_ENTITIES]
-        energy_readings = {
-            CONF_GRID_IMPORT_ENERGY: result[CONF_GRID_IMPORT_ENERGY].get("value") if result[CONF_GRID_IMPORT_ENERGY].get("quality") == "valid" else None,
-            CONF_GRID_EXPORT_ENERGY: result[CONF_GRID_EXPORT_ENERGY].get("value") if result[CONF_GRID_EXPORT_ENERGY].get("quality") == "valid" else None,
-        }
+        energy_readings = {}
+        for config_key in (CONF_GRID_IMPORT_ENERGY, CONF_GRID_EXPORT_ENERGY):
+            entity_id = self.entities.get(config_key)
+            if entity_id and result[config_key].get("quality") == "valid":
+                energy_readings[config_key + ":" + entity_id] = result[config_key].get("value")
         # Keep a separate baseline for each PV meter so one meter reset does
         # not corrupt the delta of the other plants.
         for source in pv_energy.get("sources", []):
             if source.get("quality") == "valid":
-                energy_readings[f"pv_energy_entity:{source['entity_id']}"] = source["value"]
+                energy_readings["pv_energy_entity:" + source["entity_id"]] = source["value"]
         # Persist a private candidate under one lock. A failed disk write must
         # never leave the in-memory store ahead of the durable copy.
         async with self.storage_lock:
             candidate = deepcopy(self.stored_data)
             timestamp = dt_util.now()
-            old_baselines = candidate.get("meter_baselines", {})
-            import_current = energy_readings.get(CONF_GRID_IMPORT_ENERGY)
-            export_current = energy_readings.get(CONF_GRID_EXPORT_ENERGY)
-            import_previous = old_baselines.get(CONF_GRID_IMPORT_ENERGY, {})
-            export_previous = old_baselines.get(CONF_GRID_EXPORT_ENERGY, {})
+            import_entity = self.entities.get(CONF_GRID_IMPORT_ENERGY)
+            export_entity = self.entities.get(CONF_GRID_EXPORT_ENERGY)
+            import_key = CONF_GRID_IMPORT_ENERGY + ":" + import_entity if import_entity else None
+            export_key = CONF_GRID_EXPORT_ENERGY + ":" + export_entity if export_entity else None
+            import_current = energy_readings.get(import_key) if import_key else None
+            export_current = energy_readings.get(export_key) if export_key else None
+            canonical_baselines = candidate.setdefault("energy_meter_baselines", {})
+            import_source = next((item for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:import" and item.get("enabled", True) and item.get("valid_to") is None), None)
+            export_source = next((item for item in candidate.get("energy_sources", []) if item.get("source_id") == "grid:export" and item.get("enabled", True) and item.get("valid_to") is None), None)
+            import_baseline_key = import_source.get("source_version_id") if import_source else import_key
+            export_baseline_key = export_source.get("source_version_id") if export_source else export_key
+            import_previous = canonical_baselines.get(import_baseline_key, {}) if import_baseline_key else {}
+            export_previous = canonical_baselines.get(export_baseline_key, {}) if export_baseline_key else {}
             import_delta, import_quality = meter_increment(import_previous.get("value"), import_current) if import_current is not None else (None, "invalid")
             export_delta, export_quality = meter_increment(export_previous.get("value"), export_current) if export_current is not None else (None, "invalid")
+            if import_current is not None and import_quality != "invalid" and import_baseline_key:
+                canonical_baselines[import_baseline_key] = {"value": import_current, "timestamp": timestamp.isoformat()}
+            if export_current is not None and export_quality != "invalid" and export_baseline_key:
+                canonical_baselines[export_baseline_key] = {"value": export_current, "timestamp": timestamp.isoformat()}
+            if import_quality == "baseline":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_initial_baseline")
+            elif import_quality == "invalid" and import_entity:
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_meter_unavailable")
+            if export_quality == "baseline":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_initial_baseline")
+            elif export_quality == "invalid" and export_entity:
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_meter_unavailable")
+            if import_quality == "reset_detected":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_import_meter_reset")
+            if export_quality == "reset_detected":
+                candidate = mark_daily_quality(candidate, timestamp.date(), "grid_export_meter_reset")
             price_config = candidate.get("app_config", {}).get("price", {})
             import_fallback = float(price_config.get("import_price", 0))
             feed_in_fallback = float(price_config.get("feedin_price", 0))
@@ -177,17 +202,20 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                         sensor_price = float(price_state.state)
                         if math.isfinite(sensor_price) and 0 <= sensor_price <= 100:
                             import_fallback = sensor_price
+                            candidate = record_live_import_price(candidate, sensor_price, timestamp)
                     except (TypeError, ValueError):
                         pass
             if import_quality == "normal" and import_delta is not None and import_delta > 0 and import_previous.get("timestamp"):
                 try:
                     import_start = datetime.fromisoformat(import_previous["timestamp"])
                     if import_start < timestamp:
-                        candidate = append_cost_interval(
-                            candidate, import_start, timestamp, import_delta, 0.0,
-                            price_config.get("tariff_profiles", []),
-                            import_fallback,
-                            feed_in_fallback, "import",
+                        candidate = append_meter_interval(
+                            candidate, "grid:import", "house:grid", "grid_import",
+                            import_start, timestamp, import_delta, direction="import",
+                            tariff_profiles=price_config.get("tariff_profiles", []),
+                            fallback_price=import_fallback,
+                            tariff_versions=candidate.get("tariff_versions", []),
+                            source_version_id=import_source.get("source_version_id") if import_source else None,
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate import tariff cost for invalid meter interval")
@@ -195,15 +223,134 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 try:
                     export_start = datetime.fromisoformat(export_previous["timestamp"])
                     if export_start < timestamp:
-                        candidate = append_cost_interval(
-                            candidate, export_start, timestamp, 0.0, export_delta,
-                            price_config.get("tariff_profiles", []),
-                            float(price_config.get("import_price", 0)),
-                            float(price_config.get("feedin_price", 0)), "export",
+                        candidate = append_meter_interval(
+                            candidate, "grid:export", "house:grid", "grid_export",
+                            export_start, timestamp, export_delta, direction="feed_in",
+                            tariff_profiles=price_config.get("tariff_profiles", []),
+                            fallback_price=float(price_config.get("feedin_price", 0)),
+                            tariff_versions=candidate.get("tariff_versions", []),
+                            source_version_id=export_source.get("source_version_id") if export_source else None,
                         )
                 except (TypeError, ValueError):
                     _LOGGER.warning("Unable to calculate feed-in revenue for invalid meter interval")
+            # Record each PV plant's cumulative meter as its own canonical source.
+            pv_deltas = []
+            pv_bounds = []
+            for source in pv_energy.get("sources", []):
+                if source.get("quality") != "valid":
+                    continue
+                source_key = f"pv_energy_entity:{source['entity_id']}"
+                configured = next((item for item in candidate.get("energy_sources", []) if item.get("entity_id") == source["entity_id"] and item.get("role") == "pv_generation" and item.get("enabled", True) and item.get("valid_to") is None), None)
+                source_version_id = configured.get("source_version_id") if configured else None
+                canonical_key = source_version_id or source_key
+                canonical_baselines = candidate.setdefault("energy_meter_baselines", {})
+                previous = canonical_baselines.get(canonical_key, {})
+                delta, quality = meter_increment(previous.get("value"), source["value"])
+                previous_time = previous.get("timestamp")
+                if quality != "invalid":
+                    canonical_baselines[canonical_key] = {"value": source["value"], "timestamp": timestamp.isoformat()}
+                if quality == "baseline":
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_initial_baseline:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
+                elif quality == "invalid":
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_unavailable:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
+                if quality == "reset_detected":
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_reset:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
+                if quality != "normal" or delta is None or delta < 0 or not previous_time:
+                    continue
+                try:
+                    interval_start = datetime.fromisoformat(previous_time)
+                    if interval_start >= timestamp:
+                        continue
+                    source_id = configured.get("source_id") if configured else "pv:" + source["entity_id"]
+                    asset_id = configured.get("asset_id") if configured else "pv:unmapped"
+                    interval = make_energy_interval(
+                        source_id, asset_id, "pv_generation", interval_start, timestamp,
+                        delta, quality="measured", provenance="home_assistant_cumulative_meter",
+                        source_version_id=configured.get("source_version_id") if configured else None,
+                        metadata={"entity_id": source["entity_id"]},
+                    )
+                    candidate = append_energy_interval(candidate, interval)
+                    pv_deltas.append(delta)
+                    pv_bounds.append((interval_start, timestamp))
+                except (TypeError, ValueError):
+                    _LOGGER.warning("Unable to normalize PV energy interval for %s", source["entity_id"])
+
+            # The PV self-consumption energy is generation minus export. Only
+            # create an avoided-cost valuation when the cumulative intervals align.
+            if pv_deltas and export_source:
+                aligned = (
+                    export_delta is not None
+                    and export_quality == "normal"
+                    and bool(export_previous.get("timestamp"))
+                    and bool(pv_bounds)
+                    and all(item == pv_bounds[0] for item in pv_bounds)
+                    and datetime.fromisoformat(export_previous["timestamp"]) == pv_bounds[0][0]
+                )
+                if aligned:
+                    self_consumed = max(0.0, sum(pv_deltas) - export_delta)
+                    candidate = append_meter_interval(
+                        candidate, "derived:pv_self_consumption", "house:pv", "pv_self_consumption",
+                        pv_bounds[0][0], timestamp, self_consumed, direction="import",
+                        tariff_profiles=price_config.get("tariff_profiles", []),
+                        fallback_price=import_fallback,
+                        tariff_versions=candidate.get("tariff_versions", []),
+                        interval_quality="estimated", valuation_quality="estimated",
+                        provenance="pv_generation_minus_grid_export",
+                        valuation_type="avoided_cost",
+                        source_version_id=next((item.get("source_version_id") for item in candidate.get("energy_sources", []) if item.get("source_id") == "derived:pv_self_consumption" and item.get("enabled", True) and item.get("valid_to") is None), None),
+                    )
+                else:
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
+
+            # Integrate household and battery power using trapezoidal samples.
+            nonlocal_candidate = [candidate]
+            def append_power_sample(sample_id, asset_id, flow_type, power_w):
+                power_samples = nonlocal_candidate[0].setdefault("energy_power_samples", {})
+                source = next((item for item in nonlocal_candidate[0].get("energy_sources", []) if item.get("source_id") == sample_id and item.get("enabled", True) and item.get("valid_to") is None), None)
+                source_version_id = source.get("source_version_id") if source else None
+                sample_key = sample_id + ":" + (source_version_id or "unversioned")
+                previous = power_samples.get(sample_key)
+                power_samples[sample_key] = {"timestamp": timestamp.isoformat(), "power_w": power_w}
+                if not previous:
+                    return
+                try:
+                    previous_time = datetime.fromisoformat(previous["timestamp"])
+                    previous_power = float(previous["power_w"])
+                    interval = integrate_power_interval(
+                        sample_id, asset_id, flow_type, previous_time, timestamp,
+                        previous_power, power_w, source_version_id=source_version_id,
+                    )
+                except (KeyError, TypeError, ValueError):
+                    return
+                if interval:
+                    nonlocal_candidate[0] = append_energy_interval(nonlocal_candidate[0], interval)
+                elif (timestamp - previous_time).total_seconds() > 300:
+                    nonlocal_candidate[0] = mark_daily_quality(nonlocal_candidate[0], timestamp.date(), sample_id + ":sample_gap_incomplete")
+
+            home_power = result.get(CONF_HOME_POWER, {}).get("value")
+            if result.get(CONF_HOME_POWER, {}).get("quality") == "valid" and home_power is not None:
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "home_consumption")
+                append_power_sample("derived:home_consumption", "house", "home_consumption", float(home_power))
+            if battery_configured and battery.get("quality") == "valid":
+                battery_signed = float(battery["value"])
+                if self.entities.get(CONF_BATTERY_POWER_SIGN, "discharge_positive") == "charge_positive":
+                    battery_signed = -battery_signed
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_charge")
+                nonlocal_candidate[0] = mark_daily_flow_observed(nonlocal_candidate[0], timestamp.date(), "battery_discharge")
+                if battery_signed >= 0:
+                    append_power_sample("battery:discharge", "house:battery", "battery_discharge", battery_signed)
+                else:
+                    append_power_sample("battery:charge", "house:battery", "battery_charge", -battery_signed)
+            candidate = nonlocal_candidate[0]
+
+            # Keep legacy daily meter totals for compatibility; all new monetary
+            # accounting is written only to canonical valuations and rollups.
             update_daily_totals(candidate, energy_readings, timestamp)
+            candidate = flush_completed_intervals(candidate, timestamp)
+            candidate = ensure_closed_period_snapshots(candidate, timestamp.date(), timestamp)
             if candidate != self.stored_data:
                 try:
                     await self.store.async_save(candidate)

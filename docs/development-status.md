@@ -1,5 +1,23 @@
 # Development status
 
+## 0.9.6b1 — unified energy accounting implementation
+
+Implemented on branch `feature/unified-energy-accounting`:
+- Canonical schema for versioned `EnergySource` assignments, assets, energy intervals, tariff versions, immutable financial valuations, generic consumers and allocations.
+- Additive migration of existing daily totals, cost intervals and tariff history; legacy records are preserved and are no longer duplicated by new accounting writes.
+- Grid baselines are keyed by physical entity and source version. Changing a sensor cannot create a false cumulative-meter delta.
+- Measured PV/grid energy intervals; household consumption and battery charge/discharge are integrated from power samples with a five-minute maximum interpolation gap.
+- Effective-dated tariff versions, including live HA price-sensor changes. An interval crossing a tariff-version boundary is split at the exact effective timestamp.
+- Actual grid costs, feed-in revenue and estimated avoided grid costs are stored separately.
+- PV self-consumption is reported only when aligned PV and export meter intervals are available; missing alignment is flagged rather than silently treated as zero.
+- Daily energy and financial aggregates, immutable completed-month/year snapshots, invoice-period snapshots and an authenticated date-range report endpoint.
+- Pluggable history-provider contract. Home Assistant Store is the current backend; an InfluxDB 1.x adapter is not connected in this release.
+- Excel backup includes the canonical model and preserved legacy data.
+- No EV, wallbox, charge-session or device-control functionality is included.
+
+Validation is pending on the feature branch. Source changes have not been installed or run on the user's Proxmox/Home Assistant VM.
+
+
 ## 0.3.0 — sensor data processing foundation
 
 Implemented and committed:
@@ -26,13 +44,12 @@ Implemented and committed:
 
 The authenticated download exports the current persistent data as a multi-sheet XLSX file. It includes the meter baselines required to continue cumulative-meter accounting after restoring the stored state manually. A dedicated in-Home-Assistant import/restore function is not implemented yet. Daily totals are now populated from cumulative meter increments. When a sample interval crosses midnight, the increment is assigned to the date of the current sample and explicitly flagged because the exact split cannot be inferred from the two readings.
 
-## Not implemented yet
+## Remaining work / deliberate exclusions
 
-- Monthly/yearly rollups and historical chart presentation.
-- Recorder-based downtime backfill; current restart continuation uses saved baselines, but consumption during a full HA outage cannot be reconstructed yet.
-- Tariff schedule editor, invoice entry, and feed-in remuneration history UI.
-- Historical charts and customizable dashboard layouts.
-- Energy management or device control.
+- InfluxDB 1.x adapter and historical backfill are not connected yet; the provider boundary is implemented so this can be added without changing accounting semantics.
+- Recorder-based downtime backfill is not implemented. Energy consumption during a full HA outage cannot be reconstructed from cumulative baselines alone.
+- Directly metered household-consumption sensor selection is not added yet; current household consumption is estimated from PV, grid and battery power.
+- EV charging, wallbox sessions, charging controls and device automation are deliberately excluded until the canonical model has been validated with PV, grid and battery data.
 
 ## Validation status
 

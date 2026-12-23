@@ -70,6 +70,22 @@ class TariffEngineTests(unittest.TestCase):
         self.assertEqual(result["segments"][1]["start"], "2026-12-23T00:00:00+00:00")
         self.assertAlmostEqual(sum(segment["energy_kwh"] for segment in result["segments"]), 1.0)
 
+    def test_interval_splits_exactly_at_tariff_version_change(self):
+        profiles = [
+            {"id": "base_import", "direction": "import", "price_eur_kwh": 0.2,
+             "weekdays": list(range(7)), "start_time": "00:00", "end_time": "23:59",
+             "enabled": True, "effective_at": "2026-12-22T00:00:00+00:00",
+             "effective_to": "2026-12-22T00:30:00+00:00"},
+            {"id": "base_import", "direction": "import", "price_eur_kwh": 0.4,
+             "weekdays": list(range(7)), "start_time": "00:00", "end_time": "23:59",
+             "enabled": True, "effective_at": "2026-12-22T00:30:00+00:00",
+             "effective_to": None},
+        ]
+        start = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        result = calculate_interval_cost(start, start + timedelta(hours=1), 2.0, profiles, max_step_minutes=60)
+        self.assertAlmostEqual(result["cost_eur"], 0.6)
+        self.assertEqual(len(result["segments"]), 2)
+
     def test_rejects_negative_or_nan_prices(self):
         for price in (-1, float("nan"), float("inf")):
             with self.assertRaises(ValueError):

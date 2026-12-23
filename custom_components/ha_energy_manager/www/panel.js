@@ -1,4 +1,4 @@
-/* HA Energy Manager — panel shell, version 0.9.5b5 */
+/* HA Energy Manager — panel shell, version 0.9.6b1 */
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -365,7 +365,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   _priceHistoryMarkup() {
     const groups = new Map();
     for (const item of this._priceHistory) {
-      const key = item.recorded_at || "unknown";
+      const key = item.effective_at || item.recorded_at || "unknown";
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(item);
     }
@@ -385,11 +385,13 @@ class HaEnergyManagerPanel extends HTMLElement {
         const validity = item.valid_from || item.valid_to
           ? "Profil-Datum: " + (item.valid_from || "offen") + " bis " + (item.valid_to || "offen")
           : "Keine zusätzliche Datumsbegrenzung";
-        return '<article class="price-history-entry"><div class="history-entry-main"><strong>' + this._escape(item.name || item.tariff_id || "Tarif") + '</strong><span class="history-direction">' + direction + '</span></div><div class="history-entry-price">' + this._formatTariffPrice(item.price_eur_kwh) + ' €/kWh</div><p>' + this._escape(schedule) + '</p><small>' + this._escape(validity) + ' · ' + (item.enabled === false ? "Deaktiviert" : "Konfiguriert") + '</small></article>';
+        const effectiveStatus = item.effective_to ? "Ersetzt am " + formatStamp(item.effective_to) : "Aktuelle Version";
+        const sourceLabel = item.source === "ha_entity" ? "Preissensor" : item.source === "legacy_price_history" ? "Migrierte Historie" : "Manueller Tarif";
+        return '<article class="price-history-entry"><div class="history-entry-main"><strong>' + this._escape(item.name || item.tariff_id || "Tarif") + '</strong><span class="history-direction">' + direction + '</span></div><div class="history-entry-price">' + this._formatTariffPrice(item.price_eur_kwh) + ' €/kWh</div><p>' + this._escape(schedule) + '</p><small>' + this._escape(validity) + ' · ' + this._escape(effectiveStatus) + ' · ' + this._escape(sourceLabel) + ' · ' + (item.enabled === false ? "Deaktiviert" : "Aktiv") + '</small></article>';
       }).join("");
-      return '<details class="price-history-group"><summary><span><strong>' + this._escape(formatStamp(stamp)) + '</strong><small>' + items.length + ' Tarifdatensätze in dieser gespeicherten Konfiguration</small></span><span class="history-chevron">Details anzeigen</span></summary><div class="price-history-grid">' + entries + '</div></details>';
+      return '<details class="price-history-group"><summary><span><strong>' + this._escape(formatStamp(stamp)) + '</strong><small>' + items.length + ' Tarifversionen zu diesem Änderungszeitpunkt</small></span><span class="history-chevron">Details anzeigen</span></summary><div class="price-history-grid">' + entries + '</div></details>';
     }).join("");
-    return '<section class="price-history-section"><div class="section-head"><div><h3>Preishistorie</h3><p class="hint">Nach Speicherzeitpunkt gruppiert. Die Einträge dokumentieren gespeicherte Tarifkonfigurationen – nicht nachträglich rekonstruierte Einzelverbrauchsintervalle.</p></div><span class="history-count">' + this._priceHistory.length + ' Einträge</span></div>' + (cards || '<p class="empty">Noch keine Preisänderungen erfasst.</p>') + '</section>';
+    return '<section class="price-history-section"><div class="section-head"><div><h3>Preishistorie</h3><p class="hint">Nach Wirksamkeitszeitpunkt gruppierte, unveränderliche Tarifversionen. Sie dokumentieren den Preis, der für die jeweilige Zeitspanne galt.</p></div><span class="history-count">' + this._priceHistory.length + ' Einträge</span></div>' + (cards || '<p class="empty">Noch keine Tarifversionen erfasst.</p>') + '</section>';
   }
 
   async _loadPriceHistory() {
@@ -450,26 +452,90 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _historyMarkup() {
     if (!this._dataVisible) return "";
-    const daily = this._storedPayload?.data?.daily_totals || {};
+    const data = this._storedPayload?.data || {};
+    const daily = data.daily_energy || {};
+    const finance = data.daily_financials || {};
+    const legacy = data.daily_totals || {};
     const period = this._config.period;
     const date = this._historyDate;
     const [year, month] = date.split("-").map(Number);
-    const entries = Object.entries(daily).filter(([key]) => {
+    const inPeriod = (key) => {
       if (period === "day") return key === date;
       if (period === "month") return key.startsWith(`${year}-${String(month).padStart(2, "0")}`);
       if (period === "year") return key.startsWith(`${year}-`);
       return key >= this._customStart && key <= this._customEnd;
-    }).sort(([a], [b]) => a.localeCompare(b));
-    const totals = entries.reduce((acc, [, value]) => {
-      acc.pv += Number(value.pv_production_kwh || 0);
-      acc.import += Number(value.grid_import_kwh || 0);
-      acc.export += Number(value.grid_export_kwh || 0);
-      return acc;
-    }, { pv: 0, import: 0, export: 0 });
+    };
+    const keys = [...new Set([...Object.keys(daily), ...Object.keys(legacy)])].filter(inPeriod).sort();
+    const snapshotId = period === "month" ? `month:${date.slice(0, 7)}` : period === "year" ? `year:${date.slice(0, 4)}` : null;
+    const snapshot = snapshotId ? (data.billing_periods || []).find((item) => item.period_id === snapshotId && item.locked) : null;
+    const snapshotEnergy = snapshot?.report?.energy_kwh || {};
+    const snapshotFinance = snapshot?.report?.financial_eur || {};
+    const observedFlows = new Set(snapshot?.report?.observed_flows || keys.flatMap((key) => (daily[key] || {}).observed_flows || []));
+    const observedValuations = new Set(snapshot?.report?.observed_valuations || keys.flatMap((key) => (finance[key] || data.daily_costs?.[key] || {}).observed_valuations || []));
+    let hasCostData = observedValuations.has("cost"), hasRevenueData = observedValuations.has("revenue"), hasAvoidedData = observedValuations.has("avoided_cost"), hasNetData = hasCostData || hasRevenueData;
+    const totals = {
+      pv: 0, home: 0, self: 0, import: 0, export: 0,
+      cost: 0, revenue: 0, avoided: 0, net: 0
+    };
+    let hasSelfConsumption = false;
+    let hasSelfConsumptionIncomplete = false;
+    const rows = keys.map((key) => {
+      const energy = daily[key] || legacy[key] || {};
+      const money = finance[key] || data.daily_costs?.[key] || {};
+      const flows = new Set(energy.observed_flows || []);
+      if (!energy.observed_flows && legacy[key]) {
+        if ("pv_production_kwh" in legacy[key]) flows.add("pv_generation");
+        if ("grid_import_kwh" in legacy[key]) flows.add("grid_import");
+        if ("grid_export_kwh" in legacy[key]) flows.add("grid_export");
+      }
+      const pv = Number(energy.pv_generation_kwh ?? energy.pv_production_kwh ?? 0);
+      const home = Number(energy.home_consumption_kwh || 0);
+      const self = energy.pv_self_consumption_kwh;
+      const selfIncomplete = Array.isArray(energy.quality_flags) && energy.quality_flags.includes("pv_self_consumption_incomplete");
+      if (selfIncomplete) hasSelfConsumptionIncomplete = true;
+      const imp = Number(energy.grid_import_kwh || 0);
+      const exp = Number(energy.grid_export_kwh || 0);
+      const cost = Number(money.grid_import_cost_eur || 0);
+      const revenue = Number(money.feed_in_revenue_eur || 0);
+      const avoided = Number(money.avoided_grid_cost_eur || 0);
+      const net = Number(money.net_energy_cost_eur ?? (cost - revenue));
+      const qualityFlags = [...new Set([...(energy.quality_flags || []), ...(money.quality_flags || [])])];
+      const qualityLabel = qualityFlags.length ? qualityFlags.join(", ") : "Keine Qualitätswarnung";
+      const valuations = new Set(money.observed_valuations || []);
+      if (!money.observed_valuations && data.daily_costs?.[key]) {
+        if ("grid_import_cost_eur" in money) valuations.add("cost");
+        if ("feed_in_revenue_eur" in money) valuations.add("revenue");
+      }
+      hasCostData ||= valuations.has("cost");
+      hasRevenueData ||= valuations.has("revenue");
+      hasAvoidedData ||= valuations.has("avoided_cost");
+      hasNetData ||= valuations.has("cost") || valuations.has("revenue");
+      totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
+      totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
+      if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
+      return `<tr><td>${key}</td><td>${flows.has("pv_generation") ? this._format(pv) : "–"}</td><td>${flows.has("home_consumption") ? this._format(home) : "–"}</td><td>${selfIncomplete ? "Unvollständig" : flows.has("pv_self_consumption") && typeof self === "number" ? this._format(self) : "–"}</td><td>${flows.has("grid_import") ? this._format(imp) : "–"}</td><td>${flows.has("grid_export") ? this._format(exp) : "–"}</td><td>${valuations.has("cost") ? this._format(cost) + " €" : "–"}</td><td>${valuations.has("revenue") ? this._format(revenue) + " €" : "–"}</td><td>${valuations.has("avoided_cost") ? this._format(avoided) + " €" : "–"}</td><td>${valuations.has("cost") || valuations.has("revenue") ? this._format(net) + " €" : "–"}</td><td>${this._escape(qualityLabel)}</td></tr>`;
+    }).join("");
+    if (snapshot) {
+      totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
+      totals.home = Number(snapshotEnergy.home_consumption_kwh || 0);
+      totals.self = Number(snapshotEnergy.pv_self_consumption_kwh || 0);
+      totals.import = Number(snapshotEnergy.grid_import_kwh || 0);
+      totals.export = Number(snapshotEnergy.grid_export_kwh || 0);
+      totals.cost = Number(snapshotFinance.grid_import_cost_eur || 0);
+      totals.revenue = Number(snapshotFinance.feed_in_revenue_eur || 0);
+      totals.avoided = Number(snapshotFinance.avoided_grid_cost_eur || 0);
+      totals.net = totals.cost - totals.revenue;
+      hasSelfConsumption = typeof snapshotEnergy.pv_self_consumption_kwh === "number";
+      hasSelfConsumptionIncomplete = (snapshot.report?.quality_flags || []).includes("pv_self_consumption_incomplete");
+      hasCostData = observedValuations.has("cost");
+      hasRevenueData = observedValuations.has("revenue");
+      hasAvoidedData = observedValuations.has("avoided_cost");
+      hasNetData = hasCostData || hasRevenueData;
+    }
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
-    const rows = entries.map(([key, value]) => `<tr><td>${key}</td><td>${this._format(Number(value.pv_production_kwh || 0))}</td><td>${this._format(Number(value.grid_import_kwh || 0))}</td><td>${this._format(Number(value.grid_export_kwh || 0))}</td></tr>`).join("");
+    const metric = (name, value, unit = "") => `<article><span>${name}</span><strong>${value}${unit ? " " + unit : ""}</strong></article>`;
     return `<section class="panel history">
-      <div class="section-head"><div><div class="eyebrow">Historie</div><h2>Energieverlauf</h2></div></div>
+      <div class="section-head"><div><div class="eyebrow">Historie &amp; Abrechnung</div><h2>Energie- und Kostenverlauf</h2></div><span class="hint">${snapshot ? "Gespeicherter Abrechnungsstand" : label}</span></div>
       <div class="filters">
         <label class="field"><span>Ansicht</span><select id="period-select">
           <option value="day" ${period === "day" ? "selected" : ""}>Täglich</option>
@@ -481,10 +547,20 @@ class HaEnergyManagerPanel extends HTMLElement {
           <label class="field"><span>Von</span><input id="custom-start" type="date" value="${this._customStart}"></label>
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
-      <div class="history-summary"><article><span>PV-Erzeugung</span><strong>${this._format(totals.pv)} kWh</strong></article><article><span>Netzbezug</span><strong>${this._format(totals.import)} kWh</strong></article><article><span>Einspeisung</span><strong>${this._format(totals.export)} kWh</strong></article></div>
+      <div class="history-summary">
+        ${metric("PV-Erzeugung", observedFlows.has("pv_generation") ? this._format(totals.pv) : "Nicht verfügbar", observedFlows.has("pv_generation") ? "kWh" : "")}
+        ${metric("Hausverbrauch", observedFlows.has("home_consumption") ? this._format(totals.home) : "Nicht verfügbar", observedFlows.has("home_consumption") ? "kWh" : "")}
+        ${metric("PV-Eigenverbrauch", hasSelfConsumptionIncomplete ? "Unvollständig" : hasSelfConsumption ? this._format(totals.self) : "Nicht ermittelbar", hasSelfConsumption && !hasSelfConsumptionIncomplete ? "kWh" : "")}
+        ${metric("Netzbezug", observedFlows.has("grid_import") ? this._format(totals.import) : "Nicht verfügbar", observedFlows.has("grid_import") ? "kWh" : "")}
+        ${metric("Netzeinspeisung", observedFlows.has("grid_export") ? this._format(totals.export) : "Nicht verfügbar", observedFlows.has("grid_export") ? "kWh" : "")}
+        ${metric("Bezugskosten", hasCostData ? this._format(totals.cost) : "Nicht verfügbar", hasCostData ? "€" : "")}
+        ${metric("Einspeiseerlöse", hasRevenueData ? this._format(totals.revenue) : "Nicht verfügbar", hasRevenueData ? "€" : "")}
+        ${metric("Vermiedene Kosten", hasAvoidedData ? this._format(totals.avoided) : "Nicht verfügbar", hasAvoidedData ? "€" : "")}
+        ${metric("Nettostromkosten", hasNetData ? this._format(totals.net) : "Nicht verfügbar", hasNetData ? "€" : "")}
+      </div>
       ${this._statisticsChartsMarkup()}
-      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Für diesen Zeitraum sind noch keine lokalen Tageswerte vorhanden.</td></tr>'}</tbody></table></div>
-      <p class="hint">Diese Ansicht nutzt aktuell die lokal gespeicherten Tagesaggregate. Die InfluxDB-Historie wird bewusst erst in einer späteren Entwicklungsphase ergänzt.</p>
+      <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th><th>Datenqualität</th></tr></thead><tbody>${rows || '<tr><td colspan="11">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
+      <p class="hint">Direkte Zählerintervalle werden als gemessen ausgewiesen. Hausverbrauch und Speicherflüsse aus Leistungssensoren sind zeitintegrierte Schätzungen. Tarifbewertungen zwischen zwei Zählerständen sind zeitgewichtet; vermiedene Kosten sind ein rechnerischer PV-Vorteil und keine Auszahlung.</p>
     </section>`;
   }
 

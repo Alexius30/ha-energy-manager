@@ -1,7 +1,7 @@
 """Authenticated API and backup endpoints for HA Energy Manager."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
@@ -13,6 +13,7 @@ from .const import DOMAIN
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
 from .billing_manager import calculate_period_cost, create_invoice_record
+from .energy_model import summarize_period, sync_energy_sources, sync_tariff_versions
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
@@ -40,6 +41,15 @@ def _data_summary(data: dict) -> dict:
         "tariff_count": len(tariffs) if isinstance(tariffs, list) else 0,
         "feed_in_count": len(feed_in) if isinstance(feed_in, list) else 0,
         "invoice_count": len(invoices) if isinstance(invoices, list) else 0,
+        "energy_model_version": data.get("energy_model_version", 0),
+        "energy_source_count": len(data.get("energy_sources", [])),
+        "energy_asset_count": len(data.get("energy_assets", [])),
+        "energy_interval_count": len(data.get("energy_intervals", [])),
+        "energy_pending_buffer_count": len(data.get("energy_interval_buffers", {})),
+        "energy_valuation_count": len(data.get("energy_valuations", [])),
+        "tariff_version_count": len(data.get("tariff_versions", [])),
+        "daily_energy_count": len(data.get("daily_energy", {})),
+        "daily_financial_count": len(data.get("daily_financials", {})),
     }
 
 
@@ -209,32 +219,22 @@ class EnergyConfigView(HomeAssistantView):
             candidate = json.loads(json.dumps(data))
             previous_price = candidate.get("app_config", {}).get("price", {})
             new_price = config.get("price", {})
-            history = candidate.setdefault("price_history", [])
             recorded_at = datetime.now(timezone.utc).isoformat()
-            if previous_price != new_price:
-                for item in history:
-                    if isinstance(item, dict) and item.get("valid_to") is None:
-                        item["valid_to"] = recorded_at
-                # Base prices remain active whenever no matching enabled zone applies.
-                snapshots = [
-                    {"id": "base_import", "name": "Grundtarif Netzbezug", "direction": "import",
-                     "price_eur_kwh": new_price.get("import_price", 0), "is_base": True},
-                    {"id": "base_feed_in", "name": "Grundtarif Einspeisung", "direction": "feed_in",
-                     "price_eur_kwh": new_price.get("feedin_price", 0), "is_base": True},
-                ]
-                snapshots.extend(new_price.get("tariff_profiles", []))
-                for profile in snapshots:
-                    history.append({
-                        "id": str(profile.get("id", "base")) + "__" + recorded_at,
-                        "tariff_id": profile.get("id"), "name": profile.get("name"),
-                        "direction": profile.get("direction"), "price_eur_kwh": profile.get("price_eur_kwh"),
-                        "start_time": profile.get("start_time"), "end_time": profile.get("end_time"),
-                        "weekdays": profile.get("weekdays", []), "enabled": profile.get("enabled", True),
-                        "is_base": profile.get("is_base", False),
-                        "valid_from": profile.get("valid_from") or recorded_at, "valid_to": None,
-                        "recorded_at": recorded_at, "change_type": "tariff_update",
-                    })
             candidate["app_config"] = config
+            candidate = sync_energy_sources(candidate, config, recorded_at)
+            if previous_price != new_price:
+                live_price = None
+                if new_price.get("source") == "ha_entity" and new_price.get("price_entity"):
+                    live_state = self.hass.states.get(new_price["price_entity"])
+                    try:
+                        candidate_value = float(live_state.state) if live_state else None
+                        if candidate_value is not None and 0 <= candidate_value <= 100:
+                            live_price = candidate_value
+                    except (TypeError, ValueError):
+                        live_price = None
+                candidate = sync_tariff_versions(
+                    candidate, new_price, recorded_at, live_import_price=live_price
+                )
             try:
                 await entry["store"].async_save(candidate)
             except Exception as err:
@@ -274,8 +274,8 @@ class EnergyPriceHistoryView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
-        records = entry["stored_data"].get("price_history", [])
-        return self.json({"history": sorted(records, key=lambda item: item.get("recorded_at", ""), reverse=True)})
+        records = entry["stored_data"].get("tariff_versions", [])
+        return self.json({"history": sorted(records, key=lambda item: item.get("effective_at", ""), reverse=True)})
 
 class EnergyDataView(HomeAssistantView):
     """Expose the current integration-owned data to its authenticated UI."""
@@ -293,6 +293,45 @@ class EnergyDataView(HomeAssistantView):
             raise web.HTTPServiceUnavailable(text="Energiemanagement-Daten sind nicht geladen.")
         data = entry["stored_data"]
         return self.json({"summary": _data_summary(data), "data": data})
+
+
+class EnergyReportView(HomeAssistantView):
+    """Return canonical energy and financial aggregates for a date range."""
+    url = "/api/ha_energy_manager/report"
+    name = "api:ha_energy_manager:report"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        start = request.query.get("start")
+        end = request.query.get("end")
+        if not start or not end:
+            raise web.HTTPBadRequest(text="Bitte Start- und Enddatum als YYYY-MM-DD angeben.")
+        try:
+            report = summarize_period(entry["stored_data"], start, end)
+            snapshot = None
+            try:
+                first, last = date.fromisoformat(start), date.fromisoformat(end)
+                if first.day == 1 and last == date(first.year + (first.month == 12), 1 if first.month == 12 else first.month + 1, 1) - timedelta(days=1):
+                    period_id = f"month:{first:%Y-%m}"
+                elif first.month == 1 and first.day == 1 and last.month == 12 and last.day == 31 and last.year == first.year:
+                    period_id = f"year:{first.year}"
+                else:
+                    period_id = None
+                if period_id:
+                    snapshot = next((item for item in entry["stored_data"].get("billing_periods", []) if item.get("period_id") == period_id), None)
+                    if snapshot:
+                        report = snapshot.get("report", report)
+            except ValueError:
+                period_id = None
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        return self.json({"report": report, "snapshot": snapshot})
 
 
 class EnergyInvoiceView(HomeAssistantView):
@@ -337,6 +376,18 @@ class EnergyInvoiceView(HomeAssistantView):
             if any(item.get("id") == invoice["id"] for item in invoices):
                 raise web.HTTPConflict(text="Diese Rechnungs-ID ist bereits gespeichert.")
             invoices.append(invoice)
+            period_id = "invoice:" + invoice["id"]
+            if not any(item.get("period_id") == period_id for item in candidate.setdefault("billing_periods", [])):
+                candidate["billing_periods"].append({
+                    "period_id": period_id, "period_type": "invoice",
+                    "period_start": calculation["period_start"],
+                    "period_end": calculation["period_end"],
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "locked": True, "snapshot_source": "invoice_reconciliation",
+                    "energy_model_version": candidate.get("energy_model_version", 0),
+                    "report": summarize_period(candidate, calculation["period_start"], calculation["period_end"]),
+                    "invoice_id": invoice["id"],
+                })
             try:
                 await entry["store"].async_save(candidate)
             except Exception as err:

@@ -82,6 +82,10 @@ def update_daily_totals(
         output_key = METER_FIELDS.get(source_key)
         if output_key is None and source_key.startswith("pv_energy_entity:"):
             output_key = "pv_production_kwh"
+        if output_key is None and source_key.startswith("grid_import_energy_entity:"):
+            output_key = "grid_import_kwh"
+        if output_key is None and source_key.startswith("grid_export_energy_entity:"):
+            output_key = "grid_export_kwh"
         if output_key is None:
             continue
         if current is None:
