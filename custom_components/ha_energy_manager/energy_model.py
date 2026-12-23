@@ -351,6 +351,9 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
     start = datetime.fromisoformat(interval["start"])
     end = datetime.fromisoformat(interval["end"])
     total_seconds = (end - start).total_seconds()
+    daily_quality = interval["quality"]
+    if total_seconds > 300 or start.date() != end.date():
+        daily_quality = "estimated"
     cursor = start
     while cursor < end:
         midnight = datetime.combine(cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=cursor.tzinfo)
@@ -372,8 +375,8 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
             if field == "pv_self_consumption_kwh" and current is None:
                 current = 0.0
             row[field] = round(float(current or 0) + interval["energy_kwh"] * fraction, 9)
-        if interval["quality"] != "measured" and interval["quality"] not in row["quality_flags"]:
-            row["quality_flags"].append(interval["quality"])
+        if daily_quality != "measured" and daily_quality not in row["quality_flags"]:
+            row["quality_flags"].append(daily_quality)
         cursor = stop
 
 
