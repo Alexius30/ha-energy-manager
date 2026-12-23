@@ -72,6 +72,7 @@ def validate_tariff_profile(profile: object) -> dict[str, Any]:
         "name": name, "direction": direction, "price_eur_kwh": round(price, 6),
         "weekdays": sorted(set(weekdays)), "start_time": start, "end_time": end,
         "valid_from": valid_from or None, "valid_to": valid_to or None,
+        "effective_at": effective_at or None, "effective_to": effective_to or None,
         "enabled": profile.get("enabled", True) is True,
     }
 
