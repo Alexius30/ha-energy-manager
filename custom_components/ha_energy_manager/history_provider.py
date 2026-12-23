@@ -33,6 +33,12 @@ class EnergyHistoryProvider(Protocol):
     ) -> list[dict[str, Any]]:
         """Return persisted intervals overlapping the requested time range."""
 
+    def query_valuations(
+        self, data: dict[str, Any], start: datetime, end: datetime,
+        valuation_types: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return persisted immutable valuations overlapping the time range."""
+
 
 class HomeAssistantStoreHistoryProvider:
     """Current durable backend backed by the integration's Home Assistant Store."""
@@ -222,3 +228,30 @@ class HomeAssistantStoreHistoryProvider:
             if interval_start < end and interval_end > start:
                 results.append(interval)
         return sorted(results, key=lambda item: item.get("start", ""))
+    def query_valuations(
+        self, data: dict[str, Any], start: datetime, end: datetime,
+        valuation_types: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query frozen costs/revenues by overlap, independent of storage backend."""
+        if (start.tzinfo is None) != (end.tzinfo is None):
+            raise ValueError("Abfragebeginn und -ende müssen dieselbe Zeitzonenart verwenden.")
+        try:
+            if end <= start:
+                raise ValueError("Abfrageende muss nach Abfragebeginn liegen.")
+        except TypeError as err:
+            raise ValueError("Abfragebeginn und -ende verwenden inkompatible Zeitzonen.") from err
+        results = []
+        for valuation in data.get("energy_valuations", []):
+            if valuation_types and valuation.get("valuation_type") not in valuation_types:
+                continue
+            try:
+                valuation_start = datetime.fromisoformat(valuation["start"])
+                valuation_end = datetime.fromisoformat(valuation["end"])
+                if (valuation_start.tzinfo is None) != (start.tzinfo is None):
+                    continue
+                if valuation_start < end and valuation_end > start:
+                    results.append(valuation)
+            except (KeyError, TypeError, ValueError):
+                continue
+        return sorted(results, key=lambda item: item.get("start", ""))
+
