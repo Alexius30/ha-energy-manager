@@ -562,6 +562,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     observed_valuations: set[str] = set()
     flow_day_counts: dict[str, int] = {}
     days_with_data: set[str] = set()
+    expected_days = (end - start).days + 1
     self_consumption_complete = True
     has_export_meter = any(item.get("role") == "grid_export" for item in data.get("energy_sources", []))
     cursor = start
@@ -603,7 +604,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
     import_energy = energy_totals.get("grid_import_kwh", 0.0)
     export_energy = energy_totals.get("grid_export_kwh", 0.0)
     for flow, count in flow_day_counts.items():
-        if days_with_data and count < len(days_with_data):
+        if count < expected_days:
             flags.add("flow_coverage_incomplete:" + flow)
     if not self_consumption_complete:
         energy_totals.pop("pv_self_consumption_kwh", None)
@@ -612,7 +613,7 @@ def summarize_period(data: dict[str, Any], start_date: str, end_date: str) -> di
         "energy_kwh": {key: round(value, 6) for key, value in energy_totals.items()},
         "observed_flows": sorted(observed_flows),
         "observed_valuations": sorted(observed_valuations),
-        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data)} for flow, count in flow_day_counts.items()},
+        "flow_coverage": {flow: {"days_with_data": count, "days_with_any_data": len(days_with_data), "days_expected": expected_days, "coverage_ratio": round(count / expected_days, 6)} for flow, count in flow_day_counts.items()},
         "financial_eur": {key: round(value, 6) for key, value in finance_totals.items()},
         "pv_self_consumption_ratio": round(pv_self / energy_totals["pv_generation_kwh"], 6)
         if has_export_meter and "pv_self_consumption" in observed_flows and self_consumption_complete and "pv_self_consumption_kwh" in energy_totals
