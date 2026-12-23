@@ -175,6 +175,20 @@ class EnergyModelTests(unittest.TestCase):
         self.assertTrue(backend.flushed)
         self.assertTrue(data["external_history_backend_used"])
 
+    def test_history_provider_queries_valuations_by_time_and_type(self):
+        data = ensure_energy_schema({})
+        valuation = make_energy_valuation(
+            "interval-1", self.start, self.end, "import", 1.0, 0.25,
+            valuation_type="cost",
+        )
+        data["energy_valuations"].append(valuation)
+        provider = HomeAssistantStoreHistoryProvider()
+        start = self.start + timedelta(minutes=2)
+        end = self.end + timedelta(minutes=2)
+        self.assertEqual(provider.query_valuations(data, start, end), [valuation])
+        self.assertEqual(provider.query_valuations(data, start, end, {"revenue"}), [])
+        self.assertEqual(provider.query_valuations(data, self.end, end), [])
+
     def test_history_provider_queries_overlapping_intervals(self):
         data = ensure_energy_schema({})
         interval = make_energy_interval("grid:import", "house:grid", "grid_import", self.start, self.end, 1.0)
