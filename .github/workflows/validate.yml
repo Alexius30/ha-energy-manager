@@ -2,7 +2,7 @@ name: Validate integration
 
 on:
   push:
-    branches: [main, 'feature/**']
+    branches: [main, 'feature/**', 'energy-model-audit-**']
   pull_request:
   workflow_dispatch:
 
