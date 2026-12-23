@@ -280,7 +280,7 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
 
             # The PV self-consumption energy is generation minus export. Only
             # create an avoided-cost valuation when the cumulative intervals align.
-            if pv_deltas:
+            if pv_deltas and export_source:
                 aligned = (
                     export_delta is not None
                     and export_quality == "normal"
