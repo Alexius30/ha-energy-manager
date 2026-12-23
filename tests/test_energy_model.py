@@ -95,6 +95,21 @@ class EnergyModelTests(unittest.TestCase):
         self.assertAlmostEqual(report["financial_eur"]["grid_import_cost_eur"], 0.28)
         self.assertIn("estimated", report["quality_flags"])
 
+    def test_report_coverage_uses_all_calendar_days_in_requested_range(self):
+        data = ensure_energy_schema({})
+        data["daily_energy"]["2026-12-22"] = {
+            "grid_import_kwh": 1.0,
+            "observed_flows": ["grid_import"],
+            "quality_flags": [],
+        }
+        report = summarize_period(data, "2026-12-22", "2026-12-24")
+        coverage = report["flow_coverage"]["grid_import"]
+        self.assertEqual(coverage["days_with_data"], 1)
+        self.assertEqual(coverage["days_with_any_data"], 1)
+        self.assertEqual(coverage["days_expected"], 3)
+        self.assertAlmostEqual(coverage["coverage_ratio"], 1 / 3)
+        self.assertIn("flow_coverage_incomplete:grid_import", report["quality_flags"])
+
     def test_legacy_migration_preserves_totals_without_double_count(self):
         legacy = {
             "daily_totals": {"2026-12-22": {"pv_production_kwh": 4.0, "grid_import_kwh": 1.0, "grid_export_kwh": 2.0, "quality_flags": []}},
