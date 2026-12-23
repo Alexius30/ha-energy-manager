@@ -581,7 +581,7 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
         row = candidate["daily_financials"].setdefault(day, {
             "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
             "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
-            "quality_flags": [],
+            "observed_valuations": [], "quality_flags": [],
         })
         row["grid_import_cost_eur"] = float(old.get("grid_import_cost_eur", 0.0))
         row["feed_in_revenue_eur"] = float(old.get("feed_in_revenue_eur", 0.0))
@@ -589,6 +589,10 @@ def migrate_legacy_energy_data(data: dict[str, Any]) -> dict[str, Any]:
             "net_energy_cost_eur",
             row["grid_import_cost_eur"] - row["feed_in_revenue_eur"],
         ))
+        if "grid_import_cost_eur" in old and "cost" not in row["observed_valuations"]:
+            row["observed_valuations"].append("cost")
+        if "feed_in_revenue_eur" in old and "revenue" not in row["observed_valuations"]:
+            row["observed_valuations"].append("revenue")
         row["quality_flags"] = sorted(set(row.get("quality_flags", [])) | set(old.get("quality_flags", [])))
     known_tariff_versions = {item.get("tariff_version_id") for item in candidate["tariff_versions"]}
     for legacy_tariff in candidate.get("price_history", []):
