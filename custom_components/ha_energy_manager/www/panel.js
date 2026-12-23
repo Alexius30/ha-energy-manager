@@ -498,6 +498,14 @@ class HaEnergyManagerPanel extends HTMLElement {
       const revenue = Number(money.feed_in_revenue_eur || 0);
       const avoided = Number(money.avoided_grid_cost_eur || 0);
       const net = Number(money.net_energy_cost_eur ?? (cost - revenue));
+      const qualityFlags = [...new Set([...(energy.quality_flags || []), ...(money.quality_flags || [])])];
+      const qualityLabel = qualityFlags.length ? qualityFlags.join(", ") : "Keine Qualitätswarnung";
+      if (Object.keys(money).length) {
+        hasCostData ||= "grid_import_cost_eur" in money;
+        hasRevenueData ||= "feed_in_revenue_eur" in money;
+        hasAvoidedData ||= "avoided_grid_cost_eur" in money;
+        hasNetData ||= "net_energy_cost_eur" in money;
+      }
       totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
       totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
       if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
