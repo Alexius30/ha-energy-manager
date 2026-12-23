@@ -121,6 +121,8 @@ class HaEnergyManagerCostSensor(CoordinatorEntity, SensorEntity):
             amount = float(finance.get("grid_import_cost_eur", legacy.get("grid_import_cost_eur", 0)))
             quantity = float(energy.get("grid_import_kwh", legacy.get("grid_import_kwh", 0)))
             return round(amount / quantity, 6) if quantity > 0 else None
+        if not finance and not legacy:
+            return None
         return round(float(finance.get(self.key, legacy.get(self.key, 0))), 6)
 
     @property
@@ -159,9 +161,14 @@ class HaEnergyManagerDailyMetricSensor(CoordinatorEntity, SensorEntity):
         if self.key == "pv_self_consumption_ratio":
             generation = record.get("pv_generation_kwh")
             self_consumption = record.get("pv_self_consumption_kwh")
+            if "pv_self_consumption" not in record.get("observed_flows", []):
+                return None
             if not isinstance(generation, (int, float)) or generation <= 0 or not isinstance(self_consumption, (int, float)):
                 return None
             return round(self_consumption / generation * 100, 2)
+        flow_type = self.key.removesuffix("_kwh")
+        if flow_type not in record.get("observed_flows", []):
+            return None
         value = record.get(self.key)
         return round(float(value), 6) if isinstance(value, (int, float)) else None
 
