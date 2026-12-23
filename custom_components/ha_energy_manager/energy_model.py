@@ -705,7 +705,7 @@ def sync_tariff_versions(
             active[(version.get("tariff_id"), version.get("direction"))] = version
     for key, old in active.items():
         new = desired.get(key)
-        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source")
+        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source", "source_entity_id")
         if new is None or any(old.get(field) != new.get(field) for field in comparable):
             old["effective_to"] = effective
     for key, version in desired.items():
