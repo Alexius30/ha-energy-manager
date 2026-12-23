@@ -344,6 +344,47 @@ def _add_daily_energy(daily: dict[str, Any], interval: dict[str, Any]) -> None:
         cursor = stop
 
 
+def _add_daily_valuation(daily: dict[str, Any], valuation: dict[str, Any]) -> None:
+    """Add an immutable valuation amount to the affected local calendar days."""
+    start = datetime.fromisoformat(valuation["start"])
+    end = datetime.fromisoformat(valuation["end"])
+    seconds = (end - start).total_seconds()
+    if seconds <= 0:
+        return
+    field = {
+        "cost": "grid_import_cost_eur",
+        "revenue": "feed_in_revenue_eur",
+        "avoided_cost": "avoided_grid_cost_eur",
+    }.get(valuation["valuation_type"])
+    if field is None:
+        raise ValueError("Unbekannter Bewertungstyp.")
+    cursor = start
+    while cursor < end:
+        midnight = datetime.combine(cursor.date() + timedelta(days=1), time.min, tzinfo=cursor.tzinfo)
+        stop = min(end, midnight)
+        fraction = (stop - cursor).total_seconds() / seconds
+        row = daily.setdefault(cursor.date().isoformat(), {
+            "grid_import_cost_eur": 0.0, "feed_in_revenue_eur": 0.0,
+            "avoided_grid_cost_eur": 0.0, "net_energy_cost_eur": 0.0,
+            "quality_flags": [],
+        })
+        row[field] = round(float(row.get(field, 0)) + float(valuation["amount_eur"]) * fraction, 9)
+        if valuation.get("quality") != "measured" and valuation.get("quality") not in row["quality_flags"]:
+            row["quality_flags"].append(valuation["quality"])
+        row["net_energy_cost_eur"] = round(
+            float(row.get("grid_import_cost_eur", 0)) - float(row.get("feed_in_revenue_eur", 0)), 9
+        )
+        cursor = stop
+
+
+def _refresh_daily_derived(data: dict[str, Any]) -> None:
+    """Refresh net cash costs without rewriting historic energy quantities."""
+    for row in data["daily_financials"].values():
+        cost = float(row.get("grid_import_cost_eur", 0))
+        revenue = float(row.get("feed_in_revenue_eur", 0))
+        row["net_energy_cost_eur"] = round(cost - revenue, 9)
+
+
 def mark_daily_quality(data: dict[str, Any], day: date, flag: str) -> dict[str, Any]:
     """Attach an explicit incomplete/estimated-data marker to a daily rollup."""
     candidate = ensure_energy_schema(data)
