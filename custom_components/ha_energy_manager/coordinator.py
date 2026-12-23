@@ -251,10 +251,13 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     canonical_baselines[canonical_key] = {"value": source["value"], "timestamp": timestamp.isoformat()}
                 if quality == "baseline":
                     candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_initial_baseline:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
                 elif quality == "invalid":
                     candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_unavailable:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
                 if quality == "reset_detected":
                     candidate = mark_daily_quality(candidate, timestamp.date(), "pv_meter_reset:" + source["entity_id"])
+                    candidate = mark_daily_quality(candidate, timestamp.date(), "pv_self_consumption_incomplete")
                 if quality != "normal" or delta is None or delta < 0 or not previous_time:
                     continue
                 try:
