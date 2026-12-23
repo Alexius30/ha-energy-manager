@@ -176,6 +176,15 @@ class EnergyModelTests(unittest.TestCase):
         self.assertEqual(len(migrated["energy_valuations"]), 1)
         self.assertAlmostEqual(migrated["daily_financials"]["2026-12-22"]["grid_import_cost_eur"], 0.2)
 
+    def test_period_summary_does_not_invent_zero_for_unobserved_flows(self):
+        data = ensure_energy_schema({})
+        interval = make_energy_interval("pv:roof", "pv:roof", "pv_generation", self.start, self.end, 1.0)
+        data = append_energy_interval(data, interval)
+        report = summarize_period(data, "2026-12-22", "2026-12-23")
+        self.assertEqual(report["energy_kwh"]["pv_generation_kwh"], 1.0)
+        self.assertNotIn("grid_import_kwh", report["energy_kwh"])
+        self.assertIn("pv_generation", report["observed_flows"])
+
     def test_incomplete_pv_self_consumption_is_not_reported_as_a_partial_total(self):
         data = ensure_energy_schema({})
         data["energy_sources"] = [{"role": "grid_export", "enabled": True}]
