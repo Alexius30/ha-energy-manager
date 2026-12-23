@@ -470,6 +470,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     const snapshot = snapshotId ? (data.billing_periods || []).find((item) => item.period_id === snapshotId && item.locked) : null;
     const snapshotEnergy = snapshot?.report?.energy_kwh || {};
     const snapshotFinance = snapshot?.report?.financial_eur || {};
+    const observedFlows = new Set(snapshot?.report?.observed_flows || keys.flatMap((key) => (daily[key] || {}).observed_flows || []));
+    let hasCostData = false, hasRevenueData = false, hasAvoidedData = false, hasNetData = false;
     const totals = {
       pv: 0, home: 0, self: 0, import: 0, export: 0,
       cost: 0, revenue: 0, avoided: 0, net: 0
@@ -478,8 +480,13 @@ class HaEnergyManagerPanel extends HTMLElement {
     let hasSelfConsumptionIncomplete = false;
     const rows = keys.map((key) => {
       const energy = daily[key] || legacy[key] || {};
-      const old = legacy[key] || {};
       const money = finance[key] || data.daily_costs?.[key] || {};
+      const flows = new Set(energy.observed_flows || []);
+      if (!energy.observed_flows && legacy[key]) {
+        if ("pv_production_kwh" in legacy[key]) flows.add("pv_generation");
+        if ("grid_import_kwh" in legacy[key]) flows.add("grid_import");
+        if ("grid_export_kwh" in legacy[key]) flows.add("grid_export");
+      }
       const pv = Number(energy.pv_generation_kwh ?? energy.pv_production_kwh ?? 0);
       const home = Number(energy.home_consumption_kwh || 0);
       const self = energy.pv_self_consumption_kwh;
@@ -494,7 +501,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       totals.pv += pv; totals.home += home; totals.import += imp; totals.export += exp;
       totals.cost += cost; totals.revenue += revenue; totals.avoided += avoided; totals.net += net;
       if (typeof self === "number" && !selfIncomplete) { totals.self += self; hasSelfConsumption = true; }
-      return `<tr><td>${key}</td><td>${this._format(pv)}</td><td>${this._format(home)}</td><td>${selfIncomplete ? "Unvollständig" : typeof self === "number" ? this._format(self) : "–"}</td><td>${this._format(imp)}</td><td>${this._format(exp)}</td><td>${this._format(cost)} €</td><td>${this._format(revenue)} €</td><td>${this._format(avoided)} €</td><td>${this._format(net)} €</td><td>${this._escape(qualityLabel)}</td></tr>`;
+      return `<tr><td>${key}</td><td>${flows.has("pv_generation") ? this._format(pv) : "–"}</td><td>${flows.has("home_consumption") ? this._format(home) : "–"}</td><td>${selfIncomplete ? "Unvollständig" : flows.has("pv_self_consumption") && typeof self === "number" ? this._format(self) : "–"}</td><td>${flows.has("grid_import") ? this._format(imp) : "–"}</td><td>${flows.has("grid_export") ? this._format(exp) : "–"}</td><td>${"grid_import_cost_eur" in money ? this._format(cost) + " €" : "–"}</td><td>${"feed_in_revenue_eur" in money ? this._format(revenue) + " €" : "–"}</td><td>${"avoided_grid_cost_eur" in money ? this._format(avoided) + " €" : "–"}</td><td>${"net_energy_cost_eur" in money ? this._format(net) + " €" : "–"}</td><td>${this._escape(qualityLabel)}</td></tr>`;
     }).join("");
     if (snapshot) {
       totals.pv = Number(snapshotEnergy.pv_generation_kwh || 0);
@@ -508,6 +515,10 @@ class HaEnergyManagerPanel extends HTMLElement {
       totals.net = totals.cost - totals.revenue;
       hasSelfConsumption = typeof snapshotEnergy.pv_self_consumption_kwh === "number";
       hasSelfConsumptionIncomplete = (snapshot.report?.quality_flags || []).includes("pv_self_consumption_incomplete");
+      hasCostData = "grid_import_cost_eur" in snapshotFinance;
+      hasRevenueData = "feed_in_revenue_eur" in snapshotFinance;
+      hasAvoidedData = "avoided_grid_cost_eur" in snapshotFinance;
+      hasNetData = hasCostData || hasRevenueData;
     }
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
     const metric = (name, value, unit = "") => `<article><span>${name}</span><strong>${value}${unit ? " " + unit : ""}</strong></article>`;
@@ -525,15 +536,15 @@ class HaEnergyManagerPanel extends HTMLElement {
           <label class="field"><span>Bis</span><input id="custom-end" type="date" value="${this._customEnd}"></label>`}
       </div>
       <div class="history-summary">
-        ${metric("PV-Erzeugung", this._format(totals.pv), "kWh")}
-        ${metric("Hausverbrauch", this._format(totals.home), "kWh")}
+        ${metric("PV-Erzeugung", observedFlows.has("pv_generation") ? this._format(totals.pv) : "Nicht verfügbar", observedFlows.has("pv_generation") ? "kWh" : "")}
+        ${metric("Hausverbrauch", observedFlows.has("home_consumption") ? this._format(totals.home) : "Nicht verfügbar", observedFlows.has("home_consumption") ? "kWh" : "")}
         ${metric("PV-Eigenverbrauch", hasSelfConsumptionIncomplete ? "Unvollständig" : hasSelfConsumption ? this._format(totals.self) : "Nicht ermittelbar", hasSelfConsumption && !hasSelfConsumptionIncomplete ? "kWh" : "")}
-        ${metric("Netzbezug", this._format(totals.import), "kWh")}
-        ${metric("Netzeinspeisung", this._format(totals.export), "kWh")}
-        ${metric("Bezugskosten", this._format(totals.cost), "€")}
-        ${metric("Einspeiseerlöse", this._format(totals.revenue), "€")}
-        ${metric("Vermiedene Kosten", this._format(totals.avoided), "€")}
-        ${metric("Nettostromkosten", this._format(totals.net), "€")}
+        ${metric("Netzbezug", observedFlows.has("grid_import") ? this._format(totals.import) : "Nicht verfügbar", observedFlows.has("grid_import") ? "kWh" : "")}
+        ${metric("Netzeinspeisung", observedFlows.has("grid_export") ? this._format(totals.export) : "Nicht verfügbar", observedFlows.has("grid_export") ? "kWh" : "")}
+        ${metric("Bezugskosten", hasCostData ? this._format(totals.cost) : "Nicht verfügbar", hasCostData ? "€" : "")}
+        ${metric("Einspeiseerlöse", hasRevenueData ? this._format(totals.revenue) : "Nicht verfügbar", hasRevenueData ? "€" : "")}
+        ${metric("Vermiedene Kosten", hasAvoidedData ? this._format(totals.avoided) : "Nicht verfügbar", hasAvoidedData ? "€" : "")}
+        ${metric("Nettostromkosten", hasNetData ? this._format(totals.net) : "Nicht verfügbar", hasNetData ? "€" : "")}
       </div>
       ${this._statisticsChartsMarkup()}
       <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th><th>Datenqualität</th></tr></thead><tbody>${rows || '<tr><td colspan="11">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
