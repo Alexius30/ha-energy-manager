@@ -153,8 +153,13 @@ def make_energy_interval(
         raise ValueError("Unbekannte Datenqualitätsstufe.")
     start_iso, end_iso = _iso(start), _iso(end)
     start_dt, end_dt = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
-    if end_dt <= start_dt:
-        raise ValueError("Intervallende muss nach Intervallbeginn liegen.")
+    if (start_dt.tzinfo is None) != (end_dt.tzinfo is None):
+        raise ValueError("Intervallbeginn und -ende müssen beide Zeitzonen besitzen oder beide ohne Zeitzone sein.")
+    try:
+        if end_dt <= start_dt:
+            raise ValueError("Intervallende muss nach Intervallbeginn liegen.")
+    except TypeError as err:
+        raise ValueError("Intervallbeginn und -ende verwenden inkompatible Zeitzonen.") from err
     amount = float(energy_kwh)
     if not isfinite(amount) or amount < 0:
         raise ValueError("Intervallenergie muss endlich und nicht negativ sein.")
@@ -212,8 +217,14 @@ def make_energy_valuation(
     if quality not in QUALITY_LEVELS:
         raise ValueError("Unbekannte Datenqualitätsstufe.")
     start_iso, end_iso = _iso(segment_start), _iso(segment_end)
-    if datetime.fromisoformat(end_iso) <= datetime.fromisoformat(start_iso):
-        raise ValueError("Bewertungsende muss nach Bewertungsbeginn liegen.")
+    start_dt, end_dt = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
+    if (start_dt.tzinfo is None) != (end_dt.tzinfo is None):
+        raise ValueError("Bewertungsbeginn und -ende müssen beide Zeitzonen besitzen oder beide ohne Zeitzone sein.")
+    try:
+        if end_dt <= start_dt:
+            raise ValueError("Bewertungsende muss nach Bewertungsbeginn liegen.")
+    except TypeError as err:
+        raise ValueError("Bewertungsbeginn und -ende verwenden inkompatible Zeitzonen.") from err
     kind = valuation_type or ("cost" if direction == "import" else "revenue")
     if kind not in {"cost", "revenue", "avoided_cost"}:
         raise ValueError("Ungültiger Bewertungstyp.")
@@ -867,7 +878,7 @@ def sync_tariff_versions(
             old["effective_to"] = effective
     for key, version in desired.items():
         old = active.get(key)
-        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source")
+        comparable = ("price_eur_kwh", "name", "start_time", "end_time", "weekdays", "enabled", "valid_from", "valid_to", "source", "source_entity_id", "is_base")
         if old is None or any(old.get(field) != version.get(field) for field in comparable):
             candidate["tariff_versions"].append(version)
     return candidate
