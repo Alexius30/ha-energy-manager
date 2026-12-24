@@ -8,11 +8,13 @@ from zoneinfo import ZoneInfo
 try:
     from .tariff_forecast import build_tariff_forecast
     from .storage_protection import preview_from_config
+    from .ev_state import effective_limits, point_state
     from .configuration_checks import configuration_checks
     from .entity_bindings import FIELDS, read_binding, field, amp_options
 except ImportError:
     from tariff_forecast import build_tariff_forecast
     from storage_protection import preview_from_config
+    from ev_state import effective_limits, point_state
     from configuration_checks import configuration_checks
     from entity_bindings import FIELDS, read_binding, field, amp_options
 
@@ -117,13 +119,14 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
     current = rule["current_a"]
     power = None
     if point and current is not None:
-        lo, hi, step = (point.get(k) for k in ("min_current_a","max_current_a","current_step_a"))
+        bounds=effective_limits(point,get_state)
+        lo, hi, step = (bounds[k] for k in ("min","max","step")) if bounds else (None,None,None)
         entity = point.get("bindings",{}).get("set_current",{}).get("entity_id")
         state = get_state(entity) if entity else None
         attrs = state.attributes if state else {}
         def fits(lo, hi, step):
             return all(isinstance(v,(float,int)) and not isinstance(v,bool) and isfinite(v) for v in (lo,hi,step)) and step > 0 and lo <= current <= hi and abs((current-lo)/step-round((current-lo)/step)) < 1e-6
-        valid = fits(lo, hi, step) and (current in amp_options(state) if entity and entity.startswith("select.") else fits(attrs.get("min"),attrs.get("max"),attrs.get("step")))
+        valid = bool(bounds and (current in bounds["choices"] if entity and entity.startswith("select.") else fits(lo,hi,step) and fits(attrs.get("min"),attrs.get("max"),attrs.get("step"))))
         if vehicle:
             vmin, vmax = vehicle.get("min_current_a"), vehicle.get("max_current_a")
             valid = valid and (vmin is None or vmin <= current) and (vmax is None or current <= vmax)
@@ -131,13 +134,13 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
         phases = {"single_phase":1,"three_phase":3}.get(rule["phase"])
         if not rule["phase"] and point.get("phases") in ("1","3"):
             phases = int(point["phases"])
-        if phases and (str(phases) not in (point.get("phases") or "") or vehicle and vehicle.get("phases") and str(phases) not in vehicle["phases"]):
+        if phases and (point.get("phases") and str(phases) not in point["phases"] or vehicle and vehicle.get("phases") and str(phases) not in vehicle["phases"]):
             checks.append({"label":"Phasenwahl","status":"invalid","detail":"Gewählte Phase wird nicht unterstützt","solution":"Unterstützte Phasen in E-Auto prüfen oder Modus unverändert lassen."})
         elif phases and valid:
             power = current * 230 * phases / 1000
-            limits = [point.get("max_power_kw")] + ([vehicle["max_power_kw"]] if vehicle and vehicle.get("max_power_kw") else [])
+            limits = ([point["max_power_kw"]] if point.get("max_power_kw") else []) + ([vehicle["max_power_kw"]] if vehicle and vehicle.get("max_power_kw") else [])
             if any(not isinstance(v,(int,float)) or v <= 0 for v in limits) or any(power > v*1.01 for v in limits):
-                checks.append({"label":"Nennleistung","status":"invalid","detail":"Leistungsgrenze fehlt oder überschritten","solution":"Maximale AC-Leistung in den technischen Eigenschaften ergänzen oder Ladestrom senken."})
+                checks.append({"label":"Nennleistung","status":"invalid","detail":"Leistungsgrenze überschritten","solution":"Maximale AC-Leistung in den technischen Eigenschaften ergänzen oder Ladestrom senken."})
                 power = None
             elif limits:
                 power = min(power,*limits)
@@ -152,7 +155,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
     uses_time = bool(rule["start_time"] or rule["end_time"])
     price_config = config.get("price", {}) if uses_price else {}
     binding = read_binding({"entity_id":price_config.get("price_entity")},field("Preis",unit="€/kWh",minimum=0,maximum=100),get_state,now)
-    live_price = binding["value"] if binding["quality"] == "valid" and binding["updated_at"] else None
+    live_price = binding["value"] if binding["quality"] == "valid" else None
     forecast = build_tariff_forecast(price_config, now, zone, live_price) if uses_price else {
         "start":now.isoformat(), "end":(now+timedelta(hours=48)).isoformat(), "time_zone":zone,
         "current":{"import":{"price_eur_kwh":None,"source":"not_required"}},
@@ -168,7 +171,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
     current_tariff = forecast["current"]["import"]
     current_price = current_tariff["price_eur_kwh"] if current_tariff["source"] != "fallback" else None
     live = evaluate(rule, now.astimezone(ZoneInfo(zone)), price=current_price, pv=budget["available_w"],
-                    soc=soc.get("value") if soc.get("quality") == "valid" and soc.get("updated_at") else None)
+                    soc=soc.get("value") if soc.get("quality") == "valid" else None)
     # Forecast never extrapolates reactive inputs. Split at minute and exact tariff boundaries.
     windows = []
     z = ZoneInfo(zone)
@@ -188,12 +191,22 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
     if "pv" in rule["conditions"] and power is not None and live[0] == "eligible" and budget["available_w"] < power*1000:
         live = ("outside","PV-Überschuss reicht für den eingestellten Ladestrom nicht aus")
     ready = bool(checks) and all(c["status"]=="ready" for c in checks)
+    physical = point_state(point,get_state) if point else {}
+    connection = physical.get("connected")
+    # Keep condition and readiness semantics separate; a fulfilled condition
+    # never implies that a disconnected vehicle is actually able to charge.
+    live_effect = ("Konfiguration unvollständig oder fehlerhaft" if not ready else
+                   "Fahrzeug nicht verbunden · keine Ladung" if connection is False else
+                   "Verbindung nicht eindeutig · keine Freigabe" if connection is None else
+                   "Würde Laden freigeben (nur Vorschau)" if live[0]=="eligible" else
+                   "Würde keine Freigabe auslösen")
+
     eligible = [w for w in windows if w["status"]=="eligible"]
     hours = sum((datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600 for w in eligible)
     # Upper bound, not a charging forecast; no assumption about connection/SoC.
     energy = round(power*hours,2) if (uses_time or uses_price) and power is not None and ready else None
     cost = round(sum(power*(datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600*w["price"] for w in eligible),2) if uses_price and energy is not None and all(w["price"] is not None for w in eligible) else None
-    return dict(uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],pv_w=budget["available_w"]),
+    return dict(uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"]),
                 power_kw=power,energy_upper_kwh=energy,grid_cost_upper_eur=cost,activation_allowed=False,activation_reason=ACTIVATION_LOCK)
 
 

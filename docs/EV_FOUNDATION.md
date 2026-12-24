@@ -20,3 +20,12 @@ No concurrent control with EVCC is introduced; all associated controls are metad
 ## 0.9.8b3
 
 Incomplete EV configuration is persisted with nullable technical fields. Strict units and actual invalid inputs remain validated. Readiness is evaluated independently in the configuration checks endpoint, including missing and unavailable entities, per charge point. Device selection uses the authenticated HA registry endpoint, reusable profile declarations and one shared browser matching engine; existing selections are preserved by default. Scope can be expanded explicitly, and metadata is filled only if empty or still the default name. No actuator or session collector is added.
+
+
+## 0.9.8b6 – EV-Neuarchitektur
+
+- Fahrzeug: SoC aus HA, Kapazität ausschließlich manuell; technische Fahrzeuggrenzen optional. Alte Kapazitäts-/Phasenzuordnungen werden archiviert, nicht als Messwerte weiterverwendet. Der vorhandene Update-Backup-Mechanismus greift vor der Migration.
+- Wallbox: Ladeleistung (W), Status bzw. Verbindung, Freigabeaktion und Stromaktion. Der zulässige Bereich kommt aus HA number (min/max/step) oder eindeutigen A-Select-Optionen; manuelle Eingaben dürfen ihn nur einschränken.
+- go-e: Car state, Force state, Allowed to charge, Allowed charge current, Phase switch mode sind verschiedene Funktionen. Energiezähler dürfen Wh oder kWh liefern, intern kWh. Renault: Batterie (%), Ladezustand, Stecker, Soll-Ladestand, Restreichweite und optionale weitere Werte. Verfügbare Batterieenergie ist keine Kapazität.
+- Zentrale Zustandslogik in ev_state.py; interne Snapshot-Aktualisierung nur durch Änderungen an konfigurierten HA-Entitäten. Keine pauschale Altersgrenze, kein Ersatz fehlender Werte durch Null. Separate Ladepunktverbindung, keine Ableitung aus Fahrzeug-Cloudzustand. L1/L2/L3 müssen drei unterschiedliche tatsächliche Strommessungen sein; 0,5 A Einschalt- und 0,2 A Ausschaltschwelle, niemals aus dem ausgewählten Phasenmodus ableiten. Fehlende Phase = Anzahl unbekannt. Keine Speicherung der Rohwerte.
+- Globale und regelbezogene Prüfungen unterscheiden Grundfunktionen, optionale Diagnosen und Phasenwahl. Unbekannte optionale Fehlerdiagnose wird nicht als Fehlerfreiheit interpretiert; eine bekannte Störung blockiert. Aktive Regelsteuerung bleibt gesperrt. Vor Freigabe sind echte HA-/Wallbox-Tests und eine Befehls-/Rückmeldesicherheitsprüfung erforderlich.

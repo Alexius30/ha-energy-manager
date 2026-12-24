@@ -5,9 +5,9 @@ import re
 
 
 def field(label, domains=("sensor",), unit=None, *, required=False, modes=(), control=False,
-          minimum=None, maximum=None, max_age=300):
+          minimum=None, maximum=None, max_age=None):
     return dict(label=label, domains=list(domains), unit=unit, required=required,
-                modes=list(modes), control=control, minimum=minimum, maximum=maximum, max_age=max_age)
+                modes=list(modes), control=control, minimum=minimum, maximum=maximum, max_age=None)
 
 
 PHASE_MODES = ("automatic", "single_phase", "three_phase")
@@ -15,7 +15,6 @@ CHARGE_STATES = ("disconnected", "connected", "waiting", "charging", "paused", "
 BOOL = ("yes", "no")
 VEHICLE_FIELDS = {
     "soc": field("Batterie-Ladezustand", unit="%", required=True, minimum=0, maximum=100, max_age=3600),
-    "capacity": field("Nutzbare Batteriekapazität", unit="kWh", minimum=0, max_age=None),
     "available_energy": field("Verfügbare Batterieenergie", unit="kWh", minimum=0, max_age=3600),
     "admissible_power": field("Zulässige Fahrzeug-Ladeleistung", unit="kW", minimum=0, max_age=3600),
     "range": field("Restreichweite", unit="km", minimum=0, max_age=3600),
@@ -45,7 +44,6 @@ POINT_FIELDS = {
     "allowed_current": field("Erlaubter Ladestrom", unit="A", minimum=0),
     **{f"current_l{i}": field(f"Strom L{i}", unit="A", minimum=0) for i in range(1, 4)},
     **{f"voltage_l{i}": field(f"Spannung L{i}", unit="V", minimum=0) for i in range(1, 4)},
-    "active_phases": field("Tatsächlich aktive Phasen", modes=("0", "1", "2", "3")),
     "phase_mode": field("Eingestellter Phasenmodus", ("sensor", "select", "number", "switch"), modes=PHASE_MODES),
     "temperature": field("Temperatur", unit="°C"),
     "rfid": field("RFID / Fahrzeugkennung"),
@@ -55,18 +53,22 @@ POINT_FIELDS = {
     "set_power": field("Ladeleistung begrenzen", ("number",), "W", control=True, minimum=0),
     "reset": field("Wallbox zurücksetzen", ("button",), control=True),
 }
+# Only these energy roles explicitly accept Wh as an alternative to kWh.
+for role in ("energy_total", "energy_session"):
+    POINT_FIELDS[role]["accepted_units"] = ["kWh", "Wh"]
+for spec in (VEHICLE_FIELDS["status"], POINT_FIELDS["status"]):
+    spec["multi_mapping"] = True
 POINT_FIELDS["error"]["fault_enum"] = True
 POINT_FIELDS["set_current"]["amp_select"] = True
 FIELDS = {"vehicles": VEHICLE_FIELDS, "charge_points": POINT_FIELDS}
 # Semantic role, independent of whether an incomplete configuration can be saved.
 for kind, specs in FIELDS.items():
     for role, spec in specs.items():
-        required_for = ({"soc":"Ziel-SoC", "capacity":"Energieabschätzung"} if kind == "vehicles" else {
+        required_for = ({"soc":"Ziel-SoC"} if kind == "vehicles" else {
             "power":"Alle Laderegeln", "connected":"Alle Laderegeln (oder Ladestatus)",
             "status":"Verbindung / Fehler", "enable":"Alle Laderegeln", "set_current":"Alle Laderegeln",
-            "set_phase":"Phasenwahl", "active_phases":"Phasenprüfung",
-            "phase_mode":"Phasenprüfung", "allowed":"Freigabeprüfung", "current_limit":"Stromprüfung",
-            "available":"Sicherheitsprüfung", "error":"Sicherheitsprüfung"
+            "set_phase":"Phasenwahl", "allowed":"Freigabe-Rückmeldung",
+            "current_l1":"Phasenerkennung", "current_l2":"Phasenerkennung", "current_l3":"Phasenerkennung"
         }).get(role)
         spec["required_for"] = required_for
         spec["category"] = ("control" if spec["control"] else "measurement" if required_for else "optional")
@@ -110,7 +112,7 @@ def unit_matches(state, spec, entity):
     if spec["unit"] is None: return True
     if spec.get("amp_select") and entity.startswith("select."):
         return bool(amp_options(state))
-    return state.attributes.get("unit_of_measurement") == spec["unit"]
+    return state.attributes.get("unit_of_measurement") in spec.get("accepted_units", [spec["unit"]])
 
 
 def validate_binding(binding, spec, get_state, *, previous=None, forbidden=frozenset(), allow_incomplete=False):
@@ -134,11 +136,17 @@ def validate_binding(binding, spec, get_state, *, previous=None, forbidden=froze
     if not isinstance(mapping, dict) or set(mapping) - set(spec["modes"]):
         raise ValueError(f"{spec['label']}: Ungültige Statuszuordnung.")
     mapping = {key: value for key, value in mapping.items() if value != ""}
-    if any(not isinstance(value, str) or len(value) > 128 for value in mapping.values()) or len(set(mapping.values())) != len(mapping):
+    if spec.get("multi_mapping"):
+        if any(not isinstance(v,(str,list)) or isinstance(v,list) and len(v)>64 for v in mapping.values()):
+            raise ValueError(f"{spec['label']}: Ungültige Statuswerte.")
+        raw_values = [value for v in mapping.values() for value in (v if isinstance(v,list) else [v])]
+    else:
+        raw_values = list(mapping.values())
+    if any(not isinstance(value, str) or not value or len(value) > 128 for value in raw_values) or len(set(raw_values)) != len(raw_values):
         raise ValueError(f"{spec['label']}: Statuswerte müssen eindeutig sein.")
     domain = entity.split(".")[0]
     options = state_options(state, domain)
-    if options and any(value not in options for value in mapping.values()) and not (unchanged and mapping == previous.get("mapping")):
+    if options and any(value not in options for value in raw_values) and not (unchanged and mapping == previous.get("mapping")):
         raise ValueError(f"{spec['label']}: Option nicht verfügbar.")
     if domain == "number" and spec["modes"]:
         if len({numeric_value(v) for v in mapping.values()}) != len(mapping):
@@ -165,8 +173,10 @@ def read_binding(binding, spec, get_state, now=None):
     entity = binding.get("entity_id")
     state = get_state(entity) if entity else None
     result = dict(entity_id=entity, value=None, unit=spec["unit"], quality="not_configured" if not entity else "unavailable", updated_at=None)
-    if not state or state.state in ("unknown", "unavailable"):
+    if not state:
         return result
+    if state.state in ("unknown", "unavailable"):
+        return {**result, "quality": state.state, "raw": state.state}
     stamp = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
     if stamp:
         result["updated_at"] = stamp.isoformat()
@@ -178,6 +188,8 @@ def read_binding(binding, spec, get_state, now=None):
             value = next(k for k,v in amp_options(state).items() if v == raw) if spec.get("amp_select") and entity.startswith("select.") else numeric_value(raw)
         except (TypeError, ValueError, StopIteration):
             return {**result, "quality": "invalid_value"}
+        if spec.get("accepted_units") and state.attributes.get("unit_of_measurement") == "Wh":
+            value /= 1000
         if spec["minimum"] is not None and value < spec["minimum"] or spec["maximum"] is not None and value > spec["maximum"]:
             return {**result, "quality": "invalid_value"}
     elif spec["modes"]:
@@ -185,7 +197,7 @@ def read_binding(binding, spec, get_state, now=None):
         if set(BOOL).issubset(spec["modes"]) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
             mapping = {"yes": "on", "no": "off"}
         try:
-            value = next((mode for mode, option in mapping.items() if option == raw or (entity.startswith("number.") and numeric_value(option) == numeric_value(raw))), None)
+            value = next((mode for mode, option in mapping.items() if raw in (option if isinstance(option,list) else [option]) or (entity.startswith("number.") and numeric_value(option) == numeric_value(raw))), None)
         except (ValueError, TypeError):
             value = None
         if value is None and spec.get("fault_enum") and mapping.get("no"):
@@ -194,5 +206,4 @@ def read_binding(binding, spec, get_state, now=None):
             return {**result, "raw": raw, "quality": "unmapped"}
     else:
         value = raw
-    stale = bool(stamp and spec["max_age"] and ((now or datetime.now(timezone.utc))-stamp).total_seconds() > spec["max_age"])
-    return {**result, "value": value, "raw": raw, "quality": "stale" if stale else "valid"}
+    return {**result, "value": value, "raw": raw, "quality": "valid"}

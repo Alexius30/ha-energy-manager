@@ -1,5 +1,5 @@
 /** Device-scoped suggestions only; manual confirmation is mandatory. */
-import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b5";
+import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b6";
 
 const words = text => String(text||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 const terms = {
@@ -50,14 +50,29 @@ function score(role, entry, state) {
   if(role==="connected"&&entry.entity_id.startsWith("binary_sensor.")&&points)points+=15;
   if(role==="charging"&&/\b(status|state|allowed|limit|time|power|current)\b/.test(name)&&!name.includes("is charging"))points=0;
   if(role==="energy_session"&&state.attributes?.state_class==="total_increasing"&&!name.includes("session"))points=0;
+  const suffixMatches={
+    charge_points:{power:"power_total",status:"car_state",allowed:"allowed_to_charge",allowed_current:"allowed_charge_current",current_limit:"set_max_ampere_limit",set_current:"set_max_ampere_limit",enable:"force_state",set_phase:"phase_switch_mode",phase_mode:"phase_switch_mode",energy_total:"total_energy_charged",energy_session:"energy_charged",error:"error_state"},
+    vehicles:{soc:"batterie",range:"batteriereichweite",status:"ladezustand",charging:"ladestatus",connected:"stecker",limit:"soll_ladestand",set_limit:"soll_ladestand",remaining:"verbleibende_ladezeit",available_energy:"verfugbare_energie_der_batterie",admissible_power:"zulassige_ladeleistung",temperature:"batterietemperatur",odometer:"kilometerstand",location:"standort"}
+  };
+  if(role==="power"&&/\b(l1|l2|l3|power n)\b/.test(name))return 0;
+  const suffix=entry.entity_id.split(".")[1];
+  if(role==="energy_session"&&entry.entity_id.includes("go_echarger")&&suffix.endsWith("_total_energy_charged"))return 0;
+  if(entry.entity_id.includes("go_echarger")&&suffixMatches.charge_points[role]&&suffix.endsWith("_"+suffixMatches.charge_points[role]))points+=200;
+  if(suffixMatches.vehicles[role]&&suffix.endsWith("_"+suffixMatches.vehicles[role])&&(!entry.entity_id.includes("go_echarger")))points+=150;
+  if(role==="charging"&&cls==="battery_charging"&&entry.entity_id.startsWith("binary_sensor."))points+=150;
+  if(role==="connected"&&cls==="plug"&&entry.entity_id.startsWith("binary_sensor."))points+=150;
+  if(role==="connected"&&entry.entity_id.includes("go_echarger"))return 0;
+  if(role==="charging"&&entry.entity_id.includes("go_echarger"))return 0;
+  if(role==="available"&&entry.entity_id.includes("go_echarger"))return 0;
   return points;
 }
 function suggestedMapping(role,spec,state,id,device) {
   if(!spec.modes?.length)return {};
-  const opts=optionsOf(state,id);
+  const reported=optionsOf(state,id);
+  const opts=reported.length?reported:!["unknown","unavailable"].includes(state.state)?[state.state]:[];
   const mapping={};
-  if(role==="status"&&(["Idle","WaitCar","Charging"].every(v=>opts.includes(v))||(!opts.length&&id.includes("go_echarger")&&["Idle","WaitCar","Charging","Complete","Error"].includes(state.state)))){
-    return Object.fromEntries(Object.entries({disconnected:"Idle",waiting:"WaitCar",charging:"Charging",completed:"Complete",error:"Error"}).filter(([,v])=>!opts.length||opts.includes(v)));
+  if(role==="status"&&(["Idle","WaitCar","Charging"].every(v=>opts.includes(v))||(id.includes("go_echarger")&&id.endsWith("_car_state")))){
+    return Object.fromEntries(Object.entries({disconnected:"Idle",waiting:"WaitCar",charging:"Charging",completed:"Complete",error:"Error",unavailable:"Unknown"}).filter(([,v])=>!reported.length||opts.includes(v)));
   }
   if(role==="enable"&&opts.includes("On")&&opts.includes("Off"))return {yes:"On",no:"Off",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
   if(role==="enable"&&opts.includes("ForceOn")&&opts.includes("ForceOff"))return {yes:"ForceOn",no:"ForceOff",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
@@ -65,11 +80,12 @@ function suggestedMapping(role,spec,state,id,device) {
 
   if(spec.modes.includes("yes")&&opts.includes("on")&&opts.includes("off"))return {yes:"on",no:"off"};
   const aliases={automatic:["auto","automatic","automatisch"],single_phase:["force 1","single phase","1 phase","1 phasig"],three_phase:["force 3","three phase","3 phase","3 phasig"],
-    disconnected:["disconnected","not connected","unplugged"],connected:["connected","plugged","plugged in"],waiting:["waiting","ready","wait car","waitcar","waiting for a planned charge","waiting for current charge"],charging:["charging","charge","in progress","charge in progress"],paused:["paused","pause","suspended"],completed:["completed","complete","finished","charged","charge complete","charge ended"],error:["error","fault"],yes:["yes","true","connected","plugged","plugged in","enabled","allowed"],no:["no","false","disconnected","unplugged","disabled","not allowed"]};
+    disconnected:["disconnected","not connected","unplugged"],connected:["connected","plugged","plugged in"],waiting:["waiting","ready","wait car","waitcar","waiting for a planned charge","waiting for current charge","waiting for charge","waiting for planned charge"],charging:["charging","charge","in progress","charge in progress"],paused:["paused","pause","suspended"],completed:["completed","complete","finished","charged","charge complete","charge ended"],error:["error","fault"],yes:["yes","true","connected","plugged","plugged in","enabled","allowed"],no:["no","false","disconnected","unplugged","disabled","not allowed"]};
   for(const mode of spec.modes){
 
     const matches=opts.filter(v=>aliases[mode]?.includes(words(v)));
     if(matches.length===1)mapping[mode]=matches[0];
+    else if(spec.multi_mapping&&matches.length>1)mapping[mode]=matches;
   }
   return mapping;
 }

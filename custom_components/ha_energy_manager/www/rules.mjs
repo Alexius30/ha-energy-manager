@@ -1,6 +1,6 @@
 /** Rule editor mounts independently of frequently refreshed charging telemetry. */
-import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b5";
-import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b5";
+import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b6";
+import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b6";
 
 const route="/api/ha_energy_manager/charging_rules";
 const constraints=[["price","Maximaler Strompreis","€/kWh",0,100,.001],["pv","PV-Überschuss mindestens","W",0,100000,1],["soc","Ladeziel Fahrzeug","%",1,100,1]];
@@ -8,7 +8,7 @@ export const newRule=()=>({name:"Neue Laderegel",charge_point_id:"",priority:nul
 const input=(name,label,value,type="text",extra="")=>'<label class="field"><span>'+escape(label)+'</span><input name="'+name+'" type="'+type+'" value="'+escape(value??"")+'" '+extra+'></label>';
 const select=(name,label,value,options)=>'<label class="field"><span>'+escape(label)+'</span><select name="'+name+'">'+options.map(([id,text])=>'<option value="'+escape(id)+'" '+(id===value?"selected":"")+'>'+escape(text)+'</option>').join("")+'</select></label>';
 export function readRule(form, previous) {
-  const values=new FormData(form), val=k=>String(values.get(k)??""), num=k=>val(k)===""?null:Number(val(k));
+  const val=k=>String(form.querySelector('[name="'+k+'"]')?.value??""), num=k=>val(k)===""?null:Number(val(k));
   return {...previous,name:val("name"),charge_point_id:val("charge_point_id"),priority:num("priority"),current_a:num("current_a"),
     start_time:val("start_time"),end_time:val("end_time"),phase:val("phase"),conditions:Object.fromEntries(constraints.filter(([k])=>val(k)!=="").map(([k])=>[k,num(k)])),enabled:false};
 }
@@ -43,7 +43,7 @@ export function previewMarkup(p) {
       '<div class="rule-timebar"><div class="rule-time-track">'+windows.map(w=>'<span class="'+(w.status==="conditional"?"conditional":"eligible")+'" style="left:'+((Date.parse(w.start)-Date.parse(f.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%;width:'+((Date.parse(w.end)-Date.parse(w.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%" title="'+escape(w.reason)+'"></span>').join("")+'</div><div class="rule-time-labels"><span>Jetzt</span><span>+24 h</span><span>+48 h</span></div></div>'):"";
   const metric=(label,value)=>'<div class="rule-check"><span>'+escape(label)+'</span><strong>'+escape(value)+'</strong></div>';
   return '<div class="rule-preview"><h4>Vorschau'+(temporal?" · 48 Stunden":"")+'</h4><p><strong>'+escape(p.rule_name)+'</strong> · '+escape(p.point_name||"Kein Ladepunkt")+'</p><p class="hint">Geplante Aktion: Freigabe · '+escape(fmt(p.action.current_a,"A"))+' · '+escape(({automatic:"Wallbox-Automatik",single_phase:"Einphasig",three_phase:"Dreiphasig"})[p.action.phase]||"Phasenmodus unverändert")+'</p><p class="hint">'+escape(lead)+'</p>'+
-    diagram+'<div class="form-grid">'+metric("Bedingungen jetzt",p.live.reason)+(p.uses_pv?metric("PV-Budget jetzt",fmt(p.live.pv_w,"W")):"")+metric("Nennleistung (230 V je Phase)",fmt(p.power_kw,"kW"))+
+    diagram+'<div class="form-grid">'+metric("Bedingungen jetzt",p.live.reason)+(p.live.effect?metric("Auswirkung jetzt",p.live.effect):"")+(p.uses_pv?metric("PV-Budget jetzt",fmt(p.live.pv_w,"W")):"")+metric("Nennleistung (230 V je Phase)",fmt(p.power_kw,"kW"))+
     (temporal?metric("Rechnerische Energie (bekannte Zeitfenster)",fmt(p.energy_upper_kwh,"kWh")):"")+(p.uses_price?metric("Rechnerische Bezugskosten (100 % Netz)",fmt(p.grid_cost_upper_eur,"€")):"")+'</div>'+
     (temporal?'<details class="plain-details"><summary>Zeitfenster ('+windows.length+')</summary><div class="forecast-entries">'+windows.map(w=>'<article><small>'+escape(dateTime(w.start,f.time_zone)+" – "+dateTime(w.end,f.time_zone))+'</small><strong>'+escape(w.status==="eligible"?"Freigabe vorgesehen":"Nur wenn Bedingungen erfüllt")+'</strong><span>'+escape(w.reason)+'</span></article>').join("")+'</div></details>':"")+
     '<h4>Konfigurationsprüfung · '+(p.ready?"Grundlagen vorhanden":"Noch nicht bereit")+'</h4><div class="rule-checks">'+checks+'</div><p class="hint">'+escape(p.activation_reason)+'</p></div>';
@@ -71,11 +71,23 @@ export function mountRules(root, api, points) {
   root.addEventListener("input",e=>{if(e.target.closest(".rule-editor")){request++;const result=root.querySelector("[data-rule-result]");if(result)result.textContent="Einstellungen geändert – Vorschau neu berechnen."; }});
   root.addEventListener("submit",async e=>{
     if(!e.target.matches(".rule-editor"))return;e.preventDefault();if(busy)return;
-    draft=readRule(e.target,draft);const savedId=draft.id;busy=true;request++;
-    const controls=[...e.target.elements];controls.forEach(c=>c.disabled=true);
-    try{records=await json(route,{revision:records.revision,action:"save",rule:draft});draft=null;display("Regel dauerhaft inaktiv gespeichert.");}
-    catch(err){msg(err.message);controls.forEach(c=>c.disabled=false);return;}
-    finally{busy=false;}
+    let savedId,controls=[];
+    busy=true;request++;
+    try{
+      draft=readRule(e.target,draft);savedId=draft.id;
+      controls=[...e.target.querySelectorAll("input,select,textarea,button")];
+      controls.forEach(c=>c.disabled=true);
+      e.target.setAttribute("aria-busy","true");
+      records=await json(route,{revision:records.revision,action:"save",rule:draft});
+      draft=null;display("Regel dauerhaft inaktiv gespeichert.");
+    }catch(err){
+      msg(err.message||"Speichern fehlgeschlagen.");
+      return;
+    }finally{
+      busy=false;
+      for(const c of controls)try{c.disabled=false;}catch(_){}
+      e.target.removeAttribute("aria-busy");
+    }
     // Preview the exact saved revision, not the pre-save form.
     const saved=savedId?records.rules.find(r=>r.id===savedId):records.rules.at(-1);
     if(saved)await preview(saved);
@@ -86,7 +98,7 @@ export function mountRules(root, api, points) {
     if("ruleRetry" in d){await load();return;}
     if("ruleNew" in d){if(draft&&!confirm("Ungespeicherte Regel verwerfen?"))return;if(records.rules.length>=100){msg("Maximal 100 Regeln. Bitte zuerst eine Regel entfernen.");return;}draft=newRule();request++;display();return;}
     if("ruleCancel" in d){if(!confirm("Editor schließen und ungespeicherte Änderungen verwerfen?"))return;draft=null;request++;display();return;}
-    if("rulePreview" in d){const form=root.querySelector("form");await preview(readRule(form,draft));return;}
+    if("rulePreview" in d){try{const form=root.querySelector(".rule-editor");await preview(readRule(form,draft));}catch(err){msg(err.message);}return;}
     if("ruleEdit" in d){if(draft&&!confirm("Ungespeicherte Regel verwerfen?"))return;draft=structuredClone(records.rules.find(r=>r.id===d.ruleEdit));display();await preview(draft);return;}
     if("ruleArm" in d){if(draft){msg("Bitte zuerst den geöffneten Editor speichern oder schließen.");return;}await preview(records.rules.find(r=>r.id===d.ruleArm));msg("Sicherheitsstufe: Prüfung und Vorschau. Aktivierung erst nach Freigabe der Live-Steuerung möglich.");return;}
     if("ruleDelete" in d&&draft){msg("Bitte zuerst den geöffneten Editor speichern oder schließen.");return;}

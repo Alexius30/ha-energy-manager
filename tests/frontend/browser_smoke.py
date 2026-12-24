@@ -13,6 +13,7 @@ from device_profiles import PROFILES
 from ev_model import validate_ev_config
 from configuration_checks import configuration_checks
 from charging_rules import update_rules, validate_rule, preview_rule
+from ev_state import ev_snapshot
 rule_records={"revision":0,"rules":[]}
 from types import SimpleNamespace
 today=datetime.date.today().isoformat()
@@ -41,7 +42,7 @@ const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};pan
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
-  data={"/api/ha_energy_manager/charging_rules":rule_records,"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
+  data={"/api/ha_energy_manager/charging_rules":rule_records,"/api/ha_energy_manager/ev_state":ev_snapshot(config["ev"],fake_states.get),"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
   return super().do_GET()
  def do_POST(self):
@@ -91,6 +92,22 @@ with sync_playwright() as pw:
   print("layout",width,"OK")
  page.locator('[data-page="charging"]').click()
  page.get_by_text("Zugeordnet: Renault R4",exact=True).wait_for()
+ page.locator("[data-rule-new]").click()
+ page.locator(".rule-editor input[name=name]").fill("Test Nacht")
+ page.locator(".rule-editor select[name=charge_point_id]").select_option("point")
+ page.locator(".rule-editor input[name=price]").fill("0.2")
+ # ScopedCustomElementRegistry in actual HA throws for form.elements.
+ page.evaluate("""Object.defineProperty(HTMLFormElement.prototype,'elements',{configurable:true,get(){throw new Error('Method not implemented')}})""")
+ # A failed save must unlock every editor action and preserve draft.
+ page.route("**/api/ha_energy_manager/charging_rules",lambda route:route.fulfill(status=503,body="Test Speicherfehler") if route.request.method=="POST" else route.continue_(),times=1)
+ page.locator(".rule-editor button[type=submit]").click()
+ page.get_by_text("Test Speicherfehler",exact=True).wait_for()
+ assert page.locator(".rule-editor input[name=name]").input_value()=="Test Nacht"
+ page.locator("[data-rule-preview]").click()
+ page.locator(".rule-preview .timeline").wait_for()
+ page.once("dialog",lambda dialog:dialog.accept())
+ page.locator("[data-rule-cancel]").click()
+ assert page.locator(".rule-editor").count()==0
  page.locator("[data-rule-new]").click()
  page.locator(".rule-editor input[name=name]").fill("Test Nacht")
  page.locator(".rule-editor select[name=charge_point_id]").select_option("point")

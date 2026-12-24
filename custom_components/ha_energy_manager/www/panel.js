@@ -1,11 +1,11 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b5";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b5";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b5";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b5";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b5";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b5";
-import {mountRules} from "./rules.mjs?v=0.9.8b5";
+import {styles} from "./styles.mjs?v=0.9.8b6";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b6";
+import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b6";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b6";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b6";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b6";
+import {mountRules} from "./rules.mjs?v=0.9.8b6";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -14,6 +14,9 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._panel = null;
     this._config = null;
     this._evFields = {};
+    this._evSnapshot=null;
+    this._evSignature=null;
+    this._evRequest=null;
     this._profiles = {};
     this._registry = null;
     this._registryRequest = null;
@@ -55,6 +58,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     window.removeEventListener("beforeunload",this._beforeUnload);
     if (this._clockTimer) clearInterval(this._clockTimer);
     this._clockTimer = null;
+    clearTimeout(this._evTimer); this._evTimer=null;
   }
 
   set hass(value) {
@@ -474,7 +478,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b5</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b6</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -641,7 +645,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
     } else if(this._page==="charging"){
-      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points);this._updateCharging();
+      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points);this._evSignature=null;this._evSnapshot=null;this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
@@ -725,6 +729,12 @@ class HaEnergyManagerPanel extends HTMLElement {
       if(field.dataset.field==="price.source") this._render();
       if(field.dataset.evRefresh!==undefined || field.dataset.field.endsWith(".auto_phase"))this._rerenderEV();
     }));
+    for(const field of this.shadowRoot.querySelectorAll("[data-raw-mapping]"))field.addEventListener("change",()=>{
+      const path=field.dataset.rawMapping, mapping={};
+      for(const row of this.shadowRoot.querySelectorAll("[data-raw-mapping]"))if(row.dataset.rawMapping===path&&row.value)(mapping[row.value]??=[]).push(row.dataset.rawValue);
+      this._setField(path+".mapping",Object.fromEntries(Object.entries(mapping).map(([k,v])=>[k,v.length===1?v[0]:v])));
+      this._updateEVReadings();
+    });
     this.shadowRoot.querySelector("#theme-select")?.addEventListener("change",e=>{this._setField("theme",e.target.value);this._applySelectedTheme();});
     this.shadowRoot.querySelectorAll("[data-tariff][data-prop]").forEach(field=>field.addEventListener(field.tagName==="INPUT"&&field.type!=="checkbox"?"input":"change",()=>{
       const profile=this._draft.price.tariff_profiles[Number(field.dataset.tariff)];
@@ -868,8 +878,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       const path=picker.dataset.evBinding,spec=this._evSpec(path);
       if(!spec)continue;
       picker.hass=this._hass;picker.disabled=this._busy;picker.includeDomains=spec.domains;
-      if(spec.unit&&!spec.amp_select)picker.includeUnitOfMeasurement=[spec.unit];
-      const key=JSON.stringify([spec.domains,spec.unit,!!spec.amp_select]);
+      if(spec.unit&&!spec.amp_select)picker.includeUnitOfMeasurement=spec.accepted_units||[spec.unit];
+      const key=JSON.stringify([spec.domains,spec.unit,spec.accepted_units,!!spec.amp_select]);
       if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
       picker.includeEntities=this._scoped(path,cache.get(key),this._getField(this._draft,path)?.entity_id);picker.value=this._getField(this._draft,path)?.entity_id||"";
       picker.addEventListener("value-changed",e=>{
@@ -890,17 +900,35 @@ class HaEnergyManagerPanel extends HTMLElement {
       const path=picker.dataset.evBinding,spec=this._evSpec(path), binding=this._getField(this._draft,path);
       if(!spec)continue;
       picker.hass=this._hass;
-      const key=JSON.stringify([spec.domains,spec.unit,!!spec.amp_select]);
+      const key=JSON.stringify([spec.domains,spec.unit,spec.accepted_units,!!spec.amp_select]);
       if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
       const ids=this._scoped(path,cache.get(key),binding?.entity_id);if(JSON.stringify(picker.includeEntities)!==JSON.stringify(ids))picker.includeEntities=ids;
       const live=picker.closest(".sensor-setting")?.querySelector(".sensor-live strong");
       if(live){const text=readingText(readEV(this._hass.states,binding,spec));if(live.textContent!==text)live.textContent=text;}
     }
   }
+  _requestEVSnapshot(){
+    if(!this.isConnected||this._page!=="charging")return;
+    const ev=this._config.ev;
+    const ids=[...new Set([...ev.vehicles,...ev.charge_points].flatMap(d=>Object.values(d.bindings||{}).map(b=>b.entity_id).filter(Boolean)))].sort();
+    const signature=JSON.stringify([ev,ids.map(id=>[id,this._hass.states[id]?.state,this._hass.states[id]?.attributes])]);
+    if(signature===this._evSignature)return;
+    if(this._evRequest||this._evTimer)return;
+    this._evSignature=signature;
+    this._evTimer=setTimeout(async()=>{
+      this._evTimer=null;
+      if(!this.isConnected||this._page!=="charging"){this._evSignature=null;return;}
+      this._evRequest=true;
+      try{this._evSnapshot=await (await this._api("/api/ha_energy_manager/ev_state")).json();}
+      catch(_){this._evSnapshot=null;}
+      finally{this._evRequest=null;if(this.isConnected&&this._page==="charging")this._updateCharging();}
+    },100);
+  }
   _updateCharging(){
     const root=this.shadowRoot.querySelector("#charging-live");
     if(!root)return;
-    const html=evLiveMarkup(this._config.ev,this._evFields,this._hass.states);
+    this._requestEVSnapshot();
+    const html=evLiveMarkup(this._config.ev,this._evFields,this._hass.states,this._evSnapshot);
     if(root._lastMarkup===html)return;
     if(root.contains(this.shadowRoot.activeElement)&&this.shadowRoot.activeElement?.matches("[data-live-assignment]"))return;
     root.innerHTML=html;root._lastMarkup=html;

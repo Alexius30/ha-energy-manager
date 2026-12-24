@@ -1,16 +1,15 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b5";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b6";
 
-import {deviceButton} from "./device-picker.mjs?v=0.9.8b5";
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b6";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",neutral:"Neutral / Wallbox-Logik",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
-const qualityNames = {valid:"Verfügbar",stale:"Veraltet (letzte HA-Meldung)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
+const qualityNames = {valid:"Verfügbar",unknown:"Unbekannt (HA)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
 const bindingHelp = {
   soc:"Aktueller Batterie-Ladezustand des Fahrzeugs. Erwartet: 0–100 %.",
   available_energy:"Aktuell gespeicherte Energie (kWh). Nicht mit der Batteriekapazität verwechseln.",
   admissible_power:"Vom Fahrzeug zugelassene Ladeleistung (kW), nicht tatsächlich gemessene Leistung.",
-  capacity:"Nutzbare Batteriekapazität. Erwartet: kWh; alternativ als Fahrzeugwert eintragen.",
   range:"Geschätzte verbleibende Reichweite. Erwartet: km.",
   power:"Momentane Ladeleistung am Fahrzeug bzw. Ladepunkt. Erwartet: W, nicht kW.",
   status:"Betriebszustand wie verbunden, lädt, pausiert oder Fehler. Originalwerte eindeutig zuordnen.",
@@ -22,8 +21,8 @@ const bindingHelp = {
   temperature:"Gemessene Batterietemperatur. Erwartet: °C.",
   consumption:"Durchschnittlicher Verbrauch. Erwartet: kWh/100 km.",
   set_limit:"Steueraktion für das Fahrzeug-Ladelimit. Erwartet: number-Entität in %; keine Messquelle.",
-  energy_total:"Kumulativer Energiezähler des Ladepunkts. Erwartet: kWh; steigt über mehrere Ladevorgänge.",
-  energy_session:"Energie der aktuellen Sitzung. Erwartet: kWh; wird pro Ladevorgang zurückgesetzt.",
+  energy_total:"Kumulativer Energiezähler des Ladepunkts. Erwartet: kWh oder Wh (intern kWh); steigt über mehrere Ladevorgänge.",
+  energy_session:"Energie der aktuellen Sitzung. Erwartet: kWh oder Wh (intern kWh); wird pro Ladevorgang zurückgesetzt.",
   charging:"Meldet, ob gerade aktiv geladen wird. Erwartet: Ein/Aus.",
   allowed:"Meldet, ob die Wallbox Laden freigegeben hat. Erwartet: Ein/Aus.",
   available:"Meldet die technische Verfügbarkeit der Wallbox. Erwartet: Ein/Aus.",
@@ -36,7 +35,6 @@ const bindingHelp = {
   voltage_l1:"Gemessene Spannung auf Phase L1. Erwartet: V.",
   voltage_l2:"Gemessene Spannung auf Phase L2. Erwartet: V.",
   voltage_l3:"Gemessene Spannung auf Phase L3. Erwartet: V.",
-  active_phases:"Anzahl tatsächlich aktiver Ladephasen. Erwartet: 0, 1, 2 oder 3.",
   phase_mode:"Von der Wallbox gemeldeter Phasenmodus. Originalwerte explizit zuordnen.",
   rfid:"RFID- oder Fahrzeugkennung der Wallbox. Originalwert; nur Zusatzinformation.",
   enable:"Steueraktion: Freigeben/Sperren (switch oder select). go-e Force state: On/Off, Neutral = eigene Wallbox-Logik.",
@@ -51,7 +49,7 @@ export const emptyEV = () => ({vehicles:[],charge_points:[],storage_protection:d
 export function createDevice(kind, schema) {
   return {id: (kind==="vehicles"?"ev-":"cp-")+Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,"0")).join(""), name:kind==="vehicles"?"Neues E-Auto":"Neuer Ladepunkt", enabled:true,
     manufacturer:"",model:"",ha_device_id:"",ha_device_ids:[],max_power_kw:"", min_current_a:"",max_current_a:"",phases:"",
-    ...(kind==="vehicles"?{capacity_kwh:"",standard_target:80,year:"",efficiency:"",image:""}:{location:"",auto_phase:false,current_step_a:1,default_vehicle_id:"",selected_vehicle_id:""}),
+    ...(kind==="vehicles"?{capacity_kwh:"",standard_target:80,year:"",efficiency:"",image:""}:{location:"",auto_phase:false,current_step_a:"",default_vehicle_id:"",selected_vehicle_id:""}),
     bindings:Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}]))};
 }
 export function normalizeEV(value, schema={}) {
@@ -71,7 +69,7 @@ export function ampOptions(state){
   return parsed.length&&parsed.every(v=>Number.isFinite(v)&&v>0)&&new Set(parsed).size===parsed.length?new Map(values.map((v,i)=>[v,parsed[i]])):new Map();
 }
 function unitMatches(id,state,spec){
-  return spec.unit==null||(spec.amp_select&&id.startsWith("select.")?ampOptions(state).size>0:state.attributes?.unit_of_measurement===spec.unit);
+  return spec.unit==null||(spec.amp_select&&id.startsWith("select.")?ampOptions(state).size>0:(spec.accepted_units||[spec.unit]).includes(state.attributes?.unit_of_measurement));
 }
 export function matchingEntities(states,spec,excluded=[]) {
   const banned=new Set(excluded);
@@ -82,26 +80,28 @@ export function readEV(states,binding,spec,now=Date.now()) {
   if(!spec)return {value:null,quality:"empty",id:binding?.entity_id};
   const id=binding?.entity_id,state=states?.[id];
   const base={value:null,quality:id?"unavailable":"empty",id,unit:spec.unit};
-  if(!state||["unknown","unavailable"].includes(state.state))return base;
+  if(!state)return base;
+  if(["unknown","unavailable"].includes(state.state))return {...base,quality:state.state,raw:state.state};
   let value=state.state;
   if(spec.unit!=null){
     if(!unitMatches(id,state,spec))return {...base,quality:"unit"};
     value=spec.amp_select&&id.startsWith("select.")?ampOptions(state).get(value):Number(value);
+    if(spec.accepted_units&&state.attributes?.unit_of_measurement==="Wh")value/=1000;
     if(!String(state.state).trim()||!Number.isFinite(value)||(spec.minimum!=null&&value<spec.minimum)||(spec.maximum!=null&&value>spec.maximum))return {...base,quality:"invalid"};
   }else if(spec.modes?.length){
     let mapping=binding.mapping||{};
     if(!Object.keys(mapping).length&&spec.modes.includes("yes")&&["binary_sensor","switch"].includes(id.split(".")[0]))mapping={yes:"on",no:"off"};
-    value=Object.keys(mapping).find(key=>mapping[key]===state.state||(id.startsWith("number.")&&String(mapping[key]).trim()&&String(state.state).trim()&&Number(mapping[key])===Number(state.state)));
+    value=Object.keys(mapping).find(key=>(Array.isArray(mapping[key])?mapping[key].includes(state.state):mapping[key]===state.state)||(id.startsWith("number.")&&String(mapping[key]).trim()&&String(state.state).trim()&&Number(mapping[key])===Number(state.state)));
     if(value===undefined&&spec.fault_enum&&mapping.no )value="yes";
     if(value===undefined)return {...base,quality:"unmapped",raw:state.state};
   }
   const time=Date.parse(state.last_reported||state.last_updated||"");
-  return {...base,value,raw:state.state,stamp:Number.isFinite(time)?time:null,quality:spec.max_age&&Number.isFinite(time)&&now-time>spec.max_age*1000?"stale":"valid"};
+  return {...base,value,raw:state.state,stamp:Number.isFinite(time)?time:null,quality:"valid"};
 }
 export function readingText(reading) {
   const v=reading.value;
-  return v===null ? (reading.raw==null?qualityNames[reading.quality]:reading.raw+" · "+qualityNames[reading.quality]) :
-    (typeof v==="number"?v.toLocaleString("de-AT",{maximumFractionDigits:2}):modeNames[v]||v)+(reading.unit?" "+reading.unit:"")+(reading.quality==="stale"?" · Veraltet":"");
+  return v===null ? (reading.raw==null||reading.raw===reading.quality?qualityNames[reading.quality]:reading.raw+" · "+qualityNames[reading.quality]) :
+    (typeof v==="number"?v.toLocaleString("de-AT",{maximumFractionDigits:2}):modeNames[v]||v)+(reading.unit?" "+reading.unit:"");
 }
 const input=(label,path,value,type="text",extra="")=>'<label class="field"><span>'+escape(label)+'</span><input data-field="'+escape(path)+'" type="'+type+'" value="'+escape(value??"")+'" '+extra+'></label>';
 const select=(label,path,value,options,extra="")=>'<label class="field"><span>'+escape(label)+'</span><select data-field="'+escape(path)+'" '+extra+'>'+options.map(([v,n])=>'<option value="'+escape(v)+'" '+(String(value??"")===String(v)?"selected":"")+'>'+escape(n)+'</option>').join("")+'</select></label>';
@@ -113,7 +113,12 @@ function bindingEditor(path,spec,binding,states,device) {
   const id=binding?.entity_id||"", state=states?.[id], opts=optionsOf(state,id);
   const reading=readEV(states,binding,spec);
   const modes=(spec.modes||[]).filter(mode=>mode!=="neutral"||!id.startsWith("switch."));
-  const mapping=id&&modes.length?'<details class="mapping-card"><summary>'+Object.values(binding?.mapping||{}).filter(Boolean).length+' / '+modes.length+' Zustände zugeordnet · Bearbeiten</summary><div class="mapping-fields">'+modes.map(mode=>{
+  const rawRows=Array.from(new Set([...opts,...Object.values(binding?.mapping||{}).flat(),...(!opts.length&&state&&!["unknown","unavailable"].includes(state.state)?[state.state]:[])]));
+  const rawMapping=id&&spec.multi_mapping?'<details class="mapping-card"><summary>'+rawRows.length+' HA-Originalwerte · Zuordnung prüfen</summary><div class="mapping-fields">'+rawRows.map(raw=>{
+    const assigned=Object.keys(binding?.mapping||{}).find(mode=>[binding.mapping[mode]].flat().includes(raw))||"";
+    return '<label class="field"><span>'+escape(raw)+'</span><select data-raw-mapping="'+escape(path)+'" data-raw-value="'+escape(raw)+'">'+[["","Nicht zugeordnet"],...modes.map(m=>[m,modeNames[m]||m])].map(([m,label])=>'<option value="'+escape(m)+'" '+(m===assigned?"selected":"")+'>'+escape(label)+'</option>').join("")+'</select></label>';
+  }).join("")+(opts.length?"":'<small>Nur bekannte Originalwerte werden angezeigt. Weitere Werte erscheinen, sobald HA sie meldet.</small>')+'</div></details>':"";
+  const mapping=spec.multi_mapping?rawMapping:id&&modes.length?'<details class="mapping-card"><summary>'+Object.values(binding?.mapping||{}).filter(Boolean).length+' / '+modes.length+' Zustände zugeordnet · Bearbeiten</summary><div class="mapping-fields">'+modes.map(mode=>{
     const v=binding?.mapping?.[mode]||"";
     const field=path+".mapping."+mode;
     // Keep unavailable former selections visible; explicit mapping is never guessed.
@@ -122,9 +127,10 @@ function bindingEditor(path,spec,binding,states,device) {
   }).join("")+'</div></details>':"";
   const role=path.split(".").at(-1);
   const category=spec.control?("Steueraktion"+(spec.required_for?" · "+spec.required_for:" · optional")):spec.required_for?"Messwert · "+spec.required_for:"Zusatzinformation · optional";
+  const limitHint=role==="set_current"&&id.startsWith("number.")&&state?.attributes?.min!=null&&state?.attributes?.max!=null?' <small>HA-Grenzen: '+escape(state.attributes.min)+'–'+escape(state.attributes.max)+' A · Schritt '+escape(state.attributes.step??"unbekannt")+' A</small>':"";
   const help=bindingHelp[role]||(spec.control?"Steuerungsentität; wird erst von einer später ausdrücklich aktivierten Regel verwendet.":spec.required?"Für die Grundfunktion erforderlich.":"Optionaler Messwert zur Überwachung.");
-  return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.unit?" ("+escape(spec.unit)+")":"")+'</span>'+
-    '<small><strong>'+escape(category)+':</strong> '+escape(help)+'</small><ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
+  return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.unit?" ("+escape((spec.accepted_units||[spec.unit]).join(" / "))+")":"")+'</span>'+
+    '<small><strong>'+escape(category)+':</strong> '+escape(help)+'</small>'+limitHint+'<ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
     '<div class="sensor-live" data-ev-reading="'+escape(path)+'"><span class="live-entity">'+escape(id||"Keine Entität")+'</span><strong>'+escape(readingText(reading))+'</strong></div>'+mapping+'</div>';
 }
 export function evSettingsMarkup(ev,schema,states) {
@@ -140,8 +146,8 @@ export function evSettingsMarkup(ev,schema,states) {
         (isVehicle?num("Baujahr",p+"year",d.year,1900,2200,1)+input("Optionales Bild unter /local/",p+"image",d.image):input("Standort",p+"location",d.location));
       const technical=num("Maximale AC-Leistung (kW)",p+"max_power_kw",d.max_power_kw,.1,100)+num("Minimaler Ladestrom (A)",p+"min_current_a",d.min_current_a,.1,100)+num("Maximaler Ladestrom (A)",p+"max_current_a",d.max_current_a,.1,100)+
         select("Unterstützte Ladephasen",p+"phases",d.phases,[["","Bitte wählen"],["1","1-phasig"],["3","3-phasig"],["1,3","1- und 3-phasig"]],"data-ev-refresh")+
-        (isVehicle?num("Nutzbare Batteriekapazität (kWh)",p+"capacity_kwh",d.capacity_kwh,.1,300)+num("Standard-Ladeziel (%)",p+"standard_target",d.standard_target,0,100)+num("Ladeeffizienz (%)",p+"efficiency",d.efficiency,1,100):
-          check("Wallbox hat automatische Phasenwahl",p+"auto_phase",d.auto_phase)+num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100));
+        (isVehicle?num("Ladeeffizienz (%)",p+"efficiency",d.efficiency,1,100):
+          num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100));
       const fieldsMarkup=control=>{
         const entries=Object.entries(fields).filter(([,spec])=>spec.control===control);
         if(control)return '<div class="binding-group"><h4>Steueraktionen für Laderegeln</h4>'+entries.filter(([,s])=>s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div><div class="binding-group"><h4>Weitere Aktionen · optional</h4>'+entries.filter(([,s])=>!s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div>';
@@ -149,24 +155,29 @@ export function evSettingsMarkup(ev,schema,states) {
         const optional=entries.filter(([,spec])=>!spec.required_for);
         const render=items=>items.map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
         return (required.length?'<div class="binding-group"><h4>Steuerrelevante Messwerte</h4>'+render(required)+'</div>':"")+
-          (optional.length?'<div class="binding-group"><h4>Zusatzinformationen · optional</h4>'+render(optional)+'</div>':"");
+          (optional.length?'<details class="binding-group"><summary>Zusatzinformationen · optional</summary>'+render(optional)+'</details>':"");
       };
       const vehicles=[["","Keine Zuordnung"],...(ev.vehicles||[]).filter(v=>v.enabled).map(v=>[v.id,v.name])];
       const assignment=isVehicle?"":details("Fahrzeugzuordnung",select("Standardfahrzeug",p+"default_vehicle_id",d.default_vehicle_id,vehicles)+select("Manuelle Auswahl (hat Vorrang)",p+"selected_vehicle_id",d.selected_vehicle_id,[["","Standard verwenden"],...vehicles.slice(1)]));
       return '<article class="plant-edit"><div class="plant-head"><strong>'+escape(d.name)+'</strong><small>'+Object.values(d.bindings||{}).filter(b=>b.entity_id).length+' / '+Object.keys(fields).length+' Entitäten</small><button class="danger small" type="button" data-ev-remove="'+kind+':'+i+'">Entfernen</button></div>'+
-        deviceButton(kind,"ev."+kind+"."+i,d)+details("Allgemein",general,true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steueraktionen · nur Zuordnung",fieldsMarkup(true))+assignment+'</article>';
+        deviceButton(kind,"ev."+kind+"."+i,d)+details("Allgemein",general+(isVehicle?num("Nutzbare Batteriekapazität (kWh) · manuell",p+"capacity_kwh",d.capacity_kwh,.1,300)+num("Standard-Ladeziel (%)",p+"standard_target",d.standard_target,0,100):""),true)+details(isVehicle?"Optionale Fahrzeuggrenzen":"Technische Grenzen · automatisch aus HA, falls leer",technical)+details("Messwerte und Status",fieldsMarkup(false),true)+details("Steueraktionen · nur Zuordnung",fieldsMarkup(true),!isVehicle)+assignment+'</article>';
     }).join("")||'<p class="empty">Noch keine '+(isVehicle?"Fahrzeuge":"Ladepunkte")+' eingerichtet.</p>',
     isVehicle?"Ladezustand aus einer bestehenden HA-Entität ist erforderlich.":"Messwerte und Steueraktionen getrennt. Erforderliche Grundlagen und optionale Zusatzinformationen sind gekennzeichnet.",
     '<button type="button" class="secondary" data-ev-add="'+kind+'">'+(isVehicle?"Fahrzeug":"Ladepunkt")+' hinzufügen</button>');
   }).join("");
 }
-export function evLiveMarkup(ev,schema,states){
+export function evLiveMarkup(ev,schema,states,snapshot=null){
   function readings(d,kind){
     return Object.entries(schema[kind]||{}).filter(([key,s])=>d.bindings?.[key]?.entity_id&&(!s.control||({set_phase:"phase_mode",set_current:"current_limit",enable:"allowed",set_limit:"limit",set_power:"power_limit"}[key]&&!d.bindings?.[{set_phase:"phase_mode",set_current:"current_limit",enable:"allowed",set_limit:"limit",set_power:"power_limit"}[key]]?.entity_id))).map(([key,s])=>{
-      const r=readEV(states,d.bindings[key],s);
+      const canonical=kind==="charge_points"?snapshot?.charge_points?.[d.id]?.readings?.[key]:snapshot?.vehicles?.[d.id]?.[key];
+      const r=canonical?.entity_id===d.bindings[key]?.entity_id?{...canonical,id:canonical.entity_id,stamp:Date.parse(canonical.updated_at||""),quality:({not_configured:"empty",unsupported_unit:"unit",invalid_value:"invalid"})[canonical.quality]||canonical.quality}:readEV(states,d.bindings[key],s);
       return metric({label:s.label,value:readingText(r),detail:[r.id,qualityNames[r.quality],r.stamp?new Date(r.stamp).toLocaleString("de-AT"):""].filter(Boolean).join(" · "),missing:r.quality!=="valid"});
-    }).join("") + (kind==="charge_points"&&!d.bindings?.active_phases?.entity_id&&[1,2,3].every(i=>readEV(states,d.bindings?.["current_l"+i],schema[kind]["current_l"+i]).quality==="valid") ?
-      metric({label:"Aktive Phasen (aus Strommessung)",value:String([1,2,3].filter(i=>readEV(states,d.bindings["current_l"+i],schema[kind]["current_l"+i]).value>0.5).length),detail:"Interne Näherung · kein eigener Sensor"}) : "");
+    }).join("") + (kind==="charge_points"?(()=>{
+      const point=snapshot?.charge_points?.[d.id];
+      const known=point?.active_phases!=null;
+      return metric({label:"Aktive Phasen (Strommessung)",value:known?String(point.active_phases):"Nicht ermittelbar",detail:known?(point.active_lines.join(", ")||"Kein Phasenstrom"):"L1, L2, L3 in A erforderlich",missing:!known})+
+        metric({label:"Fahrzeug verbunden",value:point?.connected==null?"Unbekannt":point.connected?"Ja":"Nein",detail:point?.conflict?"Widersprüchliche Messwerte":"Intern aus Ladestatus / Verbindung",missing:point?.connected==null});
+    })():"");
   }
   const vehicles=(ev.vehicles||[]).filter(v=>v.enabled);
   const points=(ev.charge_points||[]).filter(p=>p.enabled);
