@@ -6,6 +6,43 @@ import {deviceButton} from "./device-picker.mjs?v=0.9.8b3";
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
 const qualityNames = {valid:"Verfügbar",stale:"Veraltet (letzte HA-Meldung)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
+const bindingHelp = {
+  soc:"Aktueller Batterie-Ladezustand des Fahrzeugs. Erwartet: 0–100 %.",
+  capacity:"Nutzbare Batteriekapazität. Erwartet: kWh; alternativ als Fahrzeugwert eintragen.",
+  range:"Geschätzte verbleibende Reichweite. Erwartet: km.",
+  power:"Momentane Ladeleistung am Fahrzeug bzw. Ladepunkt. Erwartet: W, nicht kW.",
+  status:"Betriebszustand wie verbunden, lädt, pausiert oder Fehler. Originalwerte eindeutig zuordnen.",
+  connected:"Erkennt, ob das Fahrzeug physisch angeschlossen ist. Erwartet: Ein/Aus.",
+  limit:"Vom Fahrzeug gemeldetes Ladeziel. Erwartet: 0–100 %.",
+  remaining:"Vom Fahrzeug geschätzte Restladezeit. Erwartet: Minuten.",
+  location:"Fahrzeugposition aus einem device_tracker; nur Zusatzinformation.",
+  odometer:"Kilometerstand des Fahrzeugs. Erwartet: km.",
+  temperature:"Gemessene Batterietemperatur. Erwartet: °C.",
+  consumption:"Durchschnittlicher Verbrauch. Erwartet: kWh/100 km.",
+  set_limit:"Steueraktion für das Fahrzeug-Ladelimit. Erwartet: number-Entität in %; keine Messquelle.",
+  energy_total:"Kumulativer Energiezähler des Ladepunkts. Erwartet: kWh; steigt über mehrere Ladevorgänge.",
+  energy_session:"Energie der aktuellen Sitzung. Erwartet: kWh; wird pro Ladevorgang zurückgesetzt.",
+  charging:"Meldet, ob gerade aktiv geladen wird. Erwartet: Ein/Aus.",
+  allowed:"Meldet, ob die Wallbox Laden freigegeben hat. Erwartet: Ein/Aus.",
+  available:"Meldet die technische Verfügbarkeit der Wallbox. Erwartet: Ein/Aus.",
+  error:"Fehler- oder Störungsmeldung der Wallbox. Statuswerte werden explizit zugeordnet.",
+  current_limit:"Aktuell eingestellter Ladestrom. Erwartet: A.",
+  allowed_current:"Vom Gerät erlaubter Ladestrom. Erwartet: A.",
+  current_l1:"Gemessener Strom auf Phase L1. Erwartet: A.",
+  current_l2:"Gemessener Strom auf Phase L2. Erwartet: A.",
+  current_l3:"Gemessener Strom auf Phase L3. Erwartet: A.",
+  voltage_l1:"Gemessene Spannung auf Phase L1. Erwartet: V.",
+  voltage_l2:"Gemessene Spannung auf Phase L2. Erwartet: V.",
+  voltage_l3:"Gemessene Spannung auf Phase L3. Erwartet: V.",
+  active_phases:"Anzahl tatsächlich aktiver Ladephasen. Erwartet: 0, 1, 2 oder 3.",
+  phase_mode:"Von der Wallbox gemeldeter Phasenmodus. Originalwerte explizit zuordnen.",
+  rfid:"RFID- oder Fahrzeugkennung der Wallbox. Originalwert; nur Zusatzinformation.",
+  enable:"Steueraktion: Laden freigeben oder sperren. Erwartet: switch Ein/Aus oder eindeutig zugeordnete Auswahl.",
+  set_current:"Steueraktion: maximalen Ladestrom vorgeben. Erwartet: number-Entität in A; min./max./Schrittweite werden geprüft.",
+  set_phase:"Steueraktion: Automatik, 1 oder 3 Phasen wählen. Nur für unterstützte Wallboxen.",
+  set_power:"Steueraktion: Ladeleistung begrenzen. Erwartet: number-Entität in W; nicht gleichzeitig mit einer konkurrierenden Stromvorgabe.",
+  reset:"Wartungsaktion zum Zurücksetzen der Wallbox. Niemals Bestandteil einer automatischen Laderegel."
+};
 export const optionsOf = (state,id) => ["switch","binary_sensor"].includes(id?.split(".")[0]) ? ["on","off"] : Array.isArray(state?.attributes?.options) ? state.attributes.options : [];
 export const defaultProtection = () => ({mode:"buffer",buffer_power_w:500,buffer_duration_s:120,buffer_energy_kwh:0.02,minimum_soc:20});
 export const emptyEV = () => ({vehicles:[],charge_points:[],storage_protection:defaultProtection()});
@@ -69,8 +106,11 @@ function bindingEditor(path,spec,binding,states,device) {
     if(opts.length) return select(modeNames[mode]||mode,field,v,[["","Nicht zugeordnet"],...opts.map(x=>[x,x]),...(v&&!opts.includes(v)?[[v,v+" (nicht verfügbar)"]]:[])]);
     return input(modeNames[mode]||mode+" (Originalwert)",field,v,"text",'maxlength="128"');
   }).join("")+'</div></details>':"";
+  const role=path.split(".").at(-1);
+  const category=spec.control?"Steueraktion":spec.required?"Grundlage · erforderlich":"Zusatzinformation · optional";
+  const help=bindingHelp[role]||(spec.control?"Steuerungsentität; wird erst von einer später ausdrücklich aktivierten Regel verwendet.":spec.required?"Für die Grundfunktion erforderlich.":"Optionaler Messwert zur Überwachung.");
   return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.required?" *":"")+(spec.unit?" ("+escape(spec.unit)+")":"")+'</span>'+
-    '<small>'+escape(spec.control?"Steuerungszuordnung – keine Befehle":spec.required?"Für die spätere Funktion erforderlich; Speichern auch ohne Zuordnung möglich.":spec.modes?.length?"Originalzustände der Entität zuordnen.":spec.unit==="kWh"?"Energiezähler, nicht momentane Leistung.":"Optionaler Messwert.")+'</small><ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
+    '<small><strong>'+escape(category)+':</strong> '+escape(help)+'</small><ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
     '<div class="sensor-live" data-ev-reading="'+escape(path)+'"><span class="live-entity">'+escape(id||"Keine Entität")+'</span><strong>'+escape(readingText(reading))+'</strong></div>'+mapping+'</div>';
 }
 export function evSettingsMarkup(ev,schema,states) {
@@ -88,13 +128,21 @@ export function evSettingsMarkup(ev,schema,states) {
         select("Unterstützte Ladephasen",p+"phases",d.phases,[["","Bitte wählen"],["1","1-phasig"],["3","3-phasig"],["1,3","1- und 3-phasig"]],"data-ev-refresh")+
         (isVehicle?num("Nutzbare Batteriekapazität (kWh)",p+"capacity_kwh",d.capacity_kwh,.1,300)+num("Standard-Ladeziel (%)",p+"standard_target",d.standard_target,0,100)+num("Ladeeffizienz (%)",p+"efficiency",d.efficiency,1,100):
           check("Wallbox hat automatische Phasenwahl",p+"auto_phase",d.auto_phase)+num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100));
-      const fieldsMarkup=control=>Object.entries(fields).filter(([,spec])=>spec.control===control).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
+      const fieldsMarkup=control=>{
+        const entries=Object.entries(fields).filter(([,spec])=>spec.control===control);
+        if(control)return entries.map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
+        const required=entries.filter(([,spec])=>spec.required);
+        const optional=entries.filter(([,spec])=>!spec.required);
+        const render=items=>items.map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
+        return (required.length?'<div class="binding-group"><h4>Grundlage · erforderlich</h4>'+render(required)+'</div>':"")+
+          (optional.length?'<div class="binding-group"><h4>Zusatzinformationen · optional</h4>'+render(optional)+'</div>':"");
+      };
       const vehicles=[["","Keine Zuordnung"],...(ev.vehicles||[]).filter(v=>v.enabled).map(v=>[v.id,v.name])];
       const assignment=isVehicle?"":details("Fahrzeugzuordnung",select("Standardfahrzeug",p+"default_vehicle_id",d.default_vehicle_id,vehicles)+select("Manuelle Auswahl (hat Vorrang)",p+"selected_vehicle_id",d.selected_vehicle_id,[["","Standard verwenden"],...vehicles.slice(1)]));
       return '<article class="plant-edit"><div class="plant-head"><strong>'+escape(d.name)+'</strong><small>'+Object.values(d.bindings||{}).filter(b=>b.entity_id).length+' / '+Object.keys(fields).length+' Entitäten</small><button class="danger small" type="button" data-ev-remove="'+kind+':'+i+'">Entfernen</button></div>'+
-        deviceButton(kind,"ev."+kind+"."+i,d)+details("Allgemein",general,true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steuerungsentitäten (nur Zuordnung)",fieldsMarkup(true))+assignment+'</article>';
+        deviceButton(kind,"ev."+kind+"."+i,d)+details("Allgemein",general,true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steueraktionen · nur Zuordnung",fieldsMarkup(true))+assignment+'</article>';
     }).join("")||'<p class="empty">Noch keine '+(isVehicle?"Fahrzeuge":"Ladepunkte")+' eingerichtet.</p>',
-    isVehicle?"Ladezustand aus einer bestehenden HA-Entität ist erforderlich.":"Messwerte und vorbereitete Steuerungszuordnungen. Keine Steuerung.",
+    isVehicle?"Ladezustand aus einer bestehenden HA-Entität ist erforderlich.":"Messwerte und Steueraktionen getrennt. Erforderliche Grundlagen und optionale Zusatzinformationen sind gekennzeichnet.",
     '<button type="button" class="secondary" data-ev-add="'+kind+'">'+(isVehicle?"Fahrzeug":"Ladepunkt")+' hinzufügen</button>');
   }).join("");
 }
