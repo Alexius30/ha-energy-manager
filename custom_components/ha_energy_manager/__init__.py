@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b4"
+PANEL_VERSION = "0.9.8b5"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -136,6 +136,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             })
         except Exception as err:
             raise ConfigEntryNotReady(f"Datensicherung vor Update fehlgeschlagen: {err}") from err
+
+    if "charging_rules" in stored_data:
+        from .charging_rules import migrate_priorities
+        try:
+            migrated_rules = migrate_priorities(stored_data["charging_rules"])
+            if migrated_rules != stored_data["charging_rules"]:
+                candidate = {**stored_data, "charging_rules": migrated_rules}
+                await store.async_save(candidate)
+                stored_data = candidate
+        except (ValueError, StopIteration, KeyError) as err:
+            raise ConfigEntryNotReady("Laderegel-Prioritäten konnten nicht sicher migriert werden.") from err
 
     # Migrate existing 0.6.0 sensor selections into the panel-owned settings.
     if "app_config" not in stored_data:

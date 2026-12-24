@@ -101,10 +101,26 @@ with sync_playwright() as pw:
  assert rule_records["rules"][0]["enabled"] is False
  page.reload()
  page.locator('#main-navigation [data-page="charging"]').click()
- page.get_by_text("Test Nacht",exact=True).wait_for()
+ page.locator(".rule-card").get_by_text("Test Nacht",exact=True).wait_for()
  page.locator("[data-rule-arm]").click()
  page.get_by_text("Sicherheitsstufe:",exact=False).wait_for()
  assert rule_records["rules"][0]["enabled"] is False
+ page.locator("[data-rule-new]").click()
+ page.locator(".rule-editor input[name=name]").fill("")
+ page.locator(".rule-editor input[name=start_time]").fill("22:00")
+ assert page.locator('.rule-editor select[name=priority] option[value="1"]').count()==0
+ page.locator(".rule-editor button[type=submit]").click()
+ page.get_by_text("Regel dauerhaft inaktiv gespeichert.",exact=True).wait_for()
+ page.get_by_text("Zeitfenster unvollständig oder Beginn gleich Ende",exact=False).first.wait_for()
+ page.locator(".rule-priorities summary").click()
+ assert len({r["priority"] for r in rule_records["rules"]})==2
+ page.locator("[data-rule-new]").click()
+ page.locator(".rule-editor input[name=name]").fill("Sofortladen")
+ page.locator(".rule-editor input[name=current_a]").fill("6")
+ page.locator(".rule-editor button[type=submit]").click()
+ page.get_by_text("Sofortladen · ohne Tarif-, Zeit- oder PV-Bedingung",exact=True).wait_for()
+ assert page.locator(".rule-preview .timeline").count()==0
+ assert page.locator(".rule-preview").get_by_text("PV-Budget jetzt",exact=True).count()==0
  # The charging page has a second settings button; select the main navigation explicitly.
  page.locator('#main-navigation [data-page="settings"]').click()
  page.locator('.settings-nav [data-settings-page="ev"]').click()

@@ -1,5 +1,5 @@
 /** Device-scoped suggestions only; manual confirmation is mandatory. */
-import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b4";
+import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b5";
 
 const words = text => String(text||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 const terms = {
@@ -12,11 +12,11 @@ const terms = {
   battery_soc_entity:["battery soc","state of charge","soc","speicher ladezustand","ladezustand"],
   price_price_entity:["electricity price","strompreis","energy price","current price"],
   soc:["state of charge","battery level","battery soc","battery percentage","traction battery","battery charge level","ladezustand","soc","batteriestand","battery charge"],
-  capacity:["battery capacity","batteriekapazitat","usable capacity"],range:["remaining range","battery autonomy","autonomy","range","reichweite"],
+  available_energy:["battery available energy","available battery energy","verfugbare batterieenergie"],admissible_power:["admissible charging power","zulassige ladeleistung"],capacity:["battery capacity","batteriekapazitat","usable capacity"],range:["remaining range","battery autonomy","autonomy","range","reichweite"],
   power:["charging power","charge power","ladeleistung","power","leistung"],status:["charging status","car state","charge state","ladestatus","charging state","charging status"],
   connected:["cable connected","plug connected","vehicle connected","car connected","plug status","plugged in","plugged","plug state","ladekabel","fahrzeug verbunden"],
-  limit:["charge limit","charging limit","ladelimit","target soc","charge target","target state of charge","charging target"],set_limit:["charge limit","charging limit","ladelimit","target soc","charge target","target state of charge","charging target"],
-  remaining:["remaining charging time","charge remaining","remaining duration","verbleibende ladezeit"],
+  limit:["target charge level","charge limit","charging limit","ladelimit","target soc","charge target","target state of charge","charging target"],set_limit:["target charge level","charge limit","charging limit","ladelimit","target soc","charge target","target state of charge","charging target"],
+  remaining:["charging remaining time","remaining charging time","charge remaining","remaining duration","verbleibende ladezeit"],
   location:["location","standort"],odometer:["odometer","mileage","kilometerstand"],
   temperature:["battery temperature","temperature","temperatur"],consumption:["consumption","verbrauch"],
   energy_total:["total energy","energy total","gesamtenergie","total charged energy","energy lifetime","energy total charged","total consumption"],
@@ -26,8 +26,8 @@ const terms = {
   current_limit:["current limit","charging current","charge current","ladestrom","ampere","amp","ampere setting","current setting"],allowed_current:["allowed current","erlaubter ladestrom"],
   active_phases:["active phases","aktive phasen"],phase_mode:["phase switch mode","phase mode","phasenmodus","phasenumschaltung","phase switch","phase switching"],
   set_phase:["phase switch mode","phase mode","phasenmodus","phasenumschaltung","phase switch","phase switching"],
-  rfid:["rfid"],enable:["allowed to charge","enable charging","charging enable","ladefreigabe"],
-  set_current:["current limit","charging current","charge current","ladestrom","ampere","amp","ampere setting","current setting"],set_power:["power limit","ladeleistung begrenzen"],reset:["reset","zurucksetzen"],
+  rfid:["rfid"],enable:["force state","allow charging","allowed to charge","enable charging","charging enable","ladefreigabe"],
+  set_current:["max current","current limit","charging current","charge current","ladestrom","ampere","amp","ampere setting","current setting"],set_power:["power limit","ladeleistung begrenzen"],reset:["reset","zurucksetzen"],
 };
 for(let i=1;i<=3;i++){
   terms["current_l"+i]=["current l"+i,"l"+i+" current","strom l"+i,"phase "+i+" current"];
@@ -43,10 +43,11 @@ function score(role, entry, state) {
   if(role==="location"&&entry.entity_id.startsWith("device_tracker."))points=Math.max(points,20);
   if((role==="energy_total"||role==="pv_energy_entity"||role.includes("import_energy")||role.includes("export_energy"))&&state.attributes?.state_class==="total_increasing"&&points)points+=10;
   if((role==="soc"||role==="battery_soc_entity")&&/\b(limit|target|health|soh|12v|auxiliary)\b/.test(name))points=0;
-  if(role==="power"&&/\b(l1|l2|l3|phase|limit|maximum|max)\b/.test(name))points=0;
+  if(role==="power"&&/\b(l1|l2|l3|phase|limit|maximum|max|admissible)\b/.test(name))points=0;
   if(role==="pv_power_entity"&&/\b(grid|battery|storage|netz|speicher|l1|l2|l3)\b/.test(name))points=0;
   if(role==="grid_power_entity"&&/\b(pv|solar|battery|storage|l1|l2|l3)\b/.test(name))points=0;
   if(role==="battery_power_entity"&&/\b(charge limit|discharge limit|maximum|max)\b/.test(name))points=0;
+  if(role==="connected"&&entry.entity_id.startsWith("binary_sensor.")&&points)points+=15;
   if(role==="charging"&&/\b(status|state|allowed|limit|time|power|current)\b/.test(name)&&!name.includes("is charging"))points=0;
   if(role==="energy_session"&&state.attributes?.state_class==="total_increasing"&&!name.includes("session"))points=0;
   return points;
@@ -55,9 +56,16 @@ function suggestedMapping(role,spec,state,id,device) {
   if(!spec.modes?.length)return {};
   const opts=optionsOf(state,id);
   const mapping={};
+  if(role==="status"&&(["Idle","WaitCar","Charging"].every(v=>opts.includes(v))||(!opts.length&&id.includes("go_echarger")&&["Idle","WaitCar","Charging","Complete","Error"].includes(state.state)))){
+    return Object.fromEntries(Object.entries({disconnected:"Idle",waiting:"WaitCar",charging:"Charging",completed:"Complete",error:"Error"}).filter(([,v])=>!opts.length||opts.includes(v)));
+  }
+  if(role==="enable"&&opts.includes("On")&&opts.includes("Off"))return {yes:"On",no:"Off",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
+  if(role==="enable"&&opts.includes("ForceOn")&&opts.includes("ForceOff"))return {yes:"ForceOn",no:"ForceOff",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
+  if(role==="error"&&spec.fault_enum){const no=opts.find(v=>["none","no error","noerror","0"].includes(words(v)));if(no!==undefined)return {no};if(!opts.length&&id.includes("go_echarger")&&["none","no error","noerror","0"].includes(words(state.state)))return {no:state.state};}
+
   if(spec.modes.includes("yes")&&opts.includes("on")&&opts.includes("off"))return {yes:"on",no:"off"};
   const aliases={automatic:["auto","automatic","automatisch"],single_phase:["force 1","single phase","1 phase","1 phasig"],three_phase:["force 3","three phase","3 phase","3 phasig"],
-    disconnected:["disconnected","wait car","waitcar","not connected","unplugged"],connected:["connected","plugged","plugged in"],waiting:["waiting","ready","idle"],charging:["charging","charge","in progress"],paused:["paused","pause","suspended"],completed:["completed","complete","finished","charged","charge complete"],error:["error","fault"],yes:["yes","true","connected","plugged","plugged in","enabled","allowed"],no:["no","false","disconnected","unplugged","disabled","not allowed"]};
+    disconnected:["disconnected","not connected","unplugged"],connected:["connected","plugged","plugged in"],waiting:["waiting","ready","wait car","waitcar","waiting for a planned charge","waiting for current charge"],charging:["charging","charge","in progress","charge in progress"],paused:["paused","pause","suspended"],completed:["completed","complete","finished","charged","charge complete","charge ended"],error:["error","fault"],yes:["yes","true","connected","plugged","plugged in","enabled","allowed"],no:["no","false","disconnected","unplugged","disabled","not allowed"]};
   for(const mode of spec.modes){
 
     const matches=opts.filter(v=>aliases[mode]?.includes(words(v)));
@@ -80,7 +88,7 @@ export function deviceMatches(deviceIds, entries, states, schema, device, exclud
     }).sort((a,b)=>b.score-a.score||a.label.localeCompare(b.label));
     const first=candidates[0], second=candidates[1];
     // Never auto-suggest a weak, ambiguous, or unmapped control.
-    const recommended=first?.score>0&&first.score>(second?.score||0)&&(!spec.control||!spec.modes?.length||Object.keys(first.mapping).length)?first:null;
+    const recommended=first?.score>0&&first.score>(second?.score||0)&&(!spec.control||!spec.modes?.length||(role==="enable"?first.mapping.yes&&first.mapping.no:Object.keys(first.mapping).length))?first:null;
     rows.push({role,label:spec.label,unit:spec.unit,control:spec.control,required:spec.required,old,candidates,recommended});
   }
   const proposals=rows.map(r=>({...r}));

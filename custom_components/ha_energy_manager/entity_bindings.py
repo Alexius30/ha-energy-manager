@@ -16,9 +16,12 @@ BOOL = ("yes", "no")
 VEHICLE_FIELDS = {
     "soc": field("Batterie-Ladezustand", unit="%", required=True, minimum=0, maximum=100, max_age=3600),
     "capacity": field("Nutzbare Batteriekapazität", unit="kWh", minimum=0, max_age=None),
+    "available_energy": field("Verfügbare Batterieenergie", unit="kWh", minimum=0, max_age=3600),
+    "admissible_power": field("Zulässige Fahrzeug-Ladeleistung", unit="kW", minimum=0, max_age=3600),
     "range": field("Restreichweite", unit="km", minimum=0, max_age=3600),
     "power": field("Fahrzeug-Ladeleistung", unit="W", minimum=0),
     "status": field("Ladestatus", modes=CHARGE_STATES, max_age=3600),
+    "charging": field("Fahrzeug lädt", ("binary_sensor", "sensor"), modes=BOOL, max_age=3600),
     "connected": field("Ladekabel verbunden", ("binary_sensor", "sensor"), modes=BOOL),
     "limit": field("Fahrzeug-Ladelimit", ("sensor", "number"), "%", minimum=0, maximum=100, max_age=3600),
     "remaining": field("Verbleibende Ladezeit", unit="min", minimum=0),
@@ -46,12 +49,14 @@ POINT_FIELDS = {
     "phase_mode": field("Eingestellter Phasenmodus", ("sensor", "select", "number", "switch"), modes=PHASE_MODES),
     "temperature": field("Temperatur", unit="°C"),
     "rfid": field("RFID / Fahrzeugkennung"),
-    "enable": field("Laden freigeben / sperren", ("switch", "select"), modes=BOOL, control=True),
-    "set_current": field("Ladestrom einstellen", ("number",), "A", control=True, minimum=0),
+    "enable": field("Laden freigeben / sperren", ("switch", "select"), modes=(*BOOL,"neutral"), control=True),
+    "set_current": field("Ladestrom einstellen", ("number","select"), "A", control=True, minimum=0),
     "set_phase": field("Phasenmodus einstellen", ("select", "number", "switch"), modes=PHASE_MODES, control=True),
     "set_power": field("Ladeleistung begrenzen", ("number",), "W", control=True, minimum=0),
     "reset": field("Wallbox zurücksetzen", ("button",), control=True),
 }
+POINT_FIELDS["error"]["fault_enum"] = True
+POINT_FIELDS["set_current"]["amp_select"] = True
 FIELDS = {"vehicles": VEHICLE_FIELDS, "charge_points": POINT_FIELDS}
 # Semantic role, independent of whether an incomplete configuration can be saved.
 for kind, specs in FIELDS.items():
@@ -71,7 +76,7 @@ for kind, specs in FIELDS.items():
 def state_options(state, domain):
     if domain in ("switch", "binary_sensor"):
         return ["on", "off"]
-    return list(state.attributes.get("options", [])) if state else []
+    return list(state.attributes.get("options") or []) if state else []
 
 
 def numeric_value(value):
@@ -81,6 +86,31 @@ def numeric_value(value):
     if not isfinite(result):
         raise ValueError("Keine endliche Zahl")
     return result
+
+
+def amp_options(state):
+    """Only explicit ampere selections (or entity metadata A) are accepted."""
+    if not state:
+        return {}
+    result = {}
+    for option in state_options(state,"select"):
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*A",str(option),re.I)
+        if not match and state.attributes.get("unit_of_measurement") != "A":
+            return {}
+        try:
+            n = numeric_value(match.group(1) if match else option)
+        except (ValueError,TypeError):
+            return {}
+        if n <= 0 or n in result: return {}
+        result[n] = option
+    return result
+
+
+def unit_matches(state, spec, entity):
+    if spec["unit"] is None: return True
+    if spec.get("amp_select") and entity.startswith("select."):
+        return bool(amp_options(state))
+    return state.attributes.get("unit_of_measurement") == spec["unit"]
 
 
 def validate_binding(binding, spec, get_state, *, previous=None, forbidden=frozenset(), allow_incomplete=False):
@@ -97,7 +127,7 @@ def validate_binding(binding, spec, get_state, *, previous=None, forbidden=froze
     unchanged = isinstance(previous, dict) and previous.get("entity_id") == entity
     if state is None and not unchanged:
         raise ValueError(f"{spec['label']}: Entität nicht vorhanden.")
-    if state is not None and spec["unit"] is not None and state.attributes.get("unit_of_measurement") != spec["unit"]:
+    if state is not None and spec["unit"] is not None and not unit_matches(state,spec,entity):
         if not unchanged:
             raise ValueError(f"{spec['label']}: Einheit {spec['unit']} erforderlich.")
     mapping = binding.get("mapping", {})
@@ -123,7 +153,7 @@ def validate_binding(binding, spec, get_state, *, previous=None, forbidden=froze
                 if lo is not None and step and abs((number-float(lo))/float(step)-round((number-float(lo))/float(step))) > 1e-6:
                     raise ValueError(f"{spec['label']}: Ungültige Schrittweite.")
     if spec["control"] and spec["modes"] and domain == "switch" and not mapping:
-        if spec["modes"] == list(BOOL):
+        if set(BOOL).issubset(spec["modes"]):
             mapping = {"yes": "on", "no": "off"}
     if spec["control"] and spec["modes"] and not mapping and not allow_incomplete:
         raise ValueError(f"{spec['label']}: Betriebsmodi zuordnen.")
@@ -141,23 +171,25 @@ def read_binding(binding, spec, get_state, now=None):
     if stamp:
         result["updated_at"] = stamp.isoformat()
     raw = state.state
-    if spec["unit"] and state.attributes.get("unit_of_measurement") != spec["unit"]:
+    if spec["unit"] and not unit_matches(state,spec,entity):
         return {**result, "quality": "unsupported_unit"}
     if spec["unit"]:
         try:
-            value = numeric_value(raw)
-        except (TypeError, ValueError):
+            value = next(k for k,v in amp_options(state).items() if v == raw) if spec.get("amp_select") and entity.startswith("select.") else numeric_value(raw)
+        except (TypeError, ValueError, StopIteration):
             return {**result, "quality": "invalid_value"}
         if spec["minimum"] is not None and value < spec["minimum"] or spec["maximum"] is not None and value > spec["maximum"]:
             return {**result, "quality": "invalid_value"}
     elif spec["modes"]:
         mapping = binding.get("mapping", {})
-        if spec["modes"] == list(BOOL) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
+        if set(BOOL).issubset(spec["modes"]) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
             mapping = {"yes": "on", "no": "off"}
         try:
             value = next((mode for mode, option in mapping.items() if option == raw or (entity.startswith("number.") and numeric_value(option) == numeric_value(raw))), None)
         except (ValueError, TypeError):
             value = None
+        if value is None and spec.get("fault_enum") and mapping.get("no"):
+            value = "yes" # Any other advertised option is conservatively considered a fault.
         if value is None:
             return {**result, "raw": raw, "quality": "unmapped"}
     else:

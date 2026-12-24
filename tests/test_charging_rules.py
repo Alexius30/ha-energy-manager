@@ -72,3 +72,59 @@ class ChargingRulesTests(unittest.TestCase):
         rule["current_a"]=6.5
         bad=preview_rule(rule,config,states.get,"Europe/Vienna",now)
         self.assertFalse(bad["ready"])
+
+    def test_partial_draft_and_unique_priorities(self):
+        from charging_rules import migrate_priorities
+        first=update_rules({"revision":0,"rules":[]},{"revision":0,"action":"save","rule":{"name":"","start_time":"22:00"}})
+        draft=first["rules"][0]
+        self.assertEqual(draft["start_time"],"22:00")
+        self.assertEqual(draft["end_time"],"")
+        self.assertFalse(draft["enabled"])
+        p=preview_rule(draft,{},lambda _:None,"Europe/Vienna",NOW)
+        self.assertTrue(any(c["label"]=="Zeitfenster" and c["status"]=="missing" for c in p["checks"]))
+        second=update_rules(first,{"revision":1,"action":"save","rule":{"name":"Sofort"}})
+        self.assertNotEqual(second["rules"][0]["priority"],second["rules"][1]["priority"])
+        with self.assertRaisesRegex(ValueError,"bereits vergeben"):
+            update_rules(second,{"revision":2,"action":"save","rule":{"name":"Kollision","priority":draft["priority"]}})
+        legacy={"revision":2,"rules":[{**r,"priority":50} for r in second["rules"]]}
+        migrated=migrate_priorities(legacy)
+        self.assertEqual([r["priority"] for r in migrated["rules"]],[50,51])
+        self.assertEqual(migrate_priorities(migrated),migrated)
+
+    def test_unconditional_preview_ignores_inputs(self):
+        called=[]
+        def get_state(entity):
+            called.append(entity)
+        config={"price":{"source":"ha_entity","price_entity":"sensor.price"},"plants":[{"id":"pv","name":"PV","power_entity":"sensor.pv"}],"grid":{"power_entity":"sensor.grid"}}
+        result=preview_rule(validate_rule({"name":"Sofort","current_a":6}),config,get_state,"Europe/Vienna",NOW)
+        self.assertEqual(called,[])
+        self.assertFalse(result["uses_price"])
+        self.assertFalse(result["uses_pv"])
+        self.assertFalse(result["uses_time"])
+        self.assertIsNone(result["grid_cost_upper_eur"])
+        self.assertEqual(result["live"]["status"],"eligible")
+
+    def test_goe_enum_status_and_current_selection(self):
+        from entity_bindings import FIELDS, read_binding, amp_options
+        now=datetime.now(timezone.utc)
+        opts=["Idle","WaitCar","Charging","Complete","Error"]
+        states={
+            "sensor.go_echarger_car_state":SimpleNamespace(state="WaitCar",attributes={"options":opts},last_updated=now),
+            "select.force":SimpleNamespace(state="Neutral",attributes={"options":["Neutral","Off","On"]},last_updated=now),
+            "sensor.power":SimpleNamespace(state="0",attributes={"unit_of_measurement":"W"},last_updated=now),
+            "select.amps":SimpleNamespace(state="6 A",attributes={"options":["6 A","7 A","8 A"]},last_updated=now),
+            "sensor.error":SimpleNamespace(state="None",attributes={"options":["None","Overtemp","Phase"]},last_updated=now),
+        }
+        point={"id":"p","name":"go-e","enabled":True,"min_current_a":6,"max_current_a":8,"current_step_a":1,"max_power_kw":11,"phases":"1",
+        "bindings":{"power":{"entity_id":"sensor.power"},"status":{"entity_id":"sensor.go_echarger_car_state","mapping":{"disconnected":"Idle","waiting":"WaitCar","charging":"Charging","completed":"Complete","error":"Error"}},"enable":{"entity_id":"select.force","mapping":{"yes":"On","no":"Off","neutral":"Neutral"}},"set_current":{"entity_id":"select.amps"},"error":{"entity_id":"sensor.error","mapping":{"no":"None"}}}}
+        config={"ev":{"charge_points":[point]}}
+        rule=validate_rule({"name":"Sofort","charge_point_id":"p","current_a":6})
+        result=preview_rule(rule,config,states.get,"Europe/Vienna",now,lambda *_:True)
+        self.assertTrue(result["ready"],result["checks"])
+        self.assertEqual(read_binding(point["bindings"]["set_current"],FIELDS["charge_points"]["set_current"],states.get)["value"],6)
+        self.assertEqual(amp_options(states["select.amps"]),{6:"6 A",7:"7 A",8:"8 A"})
+        states["sensor.error"].state="Overtemp"
+        self.assertFalse(preview_rule(rule,config,states.get,"Europe/Vienna",now)["ready"])
+        point["bindings"]["status"]["mapping"]={"disconnected":"WaitCar","charging":"Charging","waiting":"Idle"}
+        result=preview_rule(rule,config,states.get,"Europe/Vienna",now)
+        self.assertTrue(any(c["label"]=="go-e Fahrzeugstatus" and c["status"]=="invalid" for c in result["checks"]))

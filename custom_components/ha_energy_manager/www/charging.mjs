@@ -1,13 +1,15 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b4";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b5";
 
-import {deviceButton} from "./device-picker.mjs?v=0.9.8b4";
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b5";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
-  yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
+  yes:"Ja / aktiv",no:"Nein / inaktiv",neutral:"Neutral / Wallbox-Logik",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
 const qualityNames = {valid:"Verfügbar",stale:"Veraltet (letzte HA-Meldung)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
 const bindingHelp = {
   soc:"Aktueller Batterie-Ladezustand des Fahrzeugs. Erwartet: 0–100 %.",
+  available_energy:"Aktuell gespeicherte Energie (kWh). Nicht mit der Batteriekapazität verwechseln.",
+  admissible_power:"Vom Fahrzeug zugelassene Ladeleistung (kW), nicht tatsächlich gemessene Leistung.",
   capacity:"Nutzbare Batteriekapazität. Erwartet: kWh; alternativ als Fahrzeugwert eintragen.",
   range:"Geschätzte verbleibende Reichweite. Erwartet: km.",
   power:"Momentane Ladeleistung am Fahrzeug bzw. Ladepunkt. Erwartet: W, nicht kW.",
@@ -37,8 +39,8 @@ const bindingHelp = {
   active_phases:"Anzahl tatsächlich aktiver Ladephasen. Erwartet: 0, 1, 2 oder 3.",
   phase_mode:"Von der Wallbox gemeldeter Phasenmodus. Originalwerte explizit zuordnen.",
   rfid:"RFID- oder Fahrzeugkennung der Wallbox. Originalwert; nur Zusatzinformation.",
-  enable:"Steueraktion: Laden freigeben oder sperren. Erwartet: switch Ein/Aus oder eindeutig zugeordnete Auswahl.",
-  set_current:"Steueraktion: maximalen Ladestrom vorgeben. Erwartet: number-Entität in A; min./max./Schrittweite werden geprüft.",
+  enable:"Steueraktion: Freigeben/Sperren (switch oder select). go-e Force state: On/Off, Neutral = eigene Wallbox-Logik.",
+  set_current:"Steueraktion: maximalen Ladestrom vorgeben. Erwartet: number in A oder select mit eindeutig angegebenen Ampere-Optionen.",
   set_phase:"Steueraktion: Automatik, 1 oder 3 Phasen wählen. Nur für unterstützte Wallboxen.",
   set_power:"Steueraktion: Ladeleistung begrenzen. Erwartet: number-Entität in W; nicht gleichzeitig mit einer konkurrierenden Stromvorgabe.",
   reset:"Wartungsaktion zum Zurücksetzen der Wallbox. Niemals Bestandteil einer automatischen Laderegel."
@@ -60,10 +62,21 @@ export function normalizeEV(value, schema={}) {
   clean.storage_protection={...defaultProtection(),...value?.storage_protection};
   return clean;
 }
+export function ampOptions(state){
+  const values=optionsOf(state,"select.current");
+  const parsed=values.map(v=>{
+    const m=String(v).match(/^([0-9]+(?:\.[0-9]+)?)\s*A$/i);
+    return m?Number(m[1]):state.attributes?.unit_of_measurement==="A"&&String(v).trim()?Number(v):NaN;
+  });
+  return parsed.length&&parsed.every(v=>Number.isFinite(v)&&v>0)&&new Set(parsed).size===parsed.length?new Map(values.map((v,i)=>[v,parsed[i]])):new Map();
+}
+function unitMatches(id,state,spec){
+  return spec.unit==null||(spec.amp_select&&id.startsWith("select.")?ampOptions(state).size>0:state.attributes?.unit_of_measurement===spec.unit);
+}
 export function matchingEntities(states,spec,excluded=[]) {
   const banned=new Set(excluded);
   return Object.entries(states||{}).filter(([id,state])=>!banned.has(id)&&spec.domains.includes(id.split(".")[0])&&
-    (spec.unit==null||state.attributes?.unit_of_measurement===spec.unit)).map(([id])=>id);
+    unitMatches(id,state,spec)).map(([id])=>id);
 }
 export function readEV(states,binding,spec,now=Date.now()) {
   if(!spec)return {value:null,quality:"empty",id:binding?.entity_id};
@@ -72,13 +85,14 @@ export function readEV(states,binding,spec,now=Date.now()) {
   if(!state||["unknown","unavailable"].includes(state.state))return base;
   let value=state.state;
   if(spec.unit!=null){
-    if(state.attributes?.unit_of_measurement!==spec.unit)return {...base,quality:"unit"};
-    value=Number(value);
+    if(!unitMatches(id,state,spec))return {...base,quality:"unit"};
+    value=spec.amp_select&&id.startsWith("select.")?ampOptions(state).get(value):Number(value);
     if(!String(state.state).trim()||!Number.isFinite(value)||(spec.minimum!=null&&value<spec.minimum)||(spec.maximum!=null&&value>spec.maximum))return {...base,quality:"invalid"};
   }else if(spec.modes?.length){
     let mapping=binding.mapping||{};
     if(!Object.keys(mapping).length&&spec.modes.includes("yes")&&["binary_sensor","switch"].includes(id.split(".")[0]))mapping={yes:"on",no:"off"};
     value=Object.keys(mapping).find(key=>mapping[key]===state.state||(id.startsWith("number.")&&String(mapping[key]).trim()&&String(state.state).trim()&&Number(mapping[key])===Number(state.state)));
+    if(value===undefined&&spec.fault_enum&&mapping.no )value="yes";
     if(value===undefined)return {...base,quality:"unmapped",raw:state.state};
   }
   const time=Date.parse(state.last_reported||state.last_updated||"");
@@ -98,7 +112,7 @@ const details=(label,content,open=false)=>'<details class="tariff-card" '+(open?
 function bindingEditor(path,spec,binding,states,device) {
   const id=binding?.entity_id||"", state=states?.[id], opts=optionsOf(state,id);
   const reading=readEV(states,binding,spec);
-  const modes=spec.modes||[];
+  const modes=(spec.modes||[]).filter(mode=>mode!=="neutral"||!id.startsWith("switch."));
   const mapping=id&&modes.length?'<details class="mapping-card"><summary>'+Object.values(binding?.mapping||{}).filter(Boolean).length+' / '+modes.length+' Zustände zugeordnet · Bearbeiten</summary><div class="mapping-fields">'+modes.map(mode=>{
     const v=binding?.mapping?.[mode]||"";
     const field=path+".mapping."+mode;

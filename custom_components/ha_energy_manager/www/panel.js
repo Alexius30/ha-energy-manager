@@ -1,11 +1,11 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b4";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b4";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b4";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b4";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b4";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b4";
-import {mountRules} from "./rules.mjs?v=0.9.8b4";
+import {styles} from "./styles.mjs?v=0.9.8b5";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b5";
+import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b5";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b5";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b5";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b5";
+import {mountRules} from "./rules.mjs?v=0.9.8b5";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -474,7 +474,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b4</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b5</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -852,7 +852,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const data=await (await this._api("/api/ha_energy_manager/configuration_checks",{method:"POST",body:JSON.stringify(this._draft)})).json();
       if(!root.isConnected)return;
       const labels={ready:"Voraussetzungen vorhanden",offline:"Momentan nicht verfügbar",missing:"Unvollständig",invalid:"Fehlerhaft",not_required:"Nicht erforderlich"};
-      const card=g=>'<details class="check-card"><summary><strong>'+this._escape(g.label)+'</strong><span class="check-'+g.status+'">'+this._escape(labels[g.status])+'</span></summary>'+g.checks.map(c=>'<div class="check-row"><span>'+this._escape(c.label)+'</span><span class="check-'+c.status+'">'+this._escape(labels[c.status]+(c.detail?" · "+c.detail:""))+'</span></div>').join("")+'<button type="button" class="quiet small" data-settings-page="'+this._escape(g.page)+'">Zur Konfiguration</button></details>';
+      const card=g=>'<details class="check-card"><summary><strong>'+this._escape(g.label)+'</strong><span class="check-'+g.status+'">'+this._escape(labels[g.status])+'</span></summary>'+g.checks.map(c=>'<div class="check-row"><span>'+this._escape(c.label)+'</span><span class="check-'+c.status+'">'+this._escape(labels[c.status]+(c.detail?" · "+c.detail:""))+(c.solution?'<small class="rule-solution">'+this._escape(c.solution)+'</small>':'')+'</span></div>').join("")+'<button type="button" class="quiet small" data-settings-page="'+this._escape(g.page)+'">Zur Konfiguration</button></details>';
       root.innerHTML=data.groups.map(card).join("")+'<h3>Voraussetzungen für spätere Ladeprogramme</h3><p class="hint">Noch keine aktive Steuerung. Die Prüfung zeigt nur die Voraussetzungen.</p>'+ (data.programs.length?data.programs.map(p=>'<h3>'+this._escape(p.name)+'</h3>'+p.functions.map(card).join("")).join(""):'<p class="hint">Noch kein aktiver Ladepunkt konfiguriert.</p>');
     }catch(error){if(root.isConnected)root.textContent="Konfiguration prüfen: "+error.message;}
   }
@@ -868,8 +868,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       const path=picker.dataset.evBinding,spec=this._evSpec(path);
       if(!spec)continue;
       picker.hass=this._hass;picker.disabled=this._busy;picker.includeDomains=spec.domains;
-      if(spec.unit)picker.includeUnitOfMeasurement=[spec.unit];
-      const key=JSON.stringify([spec.domains,spec.unit]);
+      if(spec.unit&&!spec.amp_select)picker.includeUnitOfMeasurement=[spec.unit];
+      const key=JSON.stringify([spec.domains,spec.unit,!!spec.amp_select]);
       if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
       picker.includeEntities=this._scoped(path,cache.get(key),this._getField(this._draft,path)?.entity_id);picker.value=this._getField(this._draft,path)?.entity_id||"";
       picker.addEventListener("value-changed",e=>{
@@ -890,7 +890,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const path=picker.dataset.evBinding,spec=this._evSpec(path), binding=this._getField(this._draft,path);
       if(!spec)continue;
       picker.hass=this._hass;
-      const key=JSON.stringify([spec.domains,spec.unit]);
+      const key=JSON.stringify([spec.domains,spec.unit,!!spec.amp_select]);
       if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
       const ids=this._scoped(path,cache.get(key),binding?.entity_id);if(JSON.stringify(picker.includeEntities)!==JSON.stringify(ids))picker.includeEntities=ids;
       const live=picker.closest(".sensor-setting")?.querySelector(".sensor-live strong");
