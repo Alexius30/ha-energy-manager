@@ -160,7 +160,7 @@ def configuration_checks(config, get_state, has_service=None):
         protection=ev.get("storage_protection",{}).get("mode","buffer")
         storage=[]
         if battery.get("power_entity") or battery.get("soc_entity") or battery.get("ha_device_ids"):
-            storage=[battery_power]+([battery_soc] if protection=="buffer" else [])
+            storage=[battery_power]+([battery_soc] if protection in ("buffer","use") else [])
         rules=[("Ladehistorie",history),("Schnellladen",base),("Laden bis Ziel-SoC",base+[soc]),
                ("PV-Überschussladen",base+[grid_power,*pv_power,*storage]),
                ("Tarifoptimiertes Laden",base+[tariff]),("Laden bis Abfahrtszeit",base+[soc,cap]),

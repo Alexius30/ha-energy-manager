@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b6"
+PANEL_VERSION = "0.9.8b7"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -78,7 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise ValueError("Format")
             ids = set()
             for rule in records["rules"]:
-                if not isinstance(rule, dict) or not isinstance(rule.get("id"),str) or rule["id"] in ids or type(rule.get("revision")) is not int or rule["revision"] < 1 or rule.get("version") != 1 or rule.get("enabled") is not False:
+                if not isinstance(rule, dict) or not isinstance(rule.get("id"),str) or rule["id"] in ids or type(rule.get("revision")) is not int or rule["revision"] < 1 or rule.get("version") not in (1, 2) or type(rule.get("enabled")) is not bool or rule.get("version")==1 and rule.get("enabled") is not False:
                     raise ValueError("Regelkennung oder Version")
                 validate_rule(rule)
                 ids.add(rule["id"])
@@ -138,9 +138,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Datensicherung vor Update fehlgeschlagen: {err}") from err
 
     if "charging_rules" in stored_data:
-        from .charging_rules import migrate_priorities
+        from .charging_rules import migrate_priorities, migrate_rule_modules
         try:
-            migrated_rules = migrate_priorities(stored_data["charging_rules"])
+            migrated_rules = migrate_rule_modules(migrate_priorities(stored_data["charging_rules"]))
             if migrated_rules != stored_data["charging_rules"]:
                 candidate = {**stored_data, "charging_rules": migrated_rules}
                 await store.async_save(candidate)
@@ -270,6 +270,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "store": store, "stored_data": stored_data, "coordinator": coordinator,
         "storage_lock": storage_lock,
     }
+    from .rule_preview_tracker import RulePreviewTracker
+    from .rule_controls import signal
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+    tracker=RulePreviewTracker(hass,stored_data)
+    hass.data[DOMAIN][entry.entry_id]["rule_tracker"]=tracker
+    entry.async_on_unload(tracker.stop)
+    entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),tracker.configure))
+    tracker.configure()
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

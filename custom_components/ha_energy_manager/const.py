@@ -2,7 +2,7 @@
 from homeassistant.const import Platform
 
 DOMAIN = "ha_energy_manager"
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON, Platform.SWITCH]
 STORAGE_VERSION = 1
 
 CONF_NAME = "name"

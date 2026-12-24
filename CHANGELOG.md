@@ -1,3 +1,9 @@
+## 0.9.8b7
+
+- Frei kombinierbare Tarifzonen, Preisgrenze, Zeitgrenzen, PV-Hysterese und Folgeregel-Vorschau.
+- Gemeinsame 48-Stunden-Ladeplanung und optionale HA-Buttons/Schalter zur Vorschau-Aktivierung.
+- Migration vorhandener Entwürfe; keine zusätzlichen Sensoren oder Hardware-Steuerung.
+
 ## 0.9.8b6
 
 - EV capabilities and event-driven internal snapshot; unchanged HA values stay valid, explicit unknown/unavailable remain distinct.
