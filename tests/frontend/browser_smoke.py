@@ -101,7 +101,7 @@ with sync_playwright() as pw:
  assert rule_records["rules"][0]["enabled"] is False
  page.reload()
  page.locator('#main-navigation [data-page="charging"]').click()
- page.get_by_text("Test Nacht",exact=True).wait_for()
+ page.locator(".rule-card").get_by_text("Test Nacht",exact=True).wait_for()
  page.locator("[data-rule-arm]").click()
  page.get_by_text("Sicherheitsstufe:",exact=False).wait_for()
  assert rule_records["rules"][0]["enabled"] is False
