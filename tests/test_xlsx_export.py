@@ -34,7 +34,7 @@ class XlsxExportTests(TestCase):
                 "Tagesenergie", "Tagesfinanzen", "E-Autos", "Ladepunkte", "Verbraucher",
                 "Energiezuordnungen", "Laufende Energieintervalle",
                 "History-Deduplizierung", "Abrechnungsperioden",
-                "Legacy-Kostenintervalle", "Legacy-Tageskosten",
+                "Legacy-Kostenintervalle", "Legacy-Tageskosten", "Speicherschutz",
             ])
             baseline = ET.fromstring(archive.read("xl/worksheets/sheet3.xml"))
             baseline_values = [node.text for node in baseline.findall(".//{*}t")]

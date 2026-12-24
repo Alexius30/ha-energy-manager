@@ -25,3 +25,21 @@ test("EV form and dashboard render on empty and filled configuration",()=>{
  assert.match(evLiveMarkup(config,fields,states),/&lt;Renault&gt;/);
  assert.match(evLiveMarkup(normalizeEV({},fields),fields,states),/Noch keine aktiven/);
 });
+
+import {discoverBindings} from "../../custom_components/ha_energy_manager/www/ev-discovery.mjs";
+test("device suggestions use registry scope, exact units, preserve existing and textual phase options",()=>{
+ const device={auto_phase:true,phases:"1,3",bindings:{}};
+ const registry=[{device_id:"wall",entity_id:"sensor.power",name:"Charging power"},{device_id:"wall",entity_id:"select.phase",name:"Phase switch mode"},{device_id:"other",entity_id:"sensor.soc"},{device_id:"wall",entity_id:"sensor.mirror",name:"Charging power"}];
+ const suggestions=discoverBindings("wall",registry,states,fields.charge_points,device);
+ assert.equal(suggestions.find(s=>s.role==="power").entity_id,"sensor.power");
+ assert.deepEqual(suggestions.find(s=>s.role==="set_phase").mapping,{automatic:"Auto",single_phase:"Force_1",three_phase:"Force_3"});
+ device.bindings.power={entity_id:"sensor.old"};
+ assert.equal(discoverBindings("wall",registry,states,fields.charge_points,device).some(s=>s.role==="power"),false);
+ assert.equal(discoverBindings("other",registry,states,fields.charge_points,device).length,0);
+});
+test("ambiguous equal candidates stay manual",()=>{
+ const spec={power};
+ const reg=["sensor.first","sensor.second"].map(entity_id=>({device_id:"wall",entity_id,name:"Charging power"}));
+ const values=Object.fromEntries(reg.map(e=>[e.entity_id,states["sensor.power"]]));
+ assert.deepEqual(discoverBindings("wall",reg,values,spec,{bindings:{}}),[]);
+});

@@ -3,8 +3,10 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 try:
+    from .storage_protection import validate_protection
     from .entity_bindings import FIELDS, numeric_value, validate_binding
 except ImportError:  # standalone tests
+    from storage_protection import validate_protection
     from entity_bindings import FIELDS, numeric_value, validate_binding
 
 MAX_DEVICES = 20
@@ -39,7 +41,7 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
     previous = previous or {}
     if not isinstance(previous, dict):
         raise ValueError("Ungültige bisherige E-Auto-Konfiguration.")
-    clean = {}
+    clean = {"storage_protection": validate_protection(config.get("storage_protection", previous.get("storage_protection", {})))}
     seen = set()
     for kind, fields in FIELDS.items():
         items = config.get(kind, [])
@@ -59,6 +61,7 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             seen.add(identity)
             device = {"id": identity, "name": _text(obj.get("name", ""), "Name", True, 64),
                       "manufacturer": _text(obj.get("manufacturer", ""), "Hersteller"),
+                      "ha_device_id": _text(obj.get("ha_device_id", old.get(identity, {}).get("ha_device_id", "")), "HA-Gerät", limit=128),
                       "model": _text(obj.get("model", ""), "Modell"),
                       "enabled": _boolean(obj.get("enabled", True), "Aktiv"),
                       "max_power_kw": _number(obj.get("max_power_kw"), "Maximale AC-Leistung (kW)", 0.1, 100),

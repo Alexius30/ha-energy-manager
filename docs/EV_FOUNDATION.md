@@ -8,3 +8,11 @@ The EV configuration lives in app_config.ev, participates in the existing atomic
 The seven mirrored normalized measurement entities are no longer created. The calculated household-power entity, eight daily energy metrics, five daily cost metrics, and integration status retain their existing unique IDs. The coordinator has a persistent listener even when all public entities are disabled. Original recorder statistics are unchanged; no historical rows or registry entries are deleted automatically. Existing unavailable legacy registry entries may be manually removed after checking external automations, templates, dashboards and energy settings. Source selections need to refer to original HA entities. The code review cannot see configuration on a live installation.
 
 No concurrent control with EVCC is introduced; all associated controls are metadata only. External database work and historical storage refactoring remain separate.
+
+## 0.9.8b2 – Geräteerkennung und Hausspeicherschutz
+
+- HA-Geräte- und Entitätsregister werden erst beim Klick auf Geräteauswahl gelesen. Vorschläge nutzen vorhandene Entitäten des ausgewählten Geräts mit passenden Domains und exakten Einheiten. Mehrdeutige Zuordnungen bleiben manuell. Einzelne Vorschläge müssen ausdrücklich bestätigt und anschließend gespeichert werden.
+- Die go-e-Phasenoptionen (z. B. Auto / Force_1 / Force_3) sind Textwerte. Technisch unterstützte Phasen und automatische Phase zuerst einstellen. Unbekannte numerische Modi bleiben manuell.
+- Ein standortweiter Speicherschutz gilt für alle Ladepunkte: ausgeschlossen, kurzfristiger Puffer (Standard: 500 W, 120 s, 0,02 kWh je rollender Stunde, Mindest-SoC 20 %) oder verfügbar.
+- Der reine Budget-Rechenkern zieht den Haushaltsbedarf ohne Wallboxen sowie den aktuellen Speicherladebedarf von PV ab. Im Puffer-Modus begrenzen Dauer, Leistung, SoC und tatsächliche verbrauchte Pufferenergie gemeinsam die Freigabe. Der derzeitige Einmal-Vorschauaufruf kalkuliert bewusst ohne Puffer, da noch keine laufende Verbrauchserfassung implementiert ist.
+- Keine aktive Ladesteuerung, keine Datenerfassung und keine neuen HA-Sensoren. Einstellungen liegen im bestehenden Konfigurationsspeicher und werden im Excel-Export berücksichtigt.

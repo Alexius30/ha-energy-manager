@@ -95,6 +95,7 @@ def build_energy_export(data: dict, exported_at: datetime | None = None) -> byte
         ("Abrechnungsperioden", _records(data.get("billing_periods")), "Noch keine Abrechnungsperioden gespeichert"),
         ("Legacy-Kostenintervalle", _records(data.get("cost_intervals")), "Keine alten Kostenintervalle vorhanden"),
         ("Legacy-Tageskosten", _records(data.get("daily_costs")), "Keine alten Tageskosten vorhanden"),
+        ("Speicherschutz", [data["app_config"]["ev"]["storage_protection"]] if data.get("app_config", {}).get("ev", {}).get("storage_protection") else [], "Keine individuellen Speicherschutz-Einstellungen gespeichert"),
     ]
     content_types = ET.Element("{http://schemas.openxmlformats.org/package/2006/content-types}Types")
     ET.SubElement(content_types, "{http://schemas.openxmlformats.org/package/2006/content-types}Default", {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"})

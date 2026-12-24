@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .ev_model import validate_ev_config, assign_vehicle
+from .storage_protection import preview_from_config
 from .entity_bindings import FIELDS
 from homeassistant.helpers import entity_registry as er
 from .xlsx_export import build_energy_export
@@ -278,6 +279,22 @@ class EnergyConfigView(HomeAssistantView):
             })
             await coordinator.async_request_refresh()
         return self.json({"saved": True, "config": config})
+
+
+class EVProtectionView(HomeAssistantView):
+    """One-shot advisory calculation without any actuator or persisted data."""
+    url = "/api/ha_energy_manager/ev_protection"
+    name = "api:ha_energy_manager:ev_protection"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    async def get(self, request: web.Request) -> web.Response:
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        return self.json(preview_from_config(entry["stored_data"].get("app_config", {}), self.hass.states.get))
 
 
 class EVAssignmentView(HomeAssistantView):
