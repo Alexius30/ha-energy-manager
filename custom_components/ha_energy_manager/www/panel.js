@@ -949,7 +949,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._evTimer=null;
       if(!this.isConnected||document.hidden||authBlocked()||this._page!=="charging"){this._evSignature=null;return;}
       this._evRequest=true;this._evLastRequest=Date.now();
-      try{this._evSnapshot=await (await this._api("/api/ha_energy_manager/ev_state")).json();}
+      try{this._evSnapshot=await this._hass.callWS({type:"ha_energy_manager/ev_state"});}
       catch(_){this._evSnapshot=null;this._evRetryAfter=Date.now()+30000;}
       finally{this._evRequest=null;if(this.isConnected&&this._page==="charging")this._updateCharging();}
     },Math.max(1000,5000-(Date.now()-(this._evLastRequest||0))));

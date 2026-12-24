@@ -40,12 +40,13 @@ states["sensor.wallbox_power"]={state:"1800",attributes:{unit_of_measurement:"W"
 states["sensor.wallbox_energy"]={state:"7",attributes:{unit_of_measurement:"kWh",state_class:"total_increasing",friendly_name:"Total energy"}};
 states["number.current"]={state:"6",attributes:{min:6,max:16,step:1,unit_of_measurement:"A"}};
 states["select.phase"]={state:"Auto",attributes:{options:["Auto","Force_1","Force_3"]}};
-const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
-</script>"""
+const EV_SNAPSHOT=__EV_SNAPSHOT__;
+const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="ha_energy_manager/ev_state"?EV_SNAPSHOT:data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
+</script>""".replace("__EV_SNAPSHOT__",json.dumps(ev_snapshot(config["ev"],fake_states.get)))
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
-  data={"/api/ha_energy_manager/charging_rules":{**rule_records,"capabilities":all_capabilities(config,fake_states.get)},"/api/ha_energy_manager/ev_state":ev_snapshot(config["ev"],fake_states.get),"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
+  data={"/api/ha_energy_manager/charging_rules":{**rule_records,"capabilities":all_capabilities(config,fake_states.get)},"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
   return super().do_GET()
  def do_POST(self):
@@ -74,6 +75,7 @@ with sync_playwright() as pw:
  browser=pw.chromium.launch(headless=True,args=["--no-sandbox"],executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
  page=browser.new_page(viewport={"width":1280,"height":900})
  page.on("pageerror",lambda e: errors.append(str(e)))
+ page.on("request",lambda r: errors.append("Unexpected legacy EV REST request") if "/api/ha_energy_manager/ev_state" in r.url else None)
  page.goto(f"http://127.0.0.1:{server.server_port}/")
  page.locator("ha-energy-manager-panel .metric").first.wait_for()
  page.locator("#forecast-content .metric").first.wait_for()

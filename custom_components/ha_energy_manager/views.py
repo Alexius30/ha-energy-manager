@@ -8,6 +8,8 @@ import re
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components import websocket_api
+from homeassistant.core import callback
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
@@ -356,20 +358,15 @@ class ConfigurationChecksView(HomeAssistantView):
         return self.json(configuration_checks(config, self.hass.states.get, self.hass.services.has_service))
 
 
-class EVStateView(HomeAssistantView):
-    """Expose the internal state snapshot; no new HA entities."""
-    url = "/api/ha_energy_manager/ev_state"
-    name = "api:ha_energy_manager:ev_state"
-    requires_auth = True
-
-    def __init__(self, hass):
-        self.hass = hass
-
-    async def get(self, request):
-        entry = _stored_entry(self.hass)
-        if entry is None:
-            raise web.HTTPServiceUnavailable()
-        return self.json(entry["coordinator"].get_ev_snapshot())
+@websocket_api.websocket_command({"type": "ha_energy_manager/ev_state"})
+@callback
+def websocket_ev_state(hass, connection, msg):
+    """Read the cached EV state on HA's existing authenticated connection."""
+    entry = _stored_entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "Energiemanagement ist nicht geladen.")
+        return
+    connection.send_result(msg["id"], entry["coordinator"].get_ev_snapshot())
 
 
 class EVProtectionView(HomeAssistantView):

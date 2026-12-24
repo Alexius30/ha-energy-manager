@@ -1,6 +1,6 @@
 ## 0.9.8b8
 
-- Central API authentication stop and explicit reconnect, reduced polling.
+- Central API authentication stop and explicit reconnect, reduced requests. EV state reads use the existing HA WebSocket connection instead of the former REST endpoint implicated in IP bans.
 - Shared hardware setpoint limits with installation limits, simulation and read-only action trace.
 - Interactive tariff planning axes, energy/power flows and compact consumption charts.
 - Hardware control remains locked; no new HA sensors.
