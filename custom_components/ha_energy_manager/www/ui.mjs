@@ -6,6 +6,7 @@ export const pages = [
   ["analysis", "Energieanalyse", "mdi:chart-line"],
   ["tariffs", "Stromtarife", "mdi:flash-outline"],
   ["costs", "Stromkosten", "mdi:cash-multiple"],
+  ["charging", "Laden", "mdi:ev-station"],
   ["settings", "Einstellungen", "mdi:cog-outline"],
 ];
 export const settingsPages = [
@@ -13,6 +14,7 @@ export const settingsPages = [
   ["sensors", "Sensoren", "mdi:meter-electric-outline"],
   ["pv", "PV-Anlagen", "mdi:solar-power"],
   ["price", "Tarife", "mdi:cash-clock"],
+  ["ev", "E-Auto", "mdi:car-electric"],
   ["design", "Darstellung", "mdi:palette-outline"],
   ["data", "Daten & Backup", "mdi:database-outline"],
 ];

@@ -1,7 +1,8 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.7b1";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.7b1";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.7b1";
+import {styles} from "./styles.mjs?v=0.9.8b1";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b1";
+import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b1";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b1";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -9,6 +10,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._hass = null;
     this._panel = null;
     this._config = null;
+    this._evFields = {};
+    this._excludedEntities = [];
     this._storedPayload = null;
     this._page = "overview";
     this._settingsPage = "sensors";
@@ -52,7 +55,8 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (previous?.themes !== value?.themes || previous?.themes?.darkMode !== value?.themes?.darkMode) this._applySelectedTheme();
     if (!this.shadowRoot.querySelector("#view")) { this._render(); return; }
     if (this._page === "overview") this._updateLiveOverview();
-    if (this._page === "settings") this._updateSensorReadings();
+    if (this._page === "settings") {this._updateSensorReadings();this._updateEVReadings(previous);}
+    if (this._page === "charging") this._updateCharging();
     const priceId=this._config.price.source==="ha_entity"?this._config.price.price_entity:null;
     if(priceId && previous?.states?.[priceId]?.state!==value?.states?.[priceId]?.state &&
         !this._forecastError && Date.now()-(this._forecastLoadedAt||0)>10000) this._loadForecast(true);
@@ -95,6 +99,8 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._loadAttempted = true;
       const configResponse = await this._api("/api/ha_energy_manager/config");
       const configPayload = await configResponse.json();
+      this._evFields = configPayload.ev_fields || {};
+      this._excludedEntities = configPayload.excluded_entities || [];
       this._config = this._normalizeConfig(configPayload.config || {});
       this._render();
       this._loadForecast();
@@ -109,6 +115,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _normalizeConfig(config) {
     return {
+      ev: normalizeEV(config.ev,this._evFields),
       display_name: config.display_name || "HA Energy Manager",
       plants: Array.isArray(config.plants) ? config.plants.map((plant, index) => ({
         id: plant.id || `pv-${index + 1}`,
@@ -205,7 +212,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   _wirePickers() {
-    this.shadowRoot.querySelectorAll("ha-entity-picker").forEach((picker) => {
+    this.shadowRoot.querySelectorAll("ha-entity-picker:not([data-ev-binding])").forEach((picker) => {
       picker.hass = this._hass;
       picker.disabled = this._busy;
       picker.includeDomains = ["sensor"];
@@ -230,14 +237,14 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _unitEntities(unit) {
     return Object.entries(this._hass?.states || {}).filter(([id,state]) =>
-      id.startsWith("sensor.") && state.attributes?.unit_of_measurement === unit).map(([id])=>id);
+      id.startsWith("sensor.") && !this._excludedEntities.includes(id) && state.attributes?.unit_of_measurement === unit).map(([id])=>id);
   }
 
   _getField(obj, path) { return path.split(".").reduce((v,k)=>v?.[k], obj); }
 
   _updateSensorReadings() {
     if (!this._draft) return;
-    this.shadowRoot.querySelectorAll("ha-entity-picker").forEach(picker=>{
+    this.shadowRoot.querySelectorAll("ha-entity-picker:not([data-ev-binding])").forEach(picker=>{
       picker.hass = this._hass;
       const ids=this._unitEntities(picker.dataset.unit);
       if(JSON.stringify(picker.includeEntities)!==JSON.stringify(ids))picker.includeEntities=ids;
@@ -451,7 +458,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.7b1</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b1</p>'); break;
       case "sensors":
         body=section("Stromnetz",'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -463,6 +470,8 @@ class HaEnergyManagerPanel extends HTMLElement {
           '<label class="field"><span>Netzbezug Gesamtpreis (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.import_price" value="'+this._escape(c.price.import_price)+'"></label><label class="field"><span>Einspeisevergütung (€/kWh)</span><input type="number" min="0" max="100" step="0.0001" data-field="price.feedin_price" value="'+this._escape(c.price.feedin_price)+'"></label>'+
           (c.price.source==="ha_entity"?this._field("Preis-Sensor (€/kWh)","price.price_entity","€/kWh",c.price.price_entity):"")+'</div>',"Vollständiger Bezugspreis inklusive Netzentgelten, Steuern und Abgaben.")+
           section("Tarifzonen & Zeitfenster",'<div class="tariff-list">'+(c.price.tariff_profiles.map((p,i)=>this._tariffEditor(p,i)).join("")||'<p class="empty">Keine Tarifzone angelegt.</p>')+'</div><p class="hint">Die zuletzt konfigurierte passende Tarifzone hat Vorrang und ersetzt den Grundtarif vollständig. Änderungen werden erst beim Speichern wirksam. Historische Kosten werden nicht rückwirkend neu berechnet.</p>',"",'<button id="add-tariff" class="secondary" type="button">Tarifzone hinzufügen</button>'); break;
+      case "ev":
+        body=evSettingsMarkup(c.ev,this._evFields,this._hass?.states)+'<p class="hint">Steuerungsentitäten werden nur zugeordnet. Es werden keine Geräte geschaltet.</p>'; break;
       case "design":
         body=section("Darstellung",this._themeSelectorMarkup(),"Das ausgewählte Theme gilt nur für den Energy Manager."); break;
       case "data":
@@ -613,6 +622,8 @@ class HaEnergyManagerPanel extends HTMLElement {
         '<div class="stack" id="forecast-content">'+this._forecastMarkup()+'</div>'+section("Preisänderungen",'<div class="filters"><label class="field"><span>Zeitraum</span><select id="price-history-filter">'+[["all","Alle"],["30","Letzte 30 Tage"],["90","Letzte 90 Tage"],["365","Letztes Jahr"]].map(([v,n])=>'<option value="'+v+'" '+(v===this._priceHistoryFilter?"selected":"")+'>'+n+'</option>').join("")+'</select></label><button class="secondary" id="refresh-price-history">Aktualisieren</button></div><div id="price-history">'+this._priceHistoryMarkup()+'</div>');
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
+    } else if(this._page==="charging"){
+      view.innerHTML='<div id="charging-live"></div>';this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
@@ -669,7 +680,9 @@ class HaEnergyManagerPanel extends HTMLElement {
     if(this._page!=="settings"||this._busy) return;
     if(button.id==="discard-config"){if(this._dirty&&!window.confirm("Ungespeicherte Änderungen verwerfen?"))return;this._draft=structuredClone(this._config);this._dirty=false;this._saveMessage="";this._render();return;}
     if(button.id==="save-config"){this._saveConfig();return;}
-    if(button.id==="add-plant"){this._draft.plants.push({id:"pv-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10),name:"PV-Anlage "+(this._draft.plants.length+1),power_entity:"",energy_entity:""});}
+    if(button.dataset.evAdd){if(this._draft.ev[button.dataset.evAdd].length>=20)return;this._draft.ev[button.dataset.evAdd].push(createDevice(button.dataset.evAdd,this._evFields));}
+    else if(button.dataset.evRemove){const [kind,index]=button.dataset.evRemove.split(":");const device=this._draft.ev[kind][Number(index)];if(!device||!window.confirm("Gerät aus der Konfiguration entfernen? Historische Daten bleiben erhalten.")||!window.confirm("Entfernen beim Speichern bestätigen?"))return;this._draft.ev[kind].splice(Number(index),1);if(kind==="vehicles")for(const p of this._draft.ev.charge_points)for(const k of ["default_vehicle_id","selected_vehicle_id"])if(p[k]===device.id)p[k]="";}
+    else if(button.id==="add-plant"){this._draft.plants.push({id:"pv-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10),name:"PV-Anlage "+(this._draft.plants.length+1),power_entity:"",energy_entity:""});}
     else if(button.dataset.removePlant!==undefined){if(!window.confirm("PV-Anlage aus der Konfiguration entfernen? Historische Daten bleiben erhalten."))return;this._draft.plants.splice(Number(button.dataset.removePlant),1);}
     else if(button.id==="add-tariff"){this._draft.price.tariff_profiles.push({id:"tariff-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10),name:"Neuer Tarif",direction:"import",price_eur_kwh:this._draft.price.import_price,weekdays:[0,1,2,3,4],start_time:"22:00",end_time:"06:00",valid_from:"",valid_to:"",enabled:true});}
     else if(button.dataset.removeTariff!==undefined){event.preventDefault();event.stopPropagation();if(!window.confirm("Tarifzone wirklich entfernen?")||!window.confirm("Löschung beim Speichern bestätigen?"))return;this._draft.price.tariff_profiles.splice(Number(button.dataset.removeTariff),1);}
@@ -680,9 +693,11 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   _wireSettings() {
     this._wirePickers();
-    this.shadowRoot.querySelectorAll("[data-field]:not(ha-entity-picker)").forEach(field=>field.addEventListener(field.tagName==="INPUT"?"input":"change",()=>{
-      this._setField(field.dataset.field,field.type==="number"?(field.value===""?"":Number(field.value)):field.value);
+    this._wireEVPickers();
+    this.shadowRoot.querySelectorAll("[data-field]:not(ha-entity-picker)").forEach(field=>field.addEventListener(field.tagName==="INPUT"&&field.type!=="checkbox"?"input":"change",()=>{
+      this._setField(field.dataset.field,field.type==="checkbox"?field.checked:field.type==="number"?(field.value===""?"":Number(field.value)):field.value);
       if(field.dataset.field==="price.source") this._render();
+      if(field.dataset.evRefresh!==undefined || field.dataset.field.endsWith(".auto_phase"))this._rerenderEV();
     }));
     this.shadowRoot.querySelector("#theme-select")?.addEventListener("change",e=>{this._setField("theme",e.target.value);this._applySelectedTheme();});
     this.shadowRoot.querySelectorAll("[data-tariff][data-prop]").forEach(field=>field.addEventListener(field.tagName==="INPUT"&&field.type!=="checkbox"?"input":"change",()=>{
@@ -692,6 +707,66 @@ class HaEnergyManagerPanel extends HTMLElement {
     }));
     this.shadowRoot.querySelectorAll("[data-tariff-day]").forEach(field=>field.addEventListener("change",()=>{
       this._draft.price.tariff_profiles[Number(field.dataset.tariff)].weekdays=[...this.shadowRoot.querySelectorAll('[data-tariff-day="'+field.dataset.tariff+'"]:checked')].map(e=>Number(e.value));this._markDirty();
+    }));
+  }
+
+  _evSpec(path){ const parts=path.split(".");return this._evFields[parts[1]]?.[parts[4]]; }
+  _rerenderEV(){
+    const open=[...this.shadowRoot.querySelectorAll("details")].map(d=>d.open);
+    this._render();this.shadowRoot.querySelectorAll("details").forEach((d,i)=>d.open=!!open[i]);
+  }
+  _wireEVPickers(){
+    const cache=new Map();
+    for(const picker of this.shadowRoot.querySelectorAll("[data-ev-binding]")){
+      const path=picker.dataset.evBinding,spec=this._evSpec(path);
+      if(!spec)continue;
+      picker.hass=this._hass;picker.disabled=this._busy;picker.includeDomains=spec.domains;
+      if(spec.unit)picker.includeUnitOfMeasurement=[spec.unit];
+      const key=JSON.stringify([spec.domains,spec.unit]);
+      if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
+      picker.includeEntities=cache.get(key);picker.value=this._getField(this._draft,path)?.entity_id||"";
+      picker.addEventListener("value-changed",e=>{
+        if(this._busy)return;
+        const id=e.detail?.value||"",current=this._getField(this._draft,path)?.entity_id||"";
+        if(id===current)return;
+        if(id&&!matchingEntities(this._hass.states,spec,this._excludedEntities).includes(id)){
+          picker.value=current;this._showSaveStatus("Entität oder Einheit nicht zulässig.");return;
+        }
+        this._setField(path,{entity_id:id,mapping:{}});this._rerenderEV();
+      });
+    }
+  }
+  _updateEVReadings(previous){
+    if(!this._draft||this._settingsPage!=="ev")return;
+    const cache=new Map();
+    for(const picker of this.shadowRoot.querySelectorAll("[data-ev-binding]")){
+      const path=picker.dataset.evBinding,spec=this._evSpec(path), binding=this._getField(this._draft,path);
+      if(!spec)continue;
+      picker.hass=this._hass;
+      const key=JSON.stringify([spec.domains,spec.unit]);
+      if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
+      const ids=cache.get(key);if(JSON.stringify(picker.includeEntities)!==JSON.stringify(ids))picker.includeEntities=ids;
+      const live=picker.closest(".sensor-setting")?.querySelector("strong");
+      if(live){const text=readingText(readEV(this._hass.states,binding,spec));if(live.textContent!==text)live.textContent=text;}
+    }
+  }
+  _updateCharging(){
+    const root=this.shadowRoot.querySelector("#charging-live");
+    if(!root)return;
+    const html=evLiveMarkup(this._config.ev,this._evFields,this._hass.states);
+    if(root._lastMarkup===html)return;
+    if(root.contains(this.shadowRoot.activeElement)&&this.shadowRoot.activeElement?.matches("[data-live-assignment]"))return;
+    root.innerHTML=html;root._lastMarkup=html;
+    root.querySelectorAll("[data-live-assignment]").forEach(el=>el.addEventListener("change",async()=>{
+      if(this._busy)return;
+      if(this._dirty){this._showSaveStatus("Bitte zuerst die ungespeicherten Einstellungen speichern oder verwerfen.");root._lastMarkup=null;this._updateCharging();return;}
+      this._busy=true;el.disabled=true;
+      try{
+        const response=await this._api("/api/ha_energy_manager/ev_assignment",{method:"POST",body:JSON.stringify({charge_point_id:el.dataset.liveAssignment,vehicle_id:el.value})});
+        this._config.ev=normalizeEV((await response.json()).ev,this._evFields);this._draft=structuredClone(this._config);this._dirty=false;
+        this.shadowRoot.querySelector("#global-status").textContent="Fahrzeugzuordnung gespeichert.";
+      }catch(err){this.shadowRoot.querySelector("#global-status").textContent=err.message;}
+      finally{this._busy=false;el.disabled=false;el.blur();root._lastMarkup=null;this._updateCharging();}
     }));
   }
 

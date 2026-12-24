@@ -97,6 +97,22 @@ def sources_from_config(config: dict[str, Any]) -> list[dict[str, Any]]:
             make_energy_source("battery:charge", None, "house:battery", "energy", "kWh", "battery_charge"),
             make_energy_source("battery:discharge", None, "house:battery", "energy", "kWh", "battery_discharge"),
         ])
+    # EV sources are registered but never sampled into the accounting ledger
+    # until session collection is explicitly implemented.
+    ev = config.get("ev", {})
+    for kind, prefix, roles in (
+        ("vehicles", "vehicle", (("soc", "state_of_charge", "%"), ("power", "power", "W"))),
+        ("charge_points", "charge_point", (("power", "power", "W"), ("energy_total", "energy", "kWh"), ("energy_session", "energy", "kWh"))),
+    ):
+        for device in ev.get(kind, []):
+            if not device.get("enabled", True):
+                continue
+            asset_id = f"{prefix}:{device['id']}"
+            for field, measurement, unit in roles:
+                entity = device.get("bindings", {}).get(field, {}).get("entity_id")
+                if entity:
+                    sources.append(make_energy_source(f"{asset_id}:{field}", entity, asset_id,
+                                                      measurement, unit, f"ev_{prefix}_{field}"))
     return sources
 
 
@@ -333,6 +349,15 @@ def sync_energy_sources(
             plant_id = asset_id.split(":", 1)[1]
             plant = next((item for item in config.get("plants", []) if item.get("id") == plant_id), {})
             assets[asset_id] = {"asset_id": asset_id, "asset_type": "generation", "name": plant.get("name", plant_id)}
+    # Preserve stable device identity even without optional energy meters.
+    for kind, prefix, asset_type in (
+        ("vehicles", "vehicle", "electric_vehicle"),
+        ("charge_points", "charge_point", "charge_point"),
+    ):
+        for device in config.get("ev", {}).get(kind, []):
+            if device.get("enabled", True):
+                asset_id = f"{prefix}:{device['id']}"
+                assets[asset_id] = {"asset_id": asset_id, "asset_type": asset_type, "name": device["name"]}
     previous_assets = candidate["energy_assets"]
     current_assets = []
     for asset_id, asset in assets.items():
@@ -354,8 +379,21 @@ def sync_energy_sources(
             retired["valid_to"] = effective
             retired_assets.append(retired)
     candidate["energy_assets"] = retired_assets + current_assets
-    # Consumer and allocation registries are intentionally empty in this release.
-    # Their schema is ready for future consumers; no EV or charger is configured.
+    # Consumers identify metered AC loads; a vehicle attached to a charge
+    # point is not a second separately counted grid consumer.
+    consumers = {item["consumer_id"]: item for item in candidate["energy_consumers"]}
+    active_consumers = set()
+    for point in config.get("ev", {}).get("charge_points", []):
+        if point.get("enabled", True):
+            asset_id = f"charge_point:{point['id']}"
+            consumer_id = f"consumer:{asset_id}"
+            active_consumers.add(consumer_id)
+            consumers[consumer_id] = make_energy_consumer(consumer_id, asset_id, point["name"], "ev_charging")
+    for identity, item in consumers.items():
+        if item.get("category") == "ev_charging" and identity not in active_consumers:
+            item["enabled"] = False
+    candidate["energy_consumers"] = list(consumers.values())
+    # No allocations or new site-flow records are generated in this phase.
     return candidate
 
 

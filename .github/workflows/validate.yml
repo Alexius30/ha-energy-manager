@@ -30,7 +30,7 @@ jobs:
         run: |
           node --input-type=module --check < custom_components/ha_energy_manager/www/panel.js
           for module in custom_components/ha_energy_manager/www/*.mjs; do node --check "$module"; done
-          node --test tests/frontend/components.test.mjs
+          node --test tests/frontend/*.test.mjs
 
       - name: Browser layout and interaction tests
         run: |
