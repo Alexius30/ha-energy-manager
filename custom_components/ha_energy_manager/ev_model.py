@@ -3,9 +3,11 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 try:
+    from .device_profiles import device_ids
     from .storage_protection import validate_protection
     from .entity_bindings import FIELDS, numeric_value, validate_binding
 except ImportError:  # standalone tests
+    from device_profiles import device_ids
     from storage_protection import validate_protection
     from entity_bindings import FIELDS, numeric_value, validate_binding
 
@@ -26,6 +28,10 @@ def _number(value, label, lo, hi):
     if not lo <= n <= hi:
         raise ValueError(f"{label}: Erlaubter Bereich {lo}–{hi}.")
     return n
+
+
+def _optional_number(value, label, lo, hi):
+    return None if value in (None, "") else _number(value, label, lo, hi)
 
 
 def _boolean(value, label):
@@ -59,18 +65,20 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             if not isinstance(identity, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", identity) or identity in seen:
                 raise ValueError("Geräte benötigen eindeutige IDs.")
             seen.add(identity)
-            device = {"id": identity, "name": _text(obj.get("name", ""), "Name", True, 64),
+            device = {"id": identity, "name": _text(obj.get("name", ""), "Name", limit=64) or ("Neues E-Auto" if kind == "vehicles" else "Neuer Ladepunkt"),
                       "manufacturer": _text(obj.get("manufacturer", ""), "Hersteller"),
                       "ha_device_id": _text(obj.get("ha_device_id", old.get(identity, {}).get("ha_device_id", "")), "HA-Gerät", limit=128),
                       "model": _text(obj.get("model", ""), "Modell"),
                       "enabled": _boolean(obj.get("enabled", True), "Aktiv"),
-                      "max_power_kw": _number(obj.get("max_power_kw"), "Maximale AC-Leistung (kW)", 0.1, 100),
-                      "min_current_a": _number(obj.get("min_current_a"), "Minimaler Ladestrom (A)", 0.1, 100),
-                      "max_current_a": _number(obj.get("max_current_a"), "Maximaler Ladestrom (A)", 0.1, 100)}
-            if device["min_current_a"] > device["max_current_a"]:
+                      "max_power_kw": _optional_number(obj.get("max_power_kw"), "Maximale AC-Leistung (kW)", 0.1, 100),
+                      "min_current_a": _optional_number(obj.get("min_current_a"), "Minimaler Ladestrom (A)", 0.1, 100),
+                      "max_current_a": _optional_number(obj.get("max_current_a"), "Maximaler Ladestrom (A)", 0.1, 100)}
+            device["ha_device_ids"] = device_ids(obj, old.get(identity, {}))
+            device["ha_device_id"] = next(iter(device["ha_device_ids"]), "")
+            if device["min_current_a"] is not None and device["max_current_a"] is not None and device["min_current_a"] > device["max_current_a"]:
                 raise ValueError("Minimaler Ladestrom darf nicht größer als der maximale sein.")
-            phases = obj.get("phases")
-            if phases not in ("1", "3", "1,3"):
+            phases = obj.get("phases") or ""
+            if phases not in ("", "1", "3", "1,3"):
                 raise ValueError("Unterstützte AC-Ladephasen auswählen.")
             device["phases"] = phases
             bindings = obj.get("bindings", {})
@@ -79,15 +87,13 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             device["bindings"] = {
                 role: validate_binding(bindings.get(role, {}), spec, get_state,
                                        previous=old.get(identity, {}).get("bindings", {}).get(role),
-                                       forbidden=forbidden)
+                                       forbidden=forbidden, allow_incomplete=True)
                 for role, spec in fields.items()
             }
             if kind == "vehicles":
                 cap = obj.get("capacity_kwh")
                 device["capacity_kwh"] = None if cap in (None, "") else _number(cap, "Batteriekapazität (kWh)", 0.1, 300)
-                if device["capacity_kwh"] is None and not device["bindings"]["capacity"]["entity_id"]:
-                    raise ValueError("Batteriekapazität oder Kapazitätssensor erforderlich.")
-                device["standard_target"] = _number(obj.get("standard_target", 80), "Standard-Ladeziel (%)", 0, 100)
+                device["standard_target"] = _optional_number(obj.get("standard_target", 80), "Standard-Ladeziel (%)", 0, 100)
                 device["year"] = None if obj.get("year") in (None, "") else _number(obj["year"], "Baujahr", 1900, 2200)
                 device["efficiency"] = None if obj.get("efficiency") in (None, "") else _number(obj["efficiency"], "Ladeeffizienz (%)", 1, 100)
                 device["image"] = _text(obj.get("image", ""), "Bildpfad", limit=512)
@@ -96,23 +102,16 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             else:
                 device["location"] = _text(obj.get("location", ""), "Standort")
                 device["auto_phase"] = _boolean(obj.get("auto_phase", False), "Wallbox-Automatik")
-                device["current_step_a"] = _number(obj.get("current_step_a", 1), "Stromschrittweite (A)", 0.01, 100)
+                device["current_step_a"] = _optional_number(obj.get("current_step_a", 1), "Stromschrittweite (A)", 0.01, 100)
                 current_state = get_state(device["bindings"]["set_current"]["entity_id"]) if device["bindings"]["set_current"]["entity_id"] else None
                 if current_state:
                     attrs = current_state.attributes
-                    if attrs.get("min") is not None and device["min_current_a"] < float(attrs["min"]) or attrs.get("max") is not None and device["max_current_a"] > float(attrs["max"]):
+                    if attrs.get("min") is not None and device["min_current_a"] is not None and device["min_current_a"] < float(attrs["min"]) or attrs.get("max") is not None and device["max_current_a"] is not None and device["max_current_a"] > float(attrs["max"]):
                         raise ValueError("Konfigurierter Ladestrom außerhalb des HA-Entitätsbereichs.")
-                    if attrs.get("step") and abs(device["current_step_a"]/float(attrs["step"])-round(device["current_step_a"]/float(attrs["step"]))) > 1e-6:
+                    if attrs.get("step") and device["current_step_a"] is not None and abs(device["current_step_a"]/float(attrs["step"])-round(device["current_step_a"]/float(attrs["step"]))) > 1e-6:
                         raise ValueError("Ladestrom-Schrittweite passt nicht zur HA-Entität.")
                 for name in ("default_vehicle_id", "selected_vehicle_id"):
                     device[name] = _text(obj.get(name, ""), "Fahrzeugzuordnung", limit=64)
-                supported = set()
-                if "1" in phases: supported.add("single_phase")
-                if "3" in phases: supported.add("three_phase")
-                if device["auto_phase"]: supported.add("automatic")
-                for role in ("phase_mode", "set_phase"):
-                    if set(device["bindings"][role]["mapping"]) - supported:
-                        raise ValueError("Phasenzuordnung widerspricht den technischen Fähigkeiten.")
             # A primary control is unique. Read-only aliases (e.g. select mode)
             # are valid, but independent controls must not compete.
             controls = [device["bindings"][k]["entity_id"] for k, spec in fields.items() if spec["control"] and device["bindings"][k]["entity_id"]]

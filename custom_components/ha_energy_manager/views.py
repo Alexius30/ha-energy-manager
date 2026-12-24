@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 import json
+import logging
 import re
 
 from aiohttp import web
@@ -13,7 +14,9 @@ from .const import DOMAIN
 from .ev_model import validate_ev_config, assign_vehicle
 from .storage_protection import preview_from_config
 from .entity_bindings import FIELDS
-from homeassistant.helpers import entity_registry as er
+from .device_profiles import PROFILES, device_ids
+from .configuration_checks import configuration_checks
+from homeassistant.helpers import entity_registry as er, device_registry as dr
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
 from .tariff_forecast import build_tariff_forecast
@@ -22,6 +25,7 @@ from .energy_model import summarize_period, sync_energy_sources, sync_tariff_ver
 
 PERIODS = {"day", "month", "year", "custom"}
 MAX_PLANTS = 20
+_LOGGER = logging.getLogger(__name__)
 
 
 def _stored_entry(hass: HomeAssistant) -> dict | None:
@@ -58,18 +62,26 @@ def _data_summary(data: dict) -> dict:
     }
 
 
-def _entity_is_valid(hass: HomeAssistant, entity_id: str | None, unit: str) -> bool:
+def _entity_is_valid(hass: HomeAssistant, entity_id: str | None, unit: str, previous=None) -> bool:
     if entity_id in (None, ""):
         return True
     if not isinstance(entity_id, str) or not re.fullmatch(r"sensor\.[a-z0-9_]+", entity_id):
         return False
     state = hass.states.get(entity_id)
-    return bool(state and state.attributes.get("unit_of_measurement") == unit)
+    return bool(state and state.attributes.get("unit_of_measurement") == unit) or (state is None and entity_id == previous)
+
+
+def _device_ids(obj, previous):
+    try:
+        return device_ids(obj, previous)
+    except ValueError as err:
+        raise web.HTTPBadRequest(text=str(err)) from err
 
 
 def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None = None) -> dict:
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
+    previous = previous or {}
     name = str(payload.get("display_name", "HA Energy Manager")).strip()
     if not name or len(name) > 64:
         raise web.HTTPBadRequest(text="Der Anzeigename muss 1 bis 64 Zeichen lang sein.")
@@ -88,9 +100,10 @@ def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None
         seen.add(plant_id)
         power = plant.get("power_entity") or None
         energy = plant.get("energy_entity") or None
-        if not _entity_is_valid(hass, power, "W") or not _entity_is_valid(hass, energy, "kWh"):
+        old_plant = next((p for p in previous.get("plants", []) if p.get("id") == plant_id), {})
+        if not _entity_is_valid(hass, power, "W", old_plant.get("power_entity")) or not _entity_is_valid(hass, energy, "kWh", old_plant.get("energy_entity")):
             raise web.HTTPBadRequest(text=f"Sensor-Einheit bei {plant_name} stimmt nicht (Leistung: W, Energie: kWh).")
-        clean_plants.append({"id": plant_id, "name": plant_name, "power_entity": power, "energy_entity": energy})
+        clean_plants.append({"id": plant_id, "name": plant_name, "power_entity": power, "energy_entity": energy, "ha_device_ids": _device_ids(plant, old_plant)})
     grid = payload.get("grid") or {}
     battery = payload.get("battery") or {}
     if not isinstance(grid, dict) or not isinstance(battery, dict):
@@ -100,10 +113,10 @@ def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None
         ("import_energy_entity", "kWh"),
         ("export_energy_entity", "kWh"),
     ):
-        if not _entity_is_valid(hass, grid.get(field), unit):
+        if not _entity_is_valid(hass, grid.get(field), unit, previous.get("grid", {}).get(field)):
             raise web.HTTPBadRequest(text=f"Netzsensor {field} muss die Einheit {unit} haben.")
     for field, unit in (("power_entity", "W"), ("soc_entity", "%")):
-        if not _entity_is_valid(hass, battery.get(field), unit):
+        if not _entity_is_valid(hass, battery.get(field), unit, previous.get("battery", {}).get(field)):
             raise web.HTTPBadRequest(text=f"Speichersensor {field} muss die Einheit {unit} haben.")
     # A single physical entity must not be assigned to multiple roles:
     # otherwise PV totals, grid totals, or the calculated house load can be
@@ -159,9 +172,12 @@ def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None
             raise web.HTTPBadRequest(text=f"Preisfeld '{field}' liegt außerhalb des erlaubten Bereichs.")
         clean_price[field] = round(value, 6)
     price_entity = price.get("price_entity") or None
-    if price_source == "ha_entity" and price_entity and not _entity_is_valid(hass, price_entity, "€/kWh"):
+    if price_source == "ha_entity" and price_entity and not _entity_is_valid(hass, price_entity, "€/kWh", previous.get("price", {}).get("price_entity")):
         raise web.HTTPBadRequest(text="Der Preis-Sensor muss die Einheit €/kWh haben.")
     clean_price.update({"source": price_source, "price_entity": price_entity})
+    price_ids = _device_ids(price, previous.get("price", {}))
+    if price_ids or "ha_device_ids" in previous.get("price", {}):
+        clean_price["ha_device_ids"] = price_ids
     tariff_profiles = price.get("tariff_profiles", [])
     if not isinstance(tariff_profiles, list) or len(tariff_profiles) > 100:
         raise web.HTTPBadRequest(text="Es sind höchstens 100 Tarifprofile erlaubt.")
@@ -198,11 +214,13 @@ def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None
             "import_energy_entity": grid.get("import_energy_entity") or None,
             "export_energy_entity": grid.get("export_energy_entity") or None,
             "power_sign": grid_sign,
+            "ha_device_ids": _device_ids(grid, previous.get("grid", {})),
         },
         "battery": {
             "power_entity": battery.get("power_entity") or None,
             "soc_entity": battery.get("soc_entity") or None,
             "power_sign": battery_sign,
+            "ha_device_ids": _device_ids(battery, previous.get("battery", {})),
         },
         "theme": theme, "period": period, "price": clean_price,
     }
@@ -222,7 +240,7 @@ class EnergyConfigView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
-        return self.json({"config": entry["stored_data"].get("app_config", {}), "ev_fields": FIELDS,
+        return self.json({"config": entry["stored_data"].get("app_config", {}), "ev_fields": FIELDS, "device_profiles": PROFILES,
                           "excluded_entities": [e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN]})
 
     async def post(self, request: web.Request) -> web.Response:
@@ -242,7 +260,7 @@ class EnergyConfigView(HomeAssistantView):
             recorded_at = datetime.now(timezone.utc).isoformat()
             candidate["app_config"] = config
             candidate = sync_energy_sources(candidate, config, recorded_at)
-            if previous_price != new_price:
+            if {k:v for k,v in previous_price.items() if k!="ha_device_ids"} != {k:v for k,v in new_price.items() if k!="ha_device_ids"}:
                 live_price = None
                 if new_price.get("source") == "ha_entity" and new_price.get("price_entity"):
                     live_state = self.hass.states.get(new_price["price_entity"])
@@ -277,8 +295,62 @@ class EnergyConfigView(HomeAssistantView):
                 "battery_soc_entity": config["battery"]["soc_entity"],
                 "battery_power_sign": config["battery"]["power_sign"],
             })
-            await coordinator.async_request_refresh()
+            try:
+                await coordinator.async_request_refresh()
+            except Exception:
+                _LOGGER.exception("Configuration saved; refreshing live readings failed")
+                return self.json({"saved": True, "config": config, "warning": "Gespeichert; Live-Aktualisierung fehlgeschlagen."})
         return self.json({"saved": True, "config": config})
+
+
+class DeviceRegistryView(HomeAssistantView):
+    """Read registry data only on user request, never create HA entities."""
+    url = "/api/ha_energy_manager/device_registry"
+    name = "api:ha_energy_manager:device_registry"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def get(self, request):
+        user = request["hass_user"]
+        if not user.is_admin:
+            raise web.HTTPForbidden(text="Geräteauswahl erfordert HA-Administratorrechte.")
+        entries = [
+            {"entity_id": e.entity_id, "device_id": e.device_id, "name": e.name,
+             "original_name": e.original_name, "device_class": e.device_class,
+             "original_device_class": e.original_device_class, "hidden_by": e.hidden_by,
+             "platform": e.platform}
+            for e in er.async_get(self.hass).entities.values()
+            if e.device_id and not e.disabled_by and e.platform != DOMAIN
+        ]
+        ids = {e["device_id"] for e in entries}
+        devices = [
+            {"id": d.id, "name": d.name, "name_by_user": d.name_by_user,
+             "manufacturer": d.manufacturer, "model": d.model}
+            for d in dr.async_get(self.hass).devices.values() if d.id in ids and not d.disabled_by
+        ]
+        return self.json({"devices": devices, "entries": entries})
+
+
+class ConfigurationChecksView(HomeAssistantView):
+    url = "/api/ha_energy_manager/configuration_checks"
+    name = "api:ha_energy_manager:configuration_checks"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def post(self, request):
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        try:
+            payload = await request.json()
+        except (ValueError, TypeError):
+            raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
+        config = _validate_config(self.hass, payload, entry["stored_data"].get("app_config", {}))
+        return self.json(configuration_checks(config, self.hass.states.get))
 
 
 class EVProtectionView(HomeAssistantView):

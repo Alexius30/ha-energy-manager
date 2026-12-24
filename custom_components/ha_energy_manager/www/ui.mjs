@@ -15,6 +15,7 @@ export const settingsPages = [
   ["pv", "PV-Anlagen", "mdi:solar-power"],
   ["price", "Tarife", "mdi:cash-clock"],
   ["ev", "E-Auto", "mdi:car-electric"],
+  ["checks", "Konfigurationsstatus", "mdi:clipboard-check-outline"],
   ["design", "Darstellung", "mdi:palette-outline"],
   ["data", "Daten & Backup", "mdi:database-outline"],
 ];

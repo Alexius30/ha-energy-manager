@@ -70,12 +70,12 @@ def numeric_value(value):
     return result
 
 
-def validate_binding(binding, spec, get_state, *, previous=None, forbidden=frozenset()):
+def validate_binding(binding, spec, get_state, *, previous=None, forbidden=frozenset(), allow_incomplete=False):
     if not isinstance(binding, dict):
         raise ValueError("Ungültige Entitätszuordnung.")
     entity = binding.get("entity_id") or ""
     if not entity:
-        if spec["required"]:
+        if spec["required"] and not allow_incomplete:
             raise ValueError(f"{spec['label']}: Entität erforderlich.")
         return {"entity_id": "", "mapping": {}}
     if not isinstance(entity, str) or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entity) or entity.split(".")[0] not in spec["domains"] or entity in forbidden:
@@ -112,7 +112,7 @@ def validate_binding(binding, spec, get_state, *, previous=None, forbidden=froze
     if spec["control"] and spec["modes"] and domain == "switch" and not mapping:
         if spec["modes"] == list(BOOL):
             mapping = {"yes": "on", "no": "off"}
-    if spec["control"] and spec["modes"] and not mapping:
+    if spec["control"] and spec["modes"] and not mapping and not allow_incomplete:
         raise ValueError(f"{spec['label']}: Betriebsmodi zuordnen.")
     return {"entity_id": entity, "mapping": mapping}
 
