@@ -10,8 +10,8 @@ import test_ev_state
 from charging_rules import validate_rule,preview_rule
 import charging_limits,ev_state
 
-async def calculate(hass,data,rule,runtime):
-    return preview_rule(rule,data["app_config"],hass.states.get,"Europe/Vienna",has_service=lambda *_:True,runtime=runtime)
+async def calculate(hass,data,rule,runtime,live_only=False):
+    return preview_rule(rule,data["app_config"],hass.states.get,"Europe/Vienna",has_service=lambda *_:True,runtime=runtime,live_only=live_only)
 
 def load():
     package=ModuleType("mock_em")
@@ -106,3 +106,33 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("On",self.calls)
         self.assertTrue(self.c.idle())
         self.assertIsNone(self.c.ticket)
+
+    async def test_cancel_during_hardware_test(self):
+        a=await self.run_op("check")
+        old=self.hass.services.async_call
+        started=asyncio.Event()
+        async def hold(domain,service,payload,blocking):
+            if payload.get("option")=="Force_3":
+                started.set()
+                await asyncio.sleep(.03)
+            await old(domain,service,payload,blocking)
+        self.hass.services.async_call=hold
+        trial=asyncio.create_task(self.run_op("test",a["token"]))
+        await asyncio.wait_for(started.wait(),1)
+        await self.run_op("cancel")
+        with self.assertRaises(ValueError):await trial
+        self.assertNotIn("On",self.calls)
+        self.assertTrue(self.c.idle())
+    async def test_session_changes_do_not_mutate_rule(self):
+        a=await self.run_op("check")
+        b=await self.run_op("test",a["token"])
+        await self.run_op("release",b["token"])
+        await asyncio.sleep(.05)
+        await self.c.action({"op":"adjust","id":self.rule["id"],"current":8,"phase":"single_phase"},"admin")
+        await asyncio.sleep(.32)
+        self.assertEqual(self.c.read("set_phase"),"Force_1")
+        self.assertEqual(self.c.read("set_current"),8)
+        self.assertEqual(self.rule["current_a"],10)
+        await self.run_op("stop")
+        self.assertEqual(self.c.read("set_phase"),"Auto")
+        self.assertEqual(self.c.read("set_current"),16)

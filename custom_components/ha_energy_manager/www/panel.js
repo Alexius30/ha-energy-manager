@@ -683,9 +683,16 @@ class HaEnergyManagerPanel extends HTMLElement {
     const chargers=this._config.ev.charge_points.filter(p=>p.enabled).map(p=>p.bindings?.power?.entity_id);
     const powers=chargers.map(id=>id?val(this._sensor(id,"","W")):null);
     const ev=chargers.length&&new Set(chargers).size===chargers.length&&powers.every(Number.isFinite)?powers.reduce((sum,v)=>sum+v,0):null;
-    const flow=flowMarkup({title:"Leistungsflüsse · aktuell",unit:"W",values:{ev,pv:val(m.pv),home:val(m.home),import:pos(signedGrid),export:pos(signedGrid,-1),charge:pos(signedBattery,-1),discharge:pos(signedBattery)}});
+    const flow=flowMarkup({title:"Leistungsflüsse · aktuell",unit:"W",entities:{solar:this._config.plants.length===1?this._config.plants[0].power_entity:null,grid:this._config.grid.power_entity,battery:this._config.battery.power_entity,ev:chargers.length===1?chargers[0]:null},values:{ev,pv:val(m.pv),home:val(m.home),import:pos(signedGrid),export:pos(signedGrid,-1),charge:pos(signedBattery,-1),discharge:pos(signedBattery)}});
     const live=heading("Energie in Echtzeit","Aktuelle Messwerte und Zählerstände")+flow+'<div class="metric-grid">'+cards.join("")+'</div>';
-    if(root._lastMarkup!==live){root.innerHTML=live;root._lastMarkup=live;}
+    if(root._lastMarkup!==live){
+      root.innerHTML=live;root._lastMarkup=live;
+      for(const node of root.querySelectorAll("[data-flow-entity]")){
+        const open=()=>this.dispatchEvent(new CustomEvent("hass-more-info",{bubbles:true,composed:true,detail:{entityId:node.dataset.flowEntity}}));
+        node.addEventListener("click",open);
+        node.addEventListener("keydown",event=>{if(event.key==="Enter")open();});
+      }
+    }
     const plants=m.plantMetrics.map(p=>'<article class="plant-card"><div class="plant-title">'+this._escape(p.name)+'</div><div class="plant-values"><div><span>Leistung</span><strong>'+this._escape(p.power.missing?p.power.value:this._format(p.power.value)+" W")+'</strong></div><div><span>Energiezähler</span><strong>'+this._escape(p.energy.missing?p.energy.value:this._format(p.energy.value)+" kWh")+'</strong></div></div></article>').join("");
     const plantMarkup=section("Meine PV-Anlagen",'<div class="plants">'+(plants||'<p class="empty">Noch keine PV-Anlage konfiguriert.</p>')+'</div>',"",'<button class="secondary" data-page="settings" data-target-settings="pv">PV-Anlagen verwalten</button>');
     if(plantRoot._lastMarkup!==plantMarkup){plantRoot.innerHTML=plantMarkup;plantRoot._lastMarkup=plantMarkup;}

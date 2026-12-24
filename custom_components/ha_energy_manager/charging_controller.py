@@ -153,10 +153,16 @@ class ChargingController:
         entity=self.ids[key]
         domain=entity.split(".")[0]
         service,field=("set_value","value") if domain=="number" else ("select_option","option")
-        async with asyncio.timeout(12):
-            await self.hass.services.async_call(domain,service,{"entity_id":entity,field:value},blocking=True)
-            while self.read(key)!=value or (key=="enable" and value=="Off" and not self.idle()):
-                await asyncio.sleep(.25)
+        try:
+            async with asyncio.timeout(12):
+                await self.hass.services.async_call(domain,service,{"entity_id":entity,field:value},blocking=True)
+                while self.read(key)!=value or (key=="enable" and value=="Off" and not self.idle()):
+                    if key=="enable" and value=="On" and self.cancelled:
+                        raise ValueError("Freigabe abgebrochen.")
+                    await asyncio.sleep(.25)
+        except TimeoutError as exc:
+            observed=getattr(self.hass.states.get(entity),"state","unbekannt")
+            raise TimeoutError(f"{entity} · Soll {value} · Ist {observed}. Keine Bestätigung. Wallbox direkt prüfen.") from exc
         self.log=self.log[-19:]
         self.log.append(f"{entity} · Soll {value} · Ist {self.read(key)}")
 
@@ -183,7 +189,7 @@ class ChargingController:
 
     async def preview(self):
         data={**self.entry["stored_data"],"app_config":self.saved[1]}
-        result=await calculate(self.hass,data,self.rule,self.entry["rule_tracker"].states)
+        result=await calculate(self.hass,data,self.rule,self.entry["rule_tracker"].states,live_only=True)
         self.check()
         require(result["ready"]," · ".join(c["label"]+": "+c["detail"] for c in result["checks"] if c["status"]!="ready"))
         return result
@@ -276,6 +282,7 @@ class ChargingController:
         try:
             await self.restore()
         except Exception as exc:
+            self.approved=None
             self.message=f"STOPP NICHT BESTÄTIGT · Wallbox direkt prüfen! {exc}"
             raise ValueError(self.message) from exc
         self.running=False
@@ -306,6 +313,7 @@ class ChargingController:
             self.task=self.hass.async_create_task(self.monitor())
 
     async def monitor(self):
+        await asyncio.sleep(0)
         task=asyncio.current_task()
         while self.task is task and self.owner:
             self.changed.clear()
@@ -315,6 +323,8 @@ class ChargingController:
                     result=await self.preview()
                     live=result["live"]
                     self.message=live["reason"]
+                    if not self.running:
+                        require(self.idle(),"Ladesperre unerwartet aufgehoben.")
                     if live["status"]!="eligible":
                         if self.running:await self.restore()
                         self.running=False

@@ -21,7 +21,7 @@ export function quarterTicks(from,to,maxLabels=7){
   return ticks;
 }
 const fmt=(v,u)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:u==="W"?0:2})+" "+u:"–";
-export function flowMarkup({title,unit,values}){
+export function flowMarkup({title,unit,values,entities={}}){
   const show=v=>unit==="W"&&Math.abs(v)>=1000?fmt(v/1000,"kW"):fmt(v,unit);
   const ev=Number.isFinite(values.ev)&&values.ev>=0&&Number.isFinite(values.home)&&values.home>=values.ev;
   const nodes=[
@@ -45,7 +45,7 @@ export function flowMarkup({title,unit,values}){
     const duration=Math.max(1.2,3.8-Math.log10(1+value/(unit==="W"?100:1)));
     return '<path class="flow-edge '+tone+'" d="'+d+'" stroke-width="2" fill="none"/><circle class="flow-pulse '+tone+'" r="4"><animateMotion dur="'+duration+'s" repeatCount="indefinite" path="'+d+'"/></circle>';
   }).join("");
-  const cards=nodes.map(([label,glyph,tone,x,y,lines])=>'<g class="flow-node '+tone+'"><rect x="'+(x-66)+'" y="'+(y-43)+'" width="132" height="86" rx="17"/><foreignObject x="'+(x-12)+'" y="'+(y-39)+'" width="24" height="24"><ha-icon icon="mdi:'+glyph+'"></ha-icon></foreignObject><text text-anchor="middle" x="'+x+'" y="'+(y-3)+'" class="flow-label">'+label+'</text>'+lines.map((v,i)=>'<text class="flow-value" text-anchor="middle" x="'+x+'" y="'+(y+(lines.length===1?22:14)+i*17)+'">'+escape(v)+'</text>').join("")+'</g>').join("");
+  const cards=nodes.map(([label,glyph,tone,x,y,lines])=>'<g class="flow-node '+tone+'" '+(entities[tone]?'role="button" tabindex="0" aria-label="'+escape(label)+' öffnen" data-flow-entity="'+escape(entities[tone])+'"':"")+'><rect x="'+(x-66)+'" y="'+(y-43)+'" width="132" height="86" rx="17"/><foreignObject x="'+(x-12)+'" y="'+(y-39)+'" width="24" height="24"><ha-icon icon="mdi:'+glyph+'"></ha-icon></foreignObject><text text-anchor="middle" x="'+x+'" y="'+(y-3)+'" class="flow-label">'+label+'</text>'+lines.map((v,i)=>'<text class="flow-value" text-anchor="middle" x="'+x+'" y="'+(y+(lines.length===1?22:14)+i*17)+'">'+escape(v)+'</text>').join("")+'</g>').join("");
   return '<section class="panel flow-panel"><h3>'+escape(title)+'</h3><svg viewBox="0 0 480 340" role="img" aria-label="'+escape(title)+'">'+edges+'<circle cx="240" cy="169" r="8" class="flow-bus"/>'+cards+'</svg></section>';
 }
 export function sparkline(label,values,unit){

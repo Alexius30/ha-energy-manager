@@ -114,7 +114,8 @@ export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights
     svg+='<rect class="timeline-hit" x="'+x(new Date(a).toISOString())+'" y="'+T+'" width="'+(x(new Date(b).toISOString())-x(new Date(a).toISOString()))+'" height="'+Q+'" fill="transparent" tabindex="0" data-timeline-description="'+n+'" aria-label="'+escape(title)+'"/>';
   }
   const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span class="decision-'+escape(s.status||'eligible')+'" style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
-  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg class="energy-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg><i class="guide" hidden></i><div class="timeline-detail" hidden role="status"></div></div>'+extra+'<div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
+  const zoom='<div class="chart-tools"><button type="button" class="secondary small" data-zoom="out" aria-label="Verkleinern">−</button><button type="button" class="secondary small" data-zoom="reset">100 %</button><button type="button" class="secondary small" data-zoom="in" aria-label="Vergrößern">+</button></div>';
+  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div>'+zoom+'<div class="chart-scroll"><div class="chart-window"><div class="timeline-chart"><svg class="energy-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg><i class="guide" hidden></i><div class="timeline-detail" hidden role="status"></div></div>'+extra+'</div></div><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
 }
 export function wireTimelines(root) {
   root.querySelectorAll("[data-timeline]").forEach(timeline=>{
@@ -124,6 +125,18 @@ export function wireTimelines(root) {
     timeline.dataset.wired="1";
     const area=timeline.querySelector(".timeline-chart"),guide=area.querySelector(".guide");
     const hide=()=>{details.hidden=guide.hidden=true;};
+    const scroll=timeline.querySelector(".chart-scroll"),content=timeline.querySelector(".chart-window");
+    let scale=1;
+    for(const control of timeline.querySelectorAll("[data-zoom]")){
+      control.onclick=()=>{
+        hide();
+        const center=(scroll.scrollLeft+scroll.clientWidth/2)/scale;
+        scale=control.dataset.zoom==="reset"?1:Math.max(1,Math.min(4,scale*(control.dataset.zoom==="in"?2:.5)));
+        content.style.width=scale*100+"%";
+        scroll.scrollLeft=center*scale-scroll.clientWidth/2;
+        timeline.querySelector("[data-zoom=reset]").textContent=scale*100+" %";
+      };
+    }
     area.addEventListener("pointerleave",hide);
     area.addEventListener("keydown",e=>{if(e.key==="Escape")hide();});
     for(const button of timeline.querySelectorAll("[data-timeline-description]")){
@@ -144,7 +157,9 @@ export function wireTimelines(root) {
         }
         guide.hidden=details.hidden=false;
         const w=details.offsetWidth;
-        details.style.left=Math.max(0,Math.min(rect.width-w,pos+w+16>rect.width?pos-w-10:pos+10))+"px";
+        const left=scroll.scrollLeft,right=left+scroll.clientWidth;
+        details.style.maxWidth=Math.max(100,scroll.clientWidth-8)+"px";
+        details.style.left=Math.max(left,Math.min(right-w,pos+w+16>right?pos-w-10:pos+10))+"px";
       };
       for(const event of ["pointerenter","pointermove","focus","click"]) button.addEventListener(event,show);
       button.addEventListener("blur",hide);
