@@ -31,7 +31,7 @@ class XlsxExportTests(TestCase):
                 "Exportinfo", "Tageswerte", "Messpunkt-Baselines", "Tarifverlauf",
                 "Einspeiseverguetung", "Rechnungen", "Anlagen", "Messquellen",
                 "Energieintervalle", "Energiebewertungen", "Tarifversionen",
-                "Tagesenergie", "Tagesfinanzen", "Verbraucher",
+                "Tagesenergie", "Tagesfinanzen", "E-Autos", "Ladepunkte", "Verbraucher",
                 "Energiezuordnungen", "Laufende Energieintervalle",
                 "History-Deduplizierung", "Abrechnungsperioden",
                 "Legacy-Kostenintervalle", "Legacy-Tageskosten",

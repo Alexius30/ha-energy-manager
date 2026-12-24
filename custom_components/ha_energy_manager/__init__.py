@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,18 +13,21 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView
-from .const import DOMAIN, PLATFORMS, STORAGE_VERSION
-from .coordinator import EnergyDataCoordinator
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView
+from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
+from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
+from .ev_model import validate_ev_config
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+_LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.7b1"
+PANEL_VERSION = "0.9.8b1"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -157,6 +161,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         }
         await store.async_save(stored_data)
 
+    if "ev" in stored_data["app_config"]:
+        try:
+            ev = stored_data["app_config"]["ev"]
+            validate_ev_config(ev, lambda _: None, previous=ev)
+        except (ValueError, TypeError, KeyError) as err:
+            raise ConfigEntryNotReady(f"E-Auto-Konfiguration ungültig; Daten unverändert: {err}") from err
+
     # Migrate the legacy ledgers additively into the canonical model. The
     # original records remain in place for compatibility and auditability.
     try:
@@ -184,7 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass)):
+        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 
@@ -202,7 +213,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "battery_soc_entity": app_config.get("battery", {}).get("soc_entity"),
         "battery_power_sign": app_config.get("battery", {}).get("power_sign", "discharge_positive"),
     })
+    # Do not delete registry entries/history. Surface internal references to
+    # retired mirrors rather than silently remapping them to an arbitrary input.
+    registry = er.async_get(hass)
+    retired_ids = {
+        registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}_normalized")
+        for key in SENSOR_DEFINITIONS if key != CONF_HOME_POWER
+    } - {None}
+    inputs = set()
+    for value in coordinator.entities.values():
+        if isinstance(value, str):
+            inputs.add(value)
+        elif isinstance(value, list):
+            inputs.update(item for item in value if isinstance(item, str))
+    price_id = app_config.get("price", {}).get("price_entity")
+    if price_id:
+        inputs.add(price_id)
+    if inputs & retired_ids:
+        _LOGGER.warning("Energy Manager configuration references retired mirror entities: %s. Select their original HA sources in Settings.", sorted(inputs & retired_ids))
     await coordinator.async_config_entry_first_refresh()
+    # Keep accounting active even when every published entity is disabled.
+    entry.async_on_unload(coordinator.async_add_listener(lambda: None))
     hass.data[DOMAIN][entry.entry_id] = {
         "store": store, "stored_data": stored_data, "coordinator": coordinator,
         "storage_lock": storage_lock,

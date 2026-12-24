@@ -10,6 +10,9 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
+from .ev_model import validate_ev_config, assign_vehicle
+from .entity_bindings import FIELDS
+from homeassistant.helpers import entity_registry as er
 from .xlsx_export import build_energy_export
 from .tariff_engine import validate_tariff_profile
 from .tariff_forecast import build_tariff_forecast
@@ -63,7 +66,7 @@ def _entity_is_valid(hass: HomeAssistant, entity_id: str | None, unit: str) -> b
     return bool(state and state.attributes.get("unit_of_measurement") == unit)
 
 
-def _validate_config(hass: HomeAssistant, payload: object) -> dict:
+def _validate_config(hass: HomeAssistant, payload: object, previous: dict | None = None) -> dict:
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
     name = str(payload.get("display_name", "HA Energy Manager")).strip()
@@ -173,8 +176,22 @@ def _validate_config(hass: HomeAssistant, payload: object) -> dict:
         profile_ids.add(clean_profile["id"])
         clean_profiles.append(clean_profile)
     clean_price["tariff_profiles"] = clean_profiles
+    previous = previous or {}
+    # Older open panels may omit EV settings. Never erase them on save.
+    forbidden = {e.entity_id for e in er.async_get(hass).entities.values() if e.platform == DOMAIN}
+    try:
+        ev = validate_ev_config(payload.get("ev", previous.get("ev", {})), hass.states.get,
+                                previous=previous.get("ev", {}), forbidden=forbidden)
+    except (ValueError, TypeError) as err:
+        raise web.HTTPBadRequest(text=str(err)) from err
+    for point in ev["charge_points"]:
+        if point["enabled"]:
+            for role in ("power", "energy_total", "energy_session"):
+                source = point["bindings"][role]["entity_id"]
+                if source and source in assigned_entities:
+                    raise web.HTTPBadRequest(text=f"Ladepunkt {point['name']}: {source} misst bereits {assigned_entities[source]}. Eigenständige Ladepunktmessung erforderlich.")
     return {
-        "display_name": name, "plants": clean_plants,
+        "display_name": name, "plants": clean_plants, "ev": ev,
         "grid": {
             "power_entity": grid.get("power_entity") or None,
             "import_energy_entity": grid.get("import_energy_entity") or None,
@@ -204,7 +221,8 @@ class EnergyConfigView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
-        return self.json({"config": entry["stored_data"].get("app_config", {})})
+        return self.json({"config": entry["stored_data"].get("app_config", {}), "ev_fields": FIELDS,
+                          "excluded_entities": [e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN]})
 
     async def post(self, request: web.Request) -> web.Response:
         entry = _stored_entry(self.hass)
@@ -214,9 +232,9 @@ class EnergyConfigView(HomeAssistantView):
             payload = await request.json()
         except (json.JSONDecodeError, ValueError):
             raise web.HTTPBadRequest(text="Ungültiges JSON.")
-        config = _validate_config(self.hass, payload)
         data = entry["stored_data"]
         async with entry["storage_lock"]:
+            config = _validate_config(self.hass, payload, data.get("app_config", {}))
             candidate = json.loads(json.dumps(data))
             previous_price = candidate.get("app_config", {}).get("price", {})
             new_price = config.get("price", {})
@@ -260,6 +278,43 @@ class EnergyConfigView(HomeAssistantView):
             })
             await coordinator.async_request_refresh()
         return self.json({"saved": True, "config": config})
+
+
+class EVAssignmentView(HomeAssistantView):
+    """Change only a stored vehicle assignment; never execute a device command."""
+    url = "/api/ha_energy_manager/ev_assignment"
+    name = "api:ha_energy_manager:ev_assignment"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def post(self, request):
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Ungültige Zuordnung.")
+        except (ValueError, TypeError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        async with entry["storage_lock"]:
+            data = entry["stored_data"]
+            candidate = json.loads(json.dumps(data))
+            try:
+                ev = assign_vehicle(candidate.get("app_config", {}).get("ev", {}),
+                                    payload.get("charge_point_id"), payload.get("vehicle_id"))
+            except ValueError as err:
+                raise web.HTTPBadRequest(text=str(err)) from err
+            candidate["app_config"]["ev"] = ev
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(text="Fahrzeugzuordnung konnte nicht gespeichert werden.") from err
+            data.clear()
+            data.update(candidate)
+        return self.json({"ev": ev})
 
 
 class EnergyTariffForecastView(HomeAssistantView):

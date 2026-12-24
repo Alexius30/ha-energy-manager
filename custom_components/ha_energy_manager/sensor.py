@@ -14,15 +14,15 @@ from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    """Set up status and all normalized measurement entities.
+    """Publish only the existing calculated metrics and integration status.
 
-    All measurement entities are created once so they are available when the
-    user later assigns sensors from the dashboard without reloading HA.
+    Source readings remain internal; no mirror entities are registered.
     """
     coordinator: EnergyDataCoordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
     configured = [
         HaEnergyManagerValueSensor(coordinator, entry, key, definition)
         for key, definition in SENSOR_DEFINITIONS.items()
+        if key == CONF_HOME_POWER
     ]
     daily_metrics = [
         HaEnergyManagerDailyMetricSensor(coordinator, entry, "home_consumption_kwh", "Hausverbrauch heute", "kWh", "daily_energy"),
@@ -56,11 +56,11 @@ class HaEnergyManagerStatusSensor(SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_status"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)}, name=entry.title,
-            manufacturer="HA Energy Manager", model="Einheitliche Energie- und Kostenverwaltung 0.9.6b1",
+            manufacturer="HA Energy Manager", model="Einheitliche Energie- und Kostenverwaltung 0.9.8b1",
             configuration_url="https://github.com/Alexius30/ha-energy-manager",
         )
         self._attr_extra_state_attributes = {
-            "version": "0.9.6b1", "konfiguration": "geladen",
+            "version": "0.9.8b1", "konfiguration": "geladen",
             "datenspeicher": "initialisiert",
             "hinweis": "Sensoren und PV-Anlagen werden direkt im Energy Manager verwaltet.",
         }

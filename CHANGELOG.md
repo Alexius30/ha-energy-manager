@@ -1,3 +1,9 @@
+## 0.9.8b1
+
+- Read-only EV vehicle and charge point setup, typed HA entity bindings and flexible phase modes.
+- New Laden and E-Auto UI, manual vehicle assignment, future session contracts and XLSX configuration export.
+- Retire seven mirrored sensors; preserve 15 existing calculated/status entities and independent accounting updates.
+
 # Changelog
 
 ## 0.9.7b1 — 2026-12-23 (Beta)

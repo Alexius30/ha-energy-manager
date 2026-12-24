@@ -1,0 +1,153 @@
+"""Read-only, typed references to existing Home Assistant entities."""
+from datetime import datetime, timezone
+from math import isfinite
+import re
+
+
+def field(label, domains=("sensor",), unit=None, *, required=False, modes=(), control=False,
+          minimum=None, maximum=None, max_age=300):
+    return dict(label=label, domains=list(domains), unit=unit, required=required,
+                modes=list(modes), control=control, minimum=minimum, maximum=maximum, max_age=max_age)
+
+
+PHASE_MODES = ("automatic", "single_phase", "three_phase")
+CHARGE_STATES = ("disconnected", "connected", "waiting", "charging", "paused", "completed", "error", "unavailable")
+BOOL = ("yes", "no")
+VEHICLE_FIELDS = {
+    "soc": field("Batterie-Ladezustand", unit="%", required=True, minimum=0, maximum=100, max_age=3600),
+    "capacity": field("Nutzbare Batteriekapazität", unit="kWh", minimum=0, max_age=None),
+    "range": field("Restreichweite", unit="km", minimum=0, max_age=3600),
+    "power": field("Fahrzeug-Ladeleistung", unit="W", minimum=0),
+    "status": field("Ladestatus", modes=CHARGE_STATES, max_age=3600),
+    "connected": field("Ladekabel verbunden", ("binary_sensor", "sensor"), modes=BOOL),
+    "limit": field("Fahrzeug-Ladelimit", ("sensor", "number"), "%", minimum=0, maximum=100, max_age=3600),
+    "remaining": field("Verbleibende Ladezeit", unit="min", minimum=0),
+    "location": field("Fahrzeugstandort", ("device_tracker",), max_age=3600),
+    "odometer": field("Kilometerstand", unit="km", minimum=0, max_age=3600),
+    "temperature": field("Batterietemperatur", unit="°C", max_age=3600),
+    "consumption": field("Durchschnittsverbrauch", unit="kWh/100 km", minimum=0, max_age=3600),
+    "set_limit": field("Ladelimit einstellen", ("number",), "%", control=True, minimum=0, maximum=100),
+}
+POINT_FIELDS = {
+    "power": field("Aktuelle Ladeleistung", unit="W", required=True, minimum=0),
+    "energy_total": field("Gesamtenergiezähler", unit="kWh", minimum=0, max_age=None),
+    "energy_session": field("Energie der aktuellen Sitzung", unit="kWh", minimum=0),
+    "connected": field("Fahrzeug verbunden", ("binary_sensor", "sensor"), modes=BOOL),
+    "status": field("Ladestatus", modes=CHARGE_STATES),
+    "charging": field("Aktiver Ladevorgang", ("binary_sensor", "sensor"), modes=BOOL),
+    "allowed": field("Ladefreigabestatus", ("binary_sensor", "sensor", "switch"), modes=BOOL),
+    "available": field("Wallbox verfügbar", ("binary_sensor", "sensor"), modes=BOOL),
+    "error": field("Fehlerstatus", ("binary_sensor", "sensor")),
+    "current_limit": field("Eingestellter Ladestrom", ("sensor", "number"), "A", minimum=0),
+    "allowed_current": field("Erlaubter Ladestrom", unit="A", minimum=0),
+    **{f"current_l{i}": field(f"Strom L{i}", unit="A", minimum=0) for i in range(1, 4)},
+    **{f"voltage_l{i}": field(f"Spannung L{i}", unit="V", minimum=0) for i in range(1, 4)},
+    "active_phases": field("Tatsächlich aktive Phasen", modes=("0", "1", "2", "3")),
+    "phase_mode": field("Eingestellter Phasenmodus", ("sensor", "select", "number", "switch"), modes=PHASE_MODES),
+    "temperature": field("Temperatur", unit="°C"),
+    "rfid": field("RFID / Fahrzeugkennung"),
+    "enable": field("Laden freigeben / sperren", ("switch", "select"), modes=BOOL, control=True),
+    "set_current": field("Ladestrom einstellen", ("number",), "A", control=True, minimum=0),
+    "set_phase": field("Phasenmodus einstellen", ("select", "number", "switch"), modes=PHASE_MODES, control=True),
+    "set_power": field("Ladeleistung begrenzen", ("number",), "W", control=True, minimum=0),
+    "reset": field("Wallbox zurücksetzen", ("button",), control=True),
+}
+FIELDS = {"vehicles": VEHICLE_FIELDS, "charge_points": POINT_FIELDS}
+
+
+def state_options(state, domain):
+    if domain in ("switch", "binary_sensor"):
+        return ["on", "off"]
+    return list(state.attributes.get("options", [])) if state else []
+
+
+def numeric_value(value):
+    if isinstance(value, bool):
+        raise ValueError("Keine Zahl")
+    result = float(value)
+    if not isfinite(result):
+        raise ValueError("Keine endliche Zahl")
+    return result
+
+
+def validate_binding(binding, spec, get_state, *, previous=None, forbidden=frozenset()):
+    if not isinstance(binding, dict):
+        raise ValueError("Ungültige Entitätszuordnung.")
+    entity = binding.get("entity_id") or ""
+    if not entity:
+        if spec["required"]:
+            raise ValueError(f"{spec['label']}: Entität erforderlich.")
+        return {"entity_id": "", "mapping": {}}
+    if not isinstance(entity, str) or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entity) or entity.split(".")[0] not in spec["domains"] or entity in forbidden:
+        raise ValueError(f"{spec['label']}: Nicht erlaubte Entität.")
+    state = get_state(entity)
+    unchanged = isinstance(previous, dict) and previous.get("entity_id") == entity
+    if state is None and not unchanged:
+        raise ValueError(f"{spec['label']}: Entität nicht vorhanden.")
+    if state is not None and spec["unit"] is not None and state.attributes.get("unit_of_measurement") != spec["unit"]:
+        if not unchanged:
+            raise ValueError(f"{spec['label']}: Einheit {spec['unit']} erforderlich.")
+    mapping = binding.get("mapping", {})
+    if not isinstance(mapping, dict) or set(mapping) - set(spec["modes"]):
+        raise ValueError(f"{spec['label']}: Ungültige Statuszuordnung.")
+    mapping = {key: value for key, value in mapping.items() if value != ""}
+    if any(not isinstance(value, str) or len(value) > 128 for value in mapping.values()) or len(set(mapping.values())) != len(mapping):
+        raise ValueError(f"{spec['label']}: Statuswerte müssen eindeutig sein.")
+    domain = entity.split(".")[0]
+    options = state_options(state, domain)
+    if options and any(value not in options for value in mapping.values()) and not (unchanged and mapping == previous.get("mapping")):
+        raise ValueError(f"{spec['label']}: Option nicht verfügbar.")
+    if domain == "number" and spec["modes"]:
+        if len({numeric_value(v) for v in mapping.values()}) != len(mapping):
+            raise ValueError(f"{spec['label']}: Numerische Statuswerte müssen eindeutig sein.")
+        for value in mapping.values():
+            number = numeric_value(value)
+            if state:
+                lo, hi = state.attributes.get("min"), state.attributes.get("max")
+                if lo is not None and number < float(lo) or hi is not None and number > float(hi):
+                    raise ValueError(f"{spec['label']}: Modus außerhalb des Wertebereichs.")
+                step = state.attributes.get("step")
+                if lo is not None and step and abs((number-float(lo))/float(step)-round((number-float(lo))/float(step))) > 1e-6:
+                    raise ValueError(f"{spec['label']}: Ungültige Schrittweite.")
+    if spec["control"] and spec["modes"] and domain == "switch" and not mapping:
+        if spec["modes"] == list(BOOL):
+            mapping = {"yes": "on", "no": "off"}
+    if spec["control"] and spec["modes"] and not mapping:
+        raise ValueError(f"{spec['label']}: Betriebsmodi zuordnen.")
+    return {"entity_id": entity, "mapping": mapping}
+
+
+def read_binding(binding, spec, get_state, now=None):
+    """State, quality and timestamps, no HA entity publication or service calls."""
+    entity = binding.get("entity_id")
+    state = get_state(entity) if entity else None
+    result = dict(entity_id=entity, value=None, unit=spec["unit"], quality="not_configured" if not entity else "unavailable", updated_at=None)
+    if not state or state.state in ("unknown", "unavailable"):
+        return result
+    stamp = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)
+    if stamp:
+        result["updated_at"] = stamp.isoformat()
+    raw = state.state
+    if spec["unit"] and state.attributes.get("unit_of_measurement") != spec["unit"]:
+        return {**result, "quality": "unsupported_unit"}
+    if spec["unit"]:
+        try:
+            value = numeric_value(raw)
+        except (TypeError, ValueError):
+            return {**result, "quality": "invalid_value"}
+        if spec["minimum"] is not None and value < spec["minimum"] or spec["maximum"] is not None and value > spec["maximum"]:
+            return {**result, "quality": "invalid_value"}
+    elif spec["modes"]:
+        mapping = binding.get("mapping", {})
+        if spec["modes"] == list(BOOL) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
+            mapping = {"yes": "on", "no": "off"}
+        try:
+            value = next((mode for mode, option in mapping.items() if option == raw or (entity.startswith("number.") and numeric_value(option) == numeric_value(raw))), None)
+        except (ValueError, TypeError):
+            value = None
+        if value is None:
+            return {**result, "raw": raw, "quality": "unmapped"}
+    else:
+        value = raw
+    stale = bool(stamp and spec["max_age"] and ((now or datetime.now(timezone.utc))-stamp).total_seconds() > spec["max_age"])
+    return {**result, "value": value, "raw": raw, "quality": "stale" if stale else "valid"}

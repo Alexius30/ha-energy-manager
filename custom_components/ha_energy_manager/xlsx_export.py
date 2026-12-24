@@ -86,6 +86,8 @@ def build_energy_export(data: dict, exported_at: datetime | None = None) -> byte
         ("Tarifversionen", _records(data.get("tariff_versions")), "Noch keine Tarifversionen gespeichert"),
         ("Tagesenergie", _records(data.get("daily_energy")), "Noch keine kanonischen Tagesenergiewerte gespeichert"),
         ("Tagesfinanzen", _records(data.get("daily_financials")), "Noch keine kanonischen Tagesfinanzen gespeichert"),
+        ("E-Autos", _records(data.get("app_config", {}).get("ev", {}).get("vehicles")), "Keine Fahrzeuge eingerichtet"),
+        ("Ladepunkte", _records(data.get("app_config", {}).get("ev", {}).get("charge_points")), "Keine Ladepunkte eingerichtet"),
         ("Verbraucher", _records(data.get("energy_consumers")), "Noch keine Verbraucher registriert"),
         ("Energiezuordnungen", _records(data.get("energy_allocations")), "Noch keine Energiezuordnungen gespeichert"),
         ("Laufende Energieintervalle", _records(data.get("energy_interval_buffers")), "Keine offenen Fünf-Minuten-Intervalle vorhanden"),
