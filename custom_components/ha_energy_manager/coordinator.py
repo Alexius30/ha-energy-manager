@@ -7,10 +7,11 @@ import logging
 import math
 
 from homeassistant.util import dt as dt_util
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .entity_bindings import FIELDS as EV_FIELDS, read_binding
+from .ev_state import ev_snapshot, referenced_entities
 from .accounting import calculate_home_power, meter_increment, update_daily_totals
 from .energy_model import append_energy_interval, append_meter_interval, make_energy_interval, integrate_power_interval, record_live_import_price, ensure_closed_period_snapshots, mark_daily_quality, mark_daily_flow_observed, flush_completed_intervals, pv_meter_intervals_aligned
 from .const import (
@@ -360,26 +361,30 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     self.stored_data.update(candidate)
         return result
 
-    def get_ev_snapshot(self) -> dict:
-        """Read current EV data from HA on demand; never persist raw samples."""
-        config = self.stored_data.get("app_config", {}).get("ev", {})
-        result = {}
-        # Share the same HA State objects even if an entity has several roles.
-        cache = {}
-        def get_state(entity_id):
-            if entity_id not in cache:
-                cache[entity_id] = self.hass.states.get(entity_id)
-            return cache[entity_id]
-        for kind, fields in EV_FIELDS.items():
-            result[kind] = {
-                device["id"]: {
-                    role: read_binding(binding, fields[role], get_state)
-                    for role, binding in device.get("bindings", {}).items()
-                    if binding.get("entity_id") and role in fields
-                }
-                for device in config.get(kind, []) if device.get("enabled", True)
-            }
-        return result
+    @callback
+    def configure_ev_tracking(self):
+        """Subscribe to the configured existing entities, not the global event bus."""
+        self.stop_ev_tracking()
+        ev = self.stored_data.get("app_config", {}).get("ev", {})
+        self._ev_snapshot = ev_snapshot(ev, self.hass.states.get, getattr(self, "_ev_snapshot", None))
+        ids = referenced_entities(ev)
+        if ids:
+            self._ev_unsubscribe = async_track_state_change_event(self.hass, ids, self._ev_state_changed)
+
+    @callback
+    def _ev_state_changed(self, event):
+        ev = self.stored_data.get("app_config", {}).get("ev", {})
+        self._ev_snapshot = ev_snapshot(ev, self.hass.states.get, self._ev_snapshot)
+
+    @callback
+    def stop_ev_tracking(self):
+        unsubscribe = getattr(self, "_ev_unsubscribe", None)
+        if unsubscribe:
+            unsubscribe()
+            self._ev_unsubscribe = None
+
+    def get_ev_snapshot(self):
+        return self._ev_snapshot
 
     def get_sensor(self, key: str) -> dict:
         """Return a normalized sensor result."""

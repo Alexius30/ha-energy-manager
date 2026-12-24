@@ -296,6 +296,7 @@ class EnergyConfigView(HomeAssistantView):
                 "battery_power_sign": config["battery"]["power_sign"],
             })
             try:
+                coordinator.configure_ev_tracking()
                 await coordinator.async_request_refresh()
             except Exception:
                 _LOGGER.exception("Configuration saved; refreshing live readings failed")
@@ -351,6 +352,22 @@ class ConfigurationChecksView(HomeAssistantView):
             raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
         config = _validate_config(self.hass, payload, entry["stored_data"].get("app_config", {}))
         return self.json(configuration_checks(config, self.hass.states.get, self.hass.services.has_service))
+
+
+class EVStateView(HomeAssistantView):
+    """Expose the internal state snapshot; no new HA entities."""
+    url = "/api/ha_energy_manager/ev_state"
+    name = "api:ha_energy_manager:ev_state"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def get(self, request):
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable()
+        return self.json(entry["coordinator"].get_ev_snapshot())
 
 
 class EVProtectionView(HomeAssistantView):

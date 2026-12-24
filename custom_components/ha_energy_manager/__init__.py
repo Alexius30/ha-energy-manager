@@ -16,18 +16,18 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, EVStateView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
 from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
-from .ev_model import validate_ev_config
+from .ev_model import validate_ev_config, migrate_ev_config
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b5"
+PANEL_VERSION = "0.9.8b6"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -189,7 +189,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if "ev" in stored_data["app_config"]:
         try:
             ev = stored_data["app_config"]["ev"]
-            validate_ev_config(ev, lambda _: None, previous=ev)
+            migrated_ev = migrate_ev_config(ev)
+            validate_ev_config(migrated_ev, lambda _: None, previous=migrated_ev)
+            if ev != migrated_ev:
+                candidate = {**stored_data, "app_config": {**stored_data["app_config"], "ev": migrated_ev}}
+                await store.async_save(candidate)
+                stored_data = candidate
         except (ValueError, TypeError, KeyError) as err:
             raise ConfigEntryNotReady(f"E-Auto-Konfiguration ungültig; Daten unverändert: {err}") from err
 
@@ -220,7 +225,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass), ChargingRulesView(hass), ChargingPreviewView(hass)):
+        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass), ChargingRulesView(hass), ChargingPreviewView(hass), EVStateView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 
@@ -257,6 +262,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if inputs & retired_ids:
         _LOGGER.warning("Energy Manager configuration references retired mirror entities: %s. Select their original HA sources in Settings.", sorted(inputs & retired_ids))
     await coordinator.async_config_entry_first_refresh()
+    coordinator.configure_ev_tracking()
+    entry.async_on_unload(coordinator.stop_ev_tracking)
     # Keep accounting active even when every published entity is disabled.
     entry.async_on_unload(coordinator.async_add_listener(lambda: None))
     hass.data[DOMAIN][entry.entry_id] = {

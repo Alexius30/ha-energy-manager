@@ -12,6 +12,33 @@ except ImportError:  # standalone tests
     from entity_bindings import FIELDS, numeric_value, validate_binding
 
 MAX_DEVICES = 20
+RETIRED_ROLES = {"vehicles": {"capacity"}, "charge_points": {"active_phases"}}
+
+def migrate_ev_config(ev):
+    """Archive retired bindings; do not infer capacity or change confirmed mappings."""
+    from copy import deepcopy
+    ev = deepcopy(ev)
+    for kind, retired in RETIRED_ROLES.items():
+        items=ev.get(kind, [])
+        if not isinstance(items,list):
+            continue
+        for device in items:
+            if not isinstance(device,dict):
+                continue
+            bindings = device.get("bindings", {})
+            if not isinstance(bindings,dict):
+                continue
+            for role in retired & bindings.keys():
+                binding=bindings.pop(role)
+                if not isinstance(binding,dict):
+                    raise ValueError("Ungültige bisherige Entitätszuordnung.")
+                if binding.get("entity_id"):
+                    archive=device.setdefault("retired_bindings", {})
+                    if not isinstance(archive,dict):
+                        raise ValueError("Ungültiges Archiv bisheriger Entitätszuordnungen.")
+                    archive[role]=binding
+    return ev
+
 
 
 def _text(value, label, required=False, limit=128):
@@ -48,6 +75,8 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
     if not isinstance(previous, dict):
         raise ValueError("Ungültige bisherige E-Auto-Konfiguration.")
     clean = {"storage_protection": validate_protection(config.get("storage_protection", previous.get("storage_protection", {})))}
+    config = migrate_ev_config(config)
+    previous = migrate_ev_config(previous)
     seen = set()
     for kind, fields in FIELDS.items():
         items = config.get(kind, [])
@@ -73,6 +102,12 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
                       "max_power_kw": _optional_number(obj.get("max_power_kw"), "Maximale AC-Leistung (kW)", 0.1, 100),
                       "min_current_a": _optional_number(obj.get("min_current_a"), "Minimaler Ladestrom (A)", 0.1, 100),
                       "max_current_a": _optional_number(obj.get("max_current_a"), "Maximaler Ladestrom (A)", 0.1, 100)}
+            archived = old.get(identity, {}).get("retired_bindings", {})
+            supplied = obj.get("retired_bindings", {})
+            if not isinstance(supplied,dict) or not isinstance(archived,dict) or set(supplied)-RETIRED_ROLES[kind] or set(archived)-RETIRED_ROLES[kind]:
+                raise ValueError("Ungültiges Archiv bisheriger Entitätszuordnungen.")
+            if archived or supplied:
+                device["retired_bindings"] = {**supplied, **archived}
             device["ha_device_ids"] = device_ids(obj, old.get(identity, {}))
             device["ha_device_id"] = next(iter(device["ha_device_ids"]), "")
             if device["min_current_a"] is not None and device["max_current_a"] is not None and device["min_current_a"] > device["max_current_a"]:
@@ -102,14 +137,7 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             else:
                 device["location"] = _text(obj.get("location", ""), "Standort")
                 device["auto_phase"] = _boolean(obj.get("auto_phase", False), "Wallbox-Automatik")
-                device["current_step_a"] = _optional_number(obj.get("current_step_a", 1), "Stromschrittweite (A)", 0.01, 100)
-                current_state = get_state(device["bindings"]["set_current"]["entity_id"]) if device["bindings"]["set_current"]["entity_id"] else None
-                if current_state:
-                    attrs = current_state.attributes
-                    if attrs.get("min") is not None and device["min_current_a"] is not None and device["min_current_a"] < float(attrs["min"]) or attrs.get("max") is not None and device["max_current_a"] is not None and device["max_current_a"] > float(attrs["max"]):
-                        raise ValueError("Konfigurierter Ladestrom außerhalb des HA-Entitätsbereichs.")
-                    if attrs.get("step") and device["current_step_a"] is not None and abs(device["current_step_a"]/float(attrs["step"])-round(device["current_step_a"]/float(attrs["step"]))) > 1e-6:
-                        raise ValueError("Ladestrom-Schrittweite passt nicht zur HA-Entität.")
+                device["current_step_a"] = _optional_number(obj.get("current_step_a"), "Stromschrittweite (A)", 0.01, 100)
                 for name in ("default_vehicle_id", "selected_vehicle_id"):
                     device[name] = _text(obj.get(name, ""), "Fahrzeugzuordnung", limit=64)
             # A primary control is unique. Read-only aliases (e.g. select mode)

@@ -40,13 +40,13 @@ class EVTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.clean()
         self.config["vehicles"][0]["bindings"]={}
         self.assertEqual(self.clean()["vehicles"][0]["bindings"]["soc"]["entity_id"], "")
-    def test_existing_unavailable_and_stale(self):
+    def test_existing_unavailable_and_unchanged(self):
         saved=self.clean(); del self.states["sensor.soc"]
         self.assertEqual(validate_ev_config(saved,self.states.get,previous=saved),saved)
         with self.assertRaises(ValueError): validate_ev_config(saved,self.states.get)
         old=SimpleNamespace(state="45",attributes={"unit_of_measurement":"%"},last_updated=self.now-timedelta(hours=2))
         r=read_binding({"entity_id":"sensor.soc"},FIELDS["vehicles"]["soc"],lambda _:old,self.now)
-        self.assertEqual((r["quality"],r["value"]),("stale",45))
+        self.assertEqual((r["quality"],r["value"]),("valid",45))
     def test_invalid_mapping_and_reference(self):
         mapping=self.config["charge_points"][0]["bindings"]["set_phase"]["mapping"]
         mapping["three_phase"]="Auto"

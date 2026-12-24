@@ -24,7 +24,7 @@ class ProtectionTests(unittest.TestCase):
         self.assertEqual(self.budget(pv_w=float("nan"))["quality"],"incomplete")
         with self.assertRaises(ValueError): validate_protection({"buffer_power_w":1001})
         with self.assertRaises(ValueError): validate_protection({"minimum_soc":True})
-    def test_preview_fresh_input_and_sign(self):
+    def test_preview_unchanged_input_and_sign(self):
         now=datetime.now(timezone.utc)
         states={key:SimpleNamespace(state=str(value),attributes={"unit_of_measurement":"W"},last_updated=now)
                 for key,value in {"pv":2000,"grid":0,"battery":-1000,"ev":1800}.items()}
@@ -32,4 +32,6 @@ class ProtectionTests(unittest.TestCase):
                 "ev":{"charge_points":[{"bindings":{"power":{"entity_id":"ev"}}}]}}
         self.assertEqual(preview_from_config(config,states.get,now)["available_w"],800)
         states["ev"].last_updated=now-timedelta(seconds=301)
+        self.assertEqual(preview_from_config(config,states.get,now)["quality"],"valid")
+        states["ev"].state="unavailable"
         self.assertEqual(preview_from_config(config,states.get,now)["quality"],"incomplete")

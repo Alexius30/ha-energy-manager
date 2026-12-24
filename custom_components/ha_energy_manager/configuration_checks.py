@@ -1,7 +1,9 @@
 """Read-only readiness checks shared by settings and future charging programs."""
 try:
+    from .ev_state import point_state
     from .entity_bindings import FIELDS, field, read_binding, validate_binding, state_options, unit_matches
 except ImportError:
+    from ev_state import point_state
     from entity_bindings import FIELDS, field, read_binding, validate_binding, state_options, unit_matches
 
 RANK = {"ready": 0, "offline": 1, "missing": 2, "invalid": 3}
@@ -16,7 +18,7 @@ def configuration_checks(config, get_state, has_service=None):
 
     def ref(label, entity, spec, mapping=None):
         if not entity:
-            return item(label, "missing", "Entität fehlt", "Im ausgewählten HA-Gerät "+"/".join(spec["domains"])+(" mit Einheit "+spec["unit"] if spec["unit"] else "")+" wählen. Falls ausgeblendet, in HA aktivieren.")
+            return item(label, "missing", "Entität fehlt", "Im ausgewählten HA-Gerät "+"/".join(spec["domains"])+(" mit Einheit "+"/".join(spec.get("accepted_units",[spec["unit"]])) if spec["unit"] else "")+" wählen. Falls ausgeblendet, in HA aktivieren.")
         if entity.split(".")[0] not in spec["domains"]:
             return item(label, "invalid", "Falscher Entitätstyp: "+entity,"Erlaubt: "+", ".join(spec["domains"]))
         state = get_state(entity)
@@ -38,12 +40,10 @@ def configuration_checks(config, get_state, has_service=None):
             if not services or not all(has_service(domain, service) for service in services):
                 return item(label,"invalid",entity+": HA-Aktion nicht verfügbar","Unter Entwicklerwerkzeuge → Aktionen prüfen: "+", ".join(domain+"."+service for service in services))
         r = read_binding({"entity_id":entity,"mapping":mapping or {}},spec,get_state)
-        if r["quality"] == "valid" and spec["max_age"] and not r["updated_at"]:
-            return item(label, "offline", "Zeitstempel fehlt")
         if r["quality"] == "valid":
             return item(label, "ready", entity+" · "+str(r["value"])+( (" "+spec["unit"]) if spec["unit"] else ""))
-        if r["quality"] in ("unavailable","stale"):
-            return item(label, "offline", f"{entity}: "+("Messwert veraltet · "+str(r["updated_at"]) if r["quality"]=="stale" else "HA meldet "+state.state),"Gerät und HA-Integration prüfen; auf einen aktuellen Messwert warten.")
+        if r["quality"] in ("unavailable","unknown"):
+            return item(label, "offline", f"{entity}: "+("HA meldet "+state.state),"Gerät und HA-Integration prüfen; auf einen aktuellen Messwert warten.")
         return item(label, "invalid", f"{entity}: HA-Wert {state.state!r} ({r['quality']})","Statuszuordnung für diesen Originalwert ergänzen oder passenden Messsensor wählen.")
 
     def combine(label, checks, page):
@@ -57,8 +57,6 @@ def configuration_checks(config, get_state, has_service=None):
         b = d.get("bindings", {}).get(role, {})
         spec = FIELDS[kind][role]
         result = ref(spec["label"], b.get("entity_id"), spec, b.get("mapping"))
-        if role=="capacity" and b.get("entity_id") and "available_energy" in b["entity_id"]:
-            result=item(spec["label"],"invalid","Verfügbare Energie ist nicht die Batteriekapazität.","Batteriekapazität als Herstellerwert (z.B. nutzbare kWh) eintragen; vorhandene Energie unter Verfügbare Batterieenergie zuordnen.")
         return {**result,"entity_id":b.get("entity_id"),"role":role,"device_id":d.get("id"),"page":"ev"}
 
     def meter(obj, key, label, unit):
@@ -86,8 +84,8 @@ def configuration_checks(config, get_state, has_service=None):
     vehicles = {v["id"]:v for v in ev.get("vehicles",[]) if v.get("enabled",True)}
     points = [p for p in ev.get("charge_points",[]) if p.get("enabled",True)]
     for v in ev.get("vehicles",[]):
-        capacity = item("Batteriekapazität","ready",str(v["capacity_kwh"])+" kWh") if v.get("capacity_kwh") else ev_ref(v,"vehicles","capacity")
-        groups.append(combine(v["name"],[ev_ref(v,"vehicles","soc"),capacity,technical(v,"max_power_kw","AC-Leistung"),technical(v,"phases","AC-Phasen")],"ev"))
+        capacity = technical(v,"capacity_kwh","Nutzbare Batteriekapazität (kWh)")
+        groups.append(combine(v["name"],[ev_ref(v,"vehicles","soc"),capacity],"ev"))
     # A physical actuator may not be shared by independent charge points.
     ownership = {}
     for p in points:
@@ -99,21 +97,28 @@ def configuration_checks(config, get_state, has_service=None):
         power = ev_ref(p,"charge_points","power")
         enable = ev_ref(p,"charge_points","enable")
         current = ev_ref(p,"charge_points","set_current")
-        limits = [technical(p,k,l) for k,l in (("min_current_a","Minimalstrom"),("max_current_a","Maximalstrom"),("max_power_kw","Maximalleistung"),("phases","AC-Phasen"),("current_step_a","Stromschrittweite"))]
-        phase = ev_ref(p,"charge_points","set_phase")
-        phase_raw = phase
-        mapping = p.get("bindings",{}).get("set_phase",{}).get("mapping",{})
-        expected = ({"single_phase"} if "1" in p.get("phases","") else set()) | ({"three_phase"} if "3" in p.get("phases","") else set()) | ({"automatic"} if p.get("auto_phase") else set())
-        if set(mapping) - expected:
-            phase = item("Phasenmodus","invalid","Phasenzuordnung und technische Eigenschaften abgleichen")
-        elif not expected or not expected.issubset(mapping):
-            phase = item("Phasenmodus","missing","Unterstützte Modi vollständig zuordnen")
+        derived=point_state(p,get_state)
+        bounds=derived["limits"]
+        limits=[item("Ladestrom · Gerätegrenzen","ready",f"{bounds['min']}–{bounds['max']} A, Schritt {bounds['step']} A") if bounds else
+                item("Ladestrom · Gerätegrenzen","missing","Keine gültigen HA-Grenzen oder manueller Bereich widerspricht HA.","number-Entität mit min/max/step oder select mit eindeutigen A-Optionen wählen; manuelle Werte ggf. leeren.")]
+        phase=ev_ref(p,"charge_points","set_phase")
+        phase_raw=phase
+        mapping=p.get("bindings",{}).get("set_phase",{}).get("mapping",{})
+        expected=set(mapping)
+        phase_measurements=[ev_ref(p,"charge_points",f"current_l{i}") for i in range(1,4)]
+        if derived["active_phases"] is None and all(c["status"]=="ready" for c in phase_measurements):
+            phase_measurements.append(item("Phasenerkennung","invalid","L1, L2, L3 müssen getrennte Stromquellen sein."))
+        if phase["status"]=="ready" and any(c["status"]!="ready" for c in phase_measurements):
+            missing_phase=next(c for c in phase_measurements if c["status"]!="ready")
+            phase_raw=item("Phasenprüfung",missing_phase["status"],missing_phase["label"]+": "+missing_phase["detail"],"Drei separate tatsächliche Phasenstrommessungen (A) zuordnen.")
+        if not ("automatic" in mapping or {"single_phase","three_phase"}.issubset(mapping)):
+            phase=item("Phasenumschaltung","missing","Automatik oder beide umschaltbaren Modi fehlen","Vorhandene HA-Optionen für Automatik bzw. einzelne Phasen zuordnen.")
         if p not in points:
             groups.append(combine(p["name"],[power,enable,current,*limits],"ev"))
             continue
         v=vehicles.get(p.get("selected_vehicle_id") or p.get("default_vehicle_id"))
         soc=ev_ref(v,"vehicles","soc") if v else item("Fahrzeug-SoC","missing","Fahrzeug zuordnen")
-        cap=(item("Batteriekapazität","ready") if v.get("capacity_kwh") else ev_ref(v,"vehicles","capacity")) if v else item("Batteriekapazität","missing")
+        cap=technical(v,"capacity_kwh","Nutzbare Batteriekapazität (kWh)") if v else item("Batteriekapazität","missing")
         status_binding=p.get("bindings",{}).get("status",{})
         status_entity=status_binding.get("entity_id","")
         status_state=get_state(status_entity) if status_entity else None
@@ -121,29 +126,35 @@ def configuration_checks(config, get_state, has_service=None):
         options = state_options(status_state,"sensor") if status_state else []
         # Native go-e states: Idle = no car; WaitCar = waiting for connected vehicle.
         goe_enum = {"Idle","WaitCar","Charging"}.issubset(options) or ("go_echarger" in status_entity and status_state and status_state.state in ("Idle","WaitCar","Charging","Complete","Error"))
-        wrong_goe = goe_enum and (status_map.get("disconnected")!="Idle" or status_map.get("waiting")!="WaitCar")
-        connection=ev_ref(p,"charge_points","connected")
-        if connection["status"]!="ready":
-            status=ev_ref(p,"charge_points","status")
-            if status["status"]=="ready" and {"disconnected","charging"}.issubset(p.get("bindings",{}).get("status",{}).get("mapping",{})):
-                connection=status
+        def mapped(mode, raw):
+            value=status_map.get(mode)
+            return raw in (value if isinstance(value,list) else [value])
+        wrong_goe = goe_enum and (not mapped("disconnected","Idle") or not mapped("waiting","WaitCar"))
+        connection=ev_ref(p,"charge_points","status" if status_entity else "connected")
+        if derived["connected"] is not None and not wrong_goe and connection["status"]=="ready":
+            connection=item("Fahrzeug verbunden","ready","Verbunden" if derived["connected"] else "Nicht verbunden (Laden nur nach Anstecken)")
+        elif connection["status"]=="ready":
+            connection=item("Fahrzeug verbunden","invalid","Zustand nicht eindeutig ableitbar","Originalwerte des Ladestatus vollständig zuordnen.")
         if wrong_goe:
-            connection=item("go-e Fahrzeugstatus","invalid","Idle und WaitCar sind falsch/noch nicht zugeordnet","Ladestatus: Idle → Nicht verbunden; WaitCar → Wartet; Charging → Lädt; Complete → Abgeschlossen; Error → Fehler. Keine separate Verbindungsentität nötig.")
-        elif connection["status"]!="ready":
-            connection["solution"]="Wallbox-Verbindung oder Ladestatus verwenden. Bei go-e den Car state zuordnen (Idle/WaitCar/Charging/Complete), bei anderen Geräten passendes Statussignal wählen."
-        history=[power,connection] # power integration is a future alternative to an energy meter
+            connection=item("go-e Fahrzeugstatus","invalid","Idle und WaitCar sind falsch/noch nicht zugeordnet","Idle → Nicht verbunden; WaitCar → Wartet; Charging → Lädt; Complete → Abgeschlossen; Error → Fehler.")
+        history=[power,connection]
         conflicts = [item("Steuerentität","invalid","Mehrere Ladepunkte verwenden "+entity) for entity, owners in ownership.items() if p["id"] in owners and len(owners)>1]
-        safety = []
-        for role in ("available","error","status"):
-            if not p.get("bindings",{}).get(role,{}).get("entity_id"):
-                continue
-            check = ev_ref(p,"charge_points",role)
-            r = read_binding(p["bindings"][role],FIELDS["charge_points"][role],get_state)
-            if role == "available" and r["value"] == "no" or role == "status" and r["value"] in ("error","unavailable"):
-                check = item(FIELDS["charge_points"][role]["label"],"invalid","Wallbox nicht betriebsbereit")
-            if role == "error" and r["value"] == "yes":
-                check = item("Fehlerstatus","invalid","Wallbox meldet Störung")
-            safety.append(check)
+        safety=[]
+        if derived["fault"]:
+            safety.append(item("Fehlerstatus","invalid","Wallbox meldet Störung"))
+        if derived["conflict"]:
+            safety.append(item("Wallbox-Status","invalid","Verbindung und Leistungs-/Statusmessung widersprechen einander."))
+        if derived["available"] is False and not derived["fault"]:
+            safety.append(item("Wallbox-Status","invalid","Wallbox nicht betriebsbereit"))
+        # Optional unknown diagnostics are not equivalent to a known fault.
+        # They are shown in settings/live readings, not required for basic readiness.
+        if p.get("bindings",{}).get("available",{}).get("entity_id") and derived["readings"]["available"]["quality"]!="valid":
+            safety.append(ev_ref(p,"charge_points","available"))
+        if p.get("bindings",{}).get("allowed",{}).get("entity_id"):
+            safety.append(ev_ref(p,"charge_points","allowed"))
+        enable_binding=p.get("bindings",{}).get("enable",{})
+        if enable_binding.get("entity_id","").startswith("select.") and not {"yes","no"}.issubset(enable_binding.get("mapping",{})):
+            safety.append(item("Ladefreigabe","missing","Ein- und Ausschaltoption fehlen","On/Off bzw. ForceOn/ForceOff zuordnen; Neutral ist keine Freigabe."))
         base=[power,connection,enable,current,*limits,*conflicts,*safety]
         groups.append(combine(p["name"],base,"ev"))
         protection=ev.get("storage_protection",{}).get("mode","buffer")
@@ -153,6 +164,6 @@ def configuration_checks(config, get_state, has_service=None):
         rules=[("Ladehistorie",history),("Schnellladen",base),("Laden bis Ziel-SoC",base+[soc]),
                ("PV-Überschussladen",base+[grid_power,*pv_power,*storage]),
                ("Tarifoptimiertes Laden",base+[tariff]),("Laden bis Abfahrtszeit",base+[soc,cap]),
-               ("Automatische Phasenumschaltung",base+[phase])]
-        programs.append({"id":p["id"],"name":p["name"],"phase_modes":{mode:phase_raw if mode in mapping else item("Phasenmodus","missing","HA-Option für "+mode+" fehlt","Im Phasenmodus einstellen die konkrete Auswahl zuordnen.") for mode in expected},"functions":[combine(name,checks,"ev") for name,checks in rules]})
+               ("Automatische Phasenumschaltung",base+[phase,*phase_measurements])]
+        programs.append({"id":p["id"],"name":p["name"],"phase_modes":{mode:phase_raw for mode in expected},"functions":[combine(name,checks,"ev") for name,checks in rules]})
     return {"groups":groups,"programs":programs,"implemented":False}

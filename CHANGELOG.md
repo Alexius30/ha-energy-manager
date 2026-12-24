@@ -1,3 +1,11 @@
+## 0.9.8b6
+
+- EV capabilities and event-driven internal snapshot; unchanged HA values stay valid, explicit unknown/unavailable remain distinct.
+- go-e Gemini/Renault entity discovery tested with anonymized representative real entity naming; Wh/kWh counters, actual phase currents only (0.5 A on / 0.2 A off hysteresis), raw status options, optional diagnostics, HA actuator limits.
+- Simplified vehicle configuration and migration archive for obsolete bindings; manual battery capacity, existing data and rules preserved.
+- Fix rule editor save with HA scoped custom-element registry; recover from failed saves without locking preview or close.
+- No new HA entities, control actions or history collection; live activation remains locked.
+
 ## 0.9.8b5
 
 - Save incomplete inactive charging rules; unique priorities with automatic free allocation and migration of legacy duplicates.

@@ -79,7 +79,7 @@ def preview_from_config(config, get_state, now=None):
         if entity not in cache:
             cache[entity] = read_binding({"entity_id": entity}, field("Leistung", unit="W"), get_state, now)
         r = cache[entity]
-        return r["value"] if r["quality"] == "valid" and r["updated_at"] else None
+        return r["value"] if r["quality"] == "valid" else None
 
     pv_values = [power(p.get("power_entity")) for p in config.get("plants", [])]
     points = [p for p in config.get("ev", {}).get("charge_points", []) if p.get("enabled", True)]
