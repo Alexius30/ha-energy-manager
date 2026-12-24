@@ -281,7 +281,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),tracker.configure))
     from .charging_controller import ChargingController
     current=hass.data[DOMAIN][entry.entry_id]
+    current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
     current["controller"]=ChargingController(hass,current)
+    await current["controller"].recover()
     from homeassistant.helpers.dispatcher import async_dispatcher_send
     current["controller"].notify=lambda:async_dispatcher_send(hass,signal(entry.entry_id))
     from homeassistant.helpers.event import async_track_state_change_event
@@ -292,6 +294,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def changed(_event):
         current["controller"].changed.set()
     async def shutdown(_event):
+        current["shutting_down"]=True
         await current["controller"].action({"op":"stop"},None)
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,shutdown))
     sources=list(referenced_entities(app_config.get("ev",{})))

@@ -177,12 +177,6 @@ neu begonnen. Speicher kann pro Regel vollständig ausgeschlossen werden; die
 globale Schutzrichtlinie kann nicht abgeschwächt werden. Das Leistungsbudget
 berücksichtigt bereits gemessene Leistung anderer Ladepunkte. Buffer-Freigabe
 bleibt ohne nachgewiesene rollierende Energiezuordnung ausgeschlossen.
-Folgeregel ist in b7 konfigurierbar und auf einen anderen Ladepunkt nicht
-übertragbar; sie wird nur als bedingte Möglichkeit angezeigt, keine automatische
-Umschaltung. Endgültige Prioritätsarbitration, persistentes Sitzungs-Latching,
-dynamische Strom-/Phasenregelung und rollierende Speicherbilanz folgen vor
-Freigabe einer tatsächlichen Ladesteuerung. Keine neuen Sensoren.
-
 ## 0.9.8b9
 Diagramme folgen AGENTS.md. Vorhandene HA-Komponenten bevorzugen.
 Der Assistent verwendet flüchtige, benutzergebundene Einmalfreigaben (5 min).
@@ -191,3 +185,20 @@ Vorher evcc und alle konkurrierenden Steuerungen deaktivieren. Ausschließlich
 beaufsichtigt testen. Ein Netz- oder HA-Ausfall kann die Ladefreigabe bestehen
 lassen. Nach Neustart Wallbox direkt überprüfen. Der HA-Zustand einer
 MQTT-Entität ist keine unabhängige Bestätigung der physischen Hardware.
+
+Für einen Ladepunkt gilt je Regel und Konfiguration eine eigene Freigabe
+im laufenden HA-Prozess. Die Folgeregel zuerst testen, freigeben und beenden.
+Unterhalb des Mindest-SoC ab Prüfzeit wechselt der Controller nach bestätigter
+Sperre zur geprüften Folgeregel. Sie wartet auf ihre eigenen Bedingungen.
+Keine Verkettung. Ein ausdrücklich ausgelöster HA-Start kann eine laufende
+Regel nur mit höherer Priorität (kleinere Zahl) und erfüllten Bedingungen ablösen.
+Nach einem Neustart zeigt eine gespeicherte Regel-ID mit Revision eine
+Unterbrechung an. Keine automatische Wiederfreigabe. Sitzungseinstellungen verfallen.
+
+PV mit Automatik kalkuliert den Strom für die höchste mögliche Phasenzahl.
+Mit dynamischer Wahl prüft der Hardwaretest zusätzlich Force_1 und Force_3.
+Der Controller bevorzugt die höhere zulässige Leistung und hält bei weniger
+als 460 W Vorteil den bisherigen zulässigen Modus. Vor Wechsel Off und
+Stromlosigkeit prüfen. Die tatsächliche Phasenzahl stammt allein aus L1–L3.
+Der Puffer bilanziert den rechnerischen Anteil der Speicherentladung für
+das Auto über eine Stunde im Arbeitsspeicher. Er setzt eine laufende Last voraus.

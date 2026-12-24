@@ -20,7 +20,7 @@ class ChargingController:
     def __init__(self,hass,entry):
         self.hass,self.entry=hass,entry
         self.lock=asyncio.Lock()
-        self.approved=None
+        self.approvals={}
         self.notify=lambda:None
         self.ticket=None
         self.owner=None
@@ -33,6 +33,23 @@ class ChargingController:
         self.original={}
         self.overrides={}
         self.running=False
+        self.phase=None
+
+    async def checkpoint(self,rid=None):
+        store=self.entry.get("session_store")
+        if store:
+            await store.async_save({"id":rid,"revision":self.inputs(rid)[0]["revision"]} if rid else {})
+
+    async def recover(self):
+        marker=await self.entry["session_store"].async_load()
+        if not marker:return
+        # Never replay a command or trust an approval from another HA runtime.
+        try:
+            rule=self.inputs(marker["id"])[0]
+            label=rule["name"] if rule["revision"]==marker["revision"] else "Regel inzwischen geändert"
+        except (ValueError,KeyError):
+            label="Zuordnung geändert"
+        self.message=f"Unterbrochen · {label}. Wallbox direkt prüfen und ggf. stoppen. Vor Neustart erneut freigeben."
 
     def state(self):
         extra={}
@@ -42,7 +59,7 @@ class ChargingController:
             soc=self.hass.states.get(car["bindings"].get("soc",{}).get("entity_id",""))
             modes=point_capabilities(point,car,self.hass.states.get)["modes"]
             phase_options={k:v["currents"] for k,v in modes.items() if k and v["currents"]
-                           and "set_phase" in self.ids and (not self.rule["pv"]["enabled"] or k!="automatic")
+                           and "set_phase" in self.ids 
                            and self.point["bindings"]["set_phase"]["mapping"].get(k)=={"automatic":"Auto","three_phase":"Force_3","single_phase":"Force_1"}.get(k)}
             extra=dict(phase=self.rule["phase"],phase_options=phase_options,name=self.rule["name"],power=readings["power"]["value"],
                        amps=[readings[f"current_l{i}"]["value"] for i in range(1,4)],
@@ -85,9 +102,9 @@ class ChargingController:
         return state
 
     def prepare(self,rid):
-        self.approved=None
         self.saved=deepcopy(self.inputs(rid))
         self.rid=rid
+        self.phase=None
         self.rule,_,self.point,_=deepcopy(self.saved)
         self.cancelled=False
         self.overrides={}
@@ -120,10 +137,40 @@ class ChargingController:
             require(self.phase in self.options("set_phase") and self.phase=={"automatic":"Auto","three_phase":"Force_3","single_phase":"Force_1"}[self.rule["phase"]],
                     "Phasenoption nicht bestätigt. Auto, Force_1 oder Force_3 prüfen.")
         require({"On","Off"}<=set(self.options("enable")),"Force-State-Optionen prüfen.")
-        require(not self.rule["pv"]["enabled"] or self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt feste Phasenwahl.")
+        if self.rule["pv"]["enabled"]:
+            require(self.phase,"Für PV einen Phasenmodus wählen.")
+            if self.dynamic():
+                require(self.phase=="Auto","Für dynamische PV-Phasen Automatik wählen.")
+                for mode,raw in (("single_phase","Force_1"),("three_phase","Force_3")):
+                    require(b["set_phase"]["mapping"].get(mode)==raw and raw in self.options("set_phase"),
+                            f"Phasenoption {raw} zuordnen.")
+                    require_setpoint({**self.rule,"phase":mode},{self.point["id"]:point_capabilities(self.point,self.saved[3],self.hass.states.get)})
         require(self.rule["current_a"] is not None,"Stromvorgabe fehlt.")
-        require(not self.rule["follow_up"]["enabled"],"Automatische Folgeregel noch nicht für den Hardwaretest unterstützt.")
+        self.verify_target()
         self.check()
+
+    def dynamic(self):
+        return self.rule["pv"]["enabled"] and self.rule["pv"].get("dynamic_phase",False)
+
+    def verify_target(self):
+        follow=self.rule["follow_up"]
+        if follow["enabled"]:
+            target=follow["rule_id"]
+            require(target in self.approvals and self.inputs(target)==self.approvals[target]
+                    and self.approvals[target][2]==self.point and not self.approvals[target][0]["follow_up"]["enabled"],
+                    "Zuerst die Folgeregel am selben Ladepunkt prüfen, freigeben und beenden.")
+
+    def pv_setting(self,options):
+        require(options,"Kein zulässiger PV-Sollwert.")
+        best=max(options,key=lambda o:o["power_kw"])
+        if self.dynamic():
+            # Keep the existing mode for small gains. Never exceed the budget.
+            if self.running:
+                for option in options:
+                    if self.phase==f"Force_{option['phases']}" and best["power_kw"]-option["power_kw"]<0.46:
+                        best=option
+            return best["current_a"],f"Force_{best['phases']}"
+        return best["current_a"],self.phase
 
     def options(self,key):
         return self.hass.states.get(self.ids[key]).attributes.get("options",[])
@@ -221,6 +268,7 @@ class ChargingController:
                 if phase!=rule["phase"]:
                     require(phase in self.state()["phase_options"],"Phasenmodus nicht geprüft.")
                     rule["phase"]=phase
+                    rule["pv"]["dynamic_phase"]=False
                     require_setpoint(rule,{point["id"]:point_capabilities(point,car,self.hass.states.get)})
                     if self.running:
                         await self.write("enable","Off")
@@ -242,6 +290,7 @@ class ChargingController:
             if op=="check":
                 self.ticket=None
                 self.log=[]
+                self.approvals.pop(rid,None)
                 self.prepare(rid)
                 result=await self.preview()
                 self.ticket=("test",user,uuid4().hex,monotonic()+300)
@@ -260,6 +309,10 @@ class ChargingController:
                 try:
                     try:
                         await self.write("enable","Off")
+                        if self.dynamic():
+                            for mode in ("Force_1","Force_3"):
+                                self.check()
+                                await self.write("set_phase",mode)
                         await self.settings(self.rule["current_a"])
                     finally:
                         await self.restore()
@@ -269,8 +322,12 @@ class ChargingController:
                 finally:
                     self.testing=False
             require(op=="release" and self.idle(),"Erneute Prüfung erforderlich.")
-            require(not self.rule["pv"]["enabled"] or self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt feste Phasenwahl.")
-            self.approved=deepcopy(self.saved)
+            self.verify_target()
+            await self.checkpoint(rid)
+            self.check()
+            self.verify_target()
+            require(self.idle(),"Ladesperre vor Freigabe prüfen.")
+            self.approvals[rid]=deepcopy(self.saved)
             self.owner=rid
             self.notify()
             self.message="Freigegeben · Bedingungen werden geprüft"
@@ -282,13 +339,14 @@ class ChargingController:
         try:
             await self.restore()
         except Exception as exc:
-            self.approved=None
+            self.approvals.clear()
             self.message=f"STOPP NICHT BESTÄTIGT · Wallbox direkt prüfen! {exc}"
             raise ValueError(self.message) from exc
         self.running=False
         self.owner=None
         self.notify()
         self.rule=deepcopy(self.saved[0])
+        if not self.entry.get("shutting_down"):await self.checkpoint()
         self.message="Beendet · Sperre bestätigt"
         self.overrides={}
 
@@ -298,19 +356,45 @@ class ChargingController:
             await self.action({"op":"stop"},None)
             return
         async with self.lock:
-            require(self.approved and self.approved[0]["id"]==rid and self.inputs(rid)==self.approved,
-                    "Zuerst die aktuelle Regel im Energiemanagement prüfen und freigeben.")
-            require(self.approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
             if not enabled or self.owner==rid:return
-            require(not self.owner and self.idle(),"Ladepunkt belegt oder nicht gesperrt.")
-            self.cancelled=False
-            self.rule=deepcopy(self.approved[0])
-            if self.rule["phase"]:self.phase=self.point["bindings"]["set_phase"]["mapping"][self.rule["phase"]]
-            self.check()
-            await self.preview()
-            self.owner=rid
-            self.notify()
+            require(not self.owner or not self.cancelled,"Stopp läuft.")
+            await self.transfer(rid,domain)
             self.task=self.hass.async_create_task(self.monitor())
+
+    async def transfer(self,rid,domain=None):
+        require(not self.ticket and not self.testing,"Hardwareprüfung läuft.")
+        approved=self.approvals.get(rid)
+        require(approved and self.inputs(rid)==approved,"Regel erneut prüfen und freigeben.")
+        if domain:
+            require(approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
+            if self.owner:
+                require(approved[2]==self.point and (approved[0]["priority"] or 99999)<(self.rule["priority"] or 99999),
+                        "Ladepunkt durch gleich oder höher priorisierte Regel belegt.")
+        candidate=ChargingController(self.hass,self.entry)
+        candidate.approvals=self.approvals
+        candidate.prepare(rid)
+        before=self.owner
+        self.cancelled=False
+        preview=await candidate.preview()
+        if before:
+            require(not self.cancelled,"Wechsel abgebrochen.")
+            if domain:require(preview["live"]["status"]=="eligible","Neue Regel ist derzeit nicht ladebereit.")
+            await self.restore()
+            self.running=False
+            require(not self.cancelled,"Wechsel abgebrochen.")
+        require(candidate.idle(),"Ladepunkt nicht sicher gesperrt.")
+        await self.checkpoint(rid)
+        require(not self.cancelled,"Wechsel abgebrochen.")
+        candidate.check()
+        candidate.original={k:candidate.read(k) for k in ("set_phase","set_current") if k in candidate.ids}
+        for key in ("saved","rid","rule","point","device","ids","phase"):
+            setattr(self,key,getattr(candidate,key))
+        self.original=candidate.original
+        self.overrides={}
+        self.cancelled=False
+        self.owner=rid
+        self.log.append("Regelwechsel · "+self.rule["name"])
+        self.notify()
 
     async def monitor(self):
         await asyncio.sleep(0)
@@ -320,7 +404,12 @@ class ChargingController:
             async with self.lock:
                 if self.task is not task or not self.owner:return
                 try:
+                    self.verify_target()
                     result=await self.preview()
+                    if (result.get("follow_up") or {}).get("would_follow"):
+                        self.verify_target()
+                        await self.transfer(self.rule["follow_up"]["rule_id"])
+                        continue
                     live=result["live"]
                     self.message=live["reason"]
                     if not self.running:
@@ -331,18 +420,18 @@ class ChargingController:
                         if self.message=="Ladeziel erreicht":await self.stop()
                     else:
                         current=self.rule["current_a"]
+                        phase=self.phase
                         if self.rule["pv"]["enabled"]:
-                            options=live["pv_options"]
-                            require(options and self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt bestätigte feste Phasenwahl.")
-                            current=options[0]["current_a"]
+                            current,phase=self.pv_setting(live["pv_options"])
                         if self.running:
                             require(not self.rule["phase"] or self.read("set_phase")==self.phase,"Phasenmodus extern geändert.")
                             require(self.read("enable")=="On" and self.read("set_current")==self.applied,
                                     "Externe Änderung festgestellt.")
-                            if current!=self.applied:
+                            if current!=self.applied or phase!=self.phase:
                                 await self.write("enable","Off")
                                 self.running=False
                         if not self.running:
+                            self.phase=phase
                             await self.settings(current)
                             latest=await self.preview()
                             require(latest["live"]["status"]=="eligible","Bedingung geändert.")
@@ -357,12 +446,12 @@ class ChargingController:
                         for i in range(1,4):
                             require(state["readings"][f"current_l{i}"]["value"]<=current,"Phasenstrom über Vorgabe.")
                         if monotonic()-self.started>30:
-                            expected={"single_phase":1,"three_phase":3}.get(self.rule["phase"])
+                            expected={"Force_1":1,"Force_3":3}.get(self.phase)
                             require(state["charging"] and state["readings"]["allowed"]["value"]=="yes"
                                     and state["active_phases"] in ([expected] if expected else [1,3]),
                                     "Ladung oder Phasenströme nicht bestätigt.")
                 except Exception as exc:
-                    self.approved=None
+                    self.approvals.clear()
                     try:await self.stop()
                     except Exception:return
                     self.message=f"Gestoppt · {exc or 'Keine Rückmeldung der Wallbox'}"

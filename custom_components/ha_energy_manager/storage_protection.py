@@ -62,7 +62,31 @@ def available_ev_power(policy, *, pv_w, total_load_w, ev_load_w, battery_signed_
     return {"quality": "valid", "pv_w": pv, "battery_w": allowance, "available_w": pv + allowance}
 
 
-def preview_from_config(config, get_state, now=None, point_id=None):
+class BufferLedger:
+    """Integrate observed battery contribution using monotonic time, shared per site."""
+    def __init__(self):
+        self.samples={}
+        self.last=self.since=None
+        self.watts=0
+
+    def observe(self,now,watts):
+        if self.last is not None and self.watts>0:
+            # One bucket per second, retained conservatively through its end.
+            key=int(now)
+            self.samples[key]=self.samples.get(key,0)+self.watts*(now-self.last)/3600000
+        self.last=now
+        self.watts=watts
+        if not watts:
+            self.since=None
+        elif self.since is None:
+            self.since=now
+        while self.samples and next(iter(self.samples))+1<=now-BUFFER_WINDOW_S:
+            del self.samples[next(iter(self.samples))]
+        return dict(elapsed_s=now-self.since if watts else 0,
+                    rolling_energy_kwh=sum(self.samples.values()),horizon_s=3)
+
+
+def preview_from_config(config, get_state, now=None, point_id=None, accounting=None, observe=None):
     """Read current site inputs directly; no stored samples or new entities."""
     from datetime import datetime, timezone
     try:
@@ -98,8 +122,11 @@ def preview_from_config(config, get_state, now=None, point_id=None):
         battery_w = -battery_w
     soc = read_binding({"entity_id":battery.get("soc_entity")},field("SoC", unit="%",minimum=0,maximum=100),get_state,now) if battery.get("soc_entity") else {}
     pv_w = sum(pv_values)
+    if observe:
+        household=pv_w+grid_w+battery_w-sum(ev_values)
+        accounting=observe(min(sum(ev_values),max(0,battery_w-max(0,household-pv_w))))
     result=available_ev_power(policy, pv_w=pv_w, total_load_w=pv_w + grid_w + battery_w,
-                              ev_load_w=sum(ev_values), battery_signed_w=battery_w,battery_soc=soc.get("value") if soc.get("quality")=="valid" else None)
+                              ev_load_w=sum(ev_values), battery_signed_w=battery_w,battery_soc=soc.get("value") if soc.get("quality")=="valid" else None, **(accounting or {}))
     if point_id and result["quality"]=="valid":
         other=sum(v for p,v in zip(points,ev_values) if p["id"]!=point_id)
         result["available_w"]=max(0,result["available_w"]-other)

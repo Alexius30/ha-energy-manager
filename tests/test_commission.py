@@ -11,7 +11,7 @@ from charging_rules import validate_rule,preview_rule
 import charging_limits,ev_state
 
 async def calculate(hass,data,rule,runtime,live_only=False):
-    return preview_rule(rule,data["app_config"],hass.states.get,"Europe/Vienna",has_service=lambda *_:True,runtime=runtime,live_only=live_only)
+    return preview_rule(rule,data["app_config"],hass.states.get,"Europe/Vienna",has_service=lambda *_:True,records=data["charging_rules"]["rules"],runtime=runtime,live_only=live_only)
 
 def load():
     package=ModuleType("mock_em")
@@ -136,3 +136,81 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         await self.run_op("stop")
         self.assertEqual(self.c.read("set_phase"),"Auto")
         self.assertEqual(self.c.read("set_current"),16)
+
+    async def commission(self):
+        a=await self.run_op("check")
+        b=await self.run_op("test",a["token"])
+        await self.run_op("release",b["token"])
+        await asyncio.sleep(.04)
+
+    async def test_pv_change_measured_budget(self):
+        self.f.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
+        for k,w in (("pv",6000),("grid",-2000)):
+            self.f.states["sensor."+k]=NS(state=str(w),attributes={"unit_of_measurement":"W"})
+        self.rule.update(phase="automatic")
+        self.rule["pv"].update(enabled=True,dynamic_phase=True,start_w=700,stop_w=500)
+        await self.commission()
+        self.assertEqual(self.calls[-3:],["Force_1",8,"On"],self.c.message)
+        self.f.states["sensor.grid"].state="-5000"
+        self.c.changed.set()
+        await asyncio.sleep(.32)
+        self.assertEqual(self.calls[-4:],["Off","Force_3",7,"On"],self.c.message)
+        await self.run_op("stop")
+
+    async def test_follow_requires_approved_revision(self):
+        original=self.rule
+        other={**original,"id":"second","priority":2}
+        self.c.entry["stored_data"]["charging_rules"]["rules"].append(other)
+        original["follow_up"]=dict(enabled=True,time="00:00",minimum_soc=50,rule_id="second")
+        self.f.config["ev"]["vehicles"][0]["bindings"]["soc"]={"entity_id":"sensor.r4_batterie"}
+        self.f.states["sensor.r4_batterie"]=NS(state="30",attributes={"unit_of_measurement":"%"})
+        with self.assertRaisesRegex(ValueError,"Folgeregel"):await self.run_op("check")
+        self.rule=other
+        await self.commission()
+        await self.run_op("stop")
+        self.rule=original
+        await self.commission()
+        self.assertEqual(self.c.owner,"second",self.c.message)
+        await self.run_op("stop")
+        other["revision"]+=1
+        with self.assertRaisesRegex(ValueError,"Folgeregel"):await self.run_op("check")
+
+    async def test_priority_and_stop(self):
+        first=self.rule
+        first["priority"]=1
+        other={**first,"id":"second","priority":2}
+        self.c.entry["stored_data"]["charging_rules"]["rules"].append(other)
+        await self.commission()
+        await self.run_op("stop")
+        self.rule=other
+        await self.commission()
+        await self.c.trigger(first["id"],True,"button")
+        await asyncio.sleep(.04)
+        self.assertEqual(self.c.owner,first["id"])
+        with self.assertRaises(ValueError):await self.c.trigger("second",True,"button")
+        await self.run_op("stop")
+        self.assertTrue(self.c.idle())
+
+    async def test_checkpoint_does_not_authorize_restart(self):
+        from unittest.mock import AsyncMock
+        store=NS(async_save=AsyncMock(),async_load=AsyncMock())
+        self.c.entry["session_store"]=store
+        await self.commission()
+        store.async_load.return_value=store.async_save.call_args.args[0]
+        await self.run_op("stop")
+        store.async_save.assert_awaited_with({})
+        recovered=load()(self.hass,self.c.entry)
+        self.calls.clear()
+        await recovered.recover()
+        self.assertIn("Unterbrochen",recovered.message)
+        with self.assertRaises(ValueError):await recovered.trigger(self.rule["id"],True,"button")
+        self.assertFalse(self.calls)
+
+    def test_energy_window(self):
+        from storage_protection import BufferLedger
+        ledger=BufferLedger()
+        ledger.observe(0,500)
+        self.assertEqual(ledger.observe(72,0)["rolling_energy_kwh"],.01)
+        self.assertEqual(ledger.observe(74,400)["elapsed_s"],0)
+        self.assertEqual(ledger.observe(164,0)["rolling_energy_kwh"],.02)
+        self.assertEqual(ledger.observe(3766,0)["rolling_energy_kwh"],0)
