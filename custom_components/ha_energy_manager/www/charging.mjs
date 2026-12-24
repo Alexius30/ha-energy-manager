@@ -1,5 +1,7 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b2";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b3";
+
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b3";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
@@ -9,14 +11,14 @@ export const defaultProtection = () => ({mode:"buffer",buffer_power_w:500,buffer
 export const emptyEV = () => ({vehicles:[],charge_points:[],storage_protection:defaultProtection()});
 export function createDevice(kind, schema) {
   return {id: (kind==="vehicles"?"ev-":"cp-")+Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,"0")).join(""), name:kind==="vehicles"?"Neues E-Auto":"Neuer Ladepunkt", enabled:true,
-    manufacturer:"",model:"",ha_device_id:"",max_power_kw:"", min_current_a:"",max_current_a:"",phases:"",
+    manufacturer:"",model:"",ha_device_id:"",ha_device_ids:[],max_power_kw:"", min_current_a:"",max_current_a:"",phases:"",
     ...(kind==="vehicles"?{capacity_kwh:"",standard_target:80,year:"",efficiency:"",image:""}:{location:"",auto_phase:false,current_step_a:1,default_vehicle_id:"",selected_vehicle_id:""}),
     bindings:Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}]))};
 }
 export function normalizeEV(value, schema={}) {
   const clean=emptyEV();
   for(const kind of ["vehicles","charge_points"]) clean[kind]=(Array.isArray(value?.[kind])?value[kind]:[]).map(d=>({
-    ...d,bindings:{...Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}])),...d.bindings}
+    ...d,ha_device_ids:d.ha_device_ids??(d.ha_device_id?[d.ha_device_id]:[]),bindings:{...Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}])),...d.bindings}
   }));
   clean.storage_protection={...defaultProtection(),...value?.storage_protection};
   return clean;
@@ -59,17 +61,16 @@ const details=(label,content,open=false)=>'<details class="tariff-card" '+(open?
 function bindingEditor(path,spec,binding,states,device) {
   const id=binding?.entity_id||"", state=states?.[id], opts=optionsOf(state,id);
   const reading=readEV(states,binding,spec);
-  const modes=(spec.modes||[]).filter(mode=>!["automatic","single_phase","three_phase"].includes(mode)||
-    (mode==="automatic"?device.auto_phase:device.phases?.includes(mode==="single_phase"?"1":"3"))||binding?.mapping?.[mode]);
-  const mapping=id&&modes.length?'<div class="form-grid">'+modes.map(mode=>{
+  const modes=spec.modes||[];
+  const mapping=id&&modes.length?'<details class="mapping-card"><summary>'+Object.values(binding?.mapping||{}).filter(Boolean).length+' / '+modes.length+' Zustände zugeordnet · Bearbeiten</summary><div class="mapping-fields">'+modes.map(mode=>{
     const v=binding?.mapping?.[mode]||"";
     const field=path+".mapping."+mode;
     // Keep unavailable former selections visible; explicit mapping is never guessed.
     if(opts.length) return select(modeNames[mode]||mode,field,v,[["","Nicht zugeordnet"],...opts.map(x=>[x,x]),...(v&&!opts.includes(v)?[[v,v+" (nicht verfügbar)"]]:[])]);
     return input(modeNames[mode]||mode+" (Originalwert)",field,v,"text",'maxlength="128"');
-  }).join("")+'</div>':"";
+  }).join("")+'</div></details>':"";
   return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.required?" *":"")+(spec.unit?" ("+escape(spec.unit)+")":"")+'</span>'+
-    '<ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
+    '<small>'+escape(spec.control?"Steuerungszuordnung – keine Befehle":spec.required?"Für die spätere Funktion erforderlich; Speichern auch ohne Zuordnung möglich.":spec.modes?.length?"Originalzustände der Entität zuordnen.":spec.unit==="kWh"?"Energiezähler, nicht momentane Leistung.":"Optionaler Messwert.")+'</small><ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
     '<div class="sensor-live" data-ev-reading="'+escape(path)+'"><span class="live-entity">'+escape(id||"Keine Entität")+'</span><strong>'+escape(readingText(reading))+'</strong></div>'+mapping+'</div>';
 }
 export function evSettingsMarkup(ev,schema,states) {
@@ -81,7 +82,7 @@ export function evSettingsMarkup(ev,schema,states) {
     const items=ev[kind]||[];
     return section(isVehicle?"Fahrzeuge":"Ladepunkte", items.map((d,i)=>{
       const p="ev."+kind+"."+i+".", fields=schema[kind]||{};
-      const general=input("Name",p+"name",d.name,"text",'maxlength="64" required')+input("Hersteller",p+"manufacturer",d.manufacturer)+input("Modell",p+"model",d.model)+check("Aktiv",p+"enabled",d.enabled)+
+      const general=input("Name",p+"name",d.name,"text",'maxlength="64"')+input("Hersteller",p+"manufacturer",d.manufacturer)+input("Modell",p+"model",d.model)+check("Aktiv",p+"enabled",d.enabled)+
         (isVehicle?num("Baujahr",p+"year",d.year,1900,2200,1)+input("Optionales Bild unter /local/",p+"image",d.image):input("Standort",p+"location",d.location));
       const technical=num("Maximale AC-Leistung (kW)",p+"max_power_kw",d.max_power_kw,.1,100)+num("Minimaler Ladestrom (A)",p+"min_current_a",d.min_current_a,.1,100)+num("Maximaler Ladestrom (A)",p+"max_current_a",d.max_current_a,.1,100)+
         select("Unterstützte Ladephasen",p+"phases",d.phases,[["","Bitte wählen"],["1","1-phasig"],["3","3-phasig"],["1,3","1- und 3-phasig"]],"data-ev-refresh")+
@@ -90,8 +91,8 @@ export function evSettingsMarkup(ev,schema,states) {
       const fieldsMarkup=control=>Object.entries(fields).filter(([,spec])=>spec.control===control).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
       const vehicles=[["","Keine Zuordnung"],...(ev.vehicles||[]).filter(v=>v.enabled).map(v=>[v.id,v.name])];
       const assignment=isVehicle?"":details("Fahrzeugzuordnung",select("Standardfahrzeug",p+"default_vehicle_id",d.default_vehicle_id,vehicles)+select("Manuelle Auswahl (hat Vorrang)",p+"selected_vehicle_id",d.selected_vehicle_id,[["","Standard verwenden"],...vehicles.slice(1)]));
-      return '<article class="plant-edit"><div class="plant-head"><strong>'+escape(d.name)+'</strong><button class="danger small" type="button" data-ev-remove="'+kind+':'+i+'">Entfernen</button></div>'+
-        details("Allgemein",general+'<div class="field"><span>Home-Assistant-Gerät</span><button type="button" class="secondary" data-ev-discover="'+kind+':'+i+'">'+(d.ha_device_id?"Gerät / Entitäten prüfen":"Gerät auswählen")+'</button><small>'+escape(d.ha_device_id?"Gerät zugeordnet":"Manuelle Zuordnung weiterhin möglich")+'</small></div>',true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steuerungsentitäten (nur Zuordnung)",fieldsMarkup(true))+assignment+'</article>';
+      return '<article class="plant-edit"><div class="plant-head"><strong>'+escape(d.name)+'</strong><small>'+Object.values(d.bindings||{}).filter(b=>b.entity_id).length+' / '+Object.keys(fields).length+' Entitäten</small><button class="danger small" type="button" data-ev-remove="'+kind+':'+i+'">Entfernen</button></div>'+
+        deviceButton(kind,"ev."+kind+"."+i,d)+details("Allgemein",general,true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steuerungsentitäten (nur Zuordnung)",fieldsMarkup(true))+assignment+'</article>';
     }).join("")||'<p class="empty">Noch keine '+(isVehicle?"Fahrzeuge":"Ladepunkte")+' eingerichtet.</p>',
     isVehicle?"Ladezustand aus einer bestehenden HA-Entität ist erforderlich.":"Messwerte und vorbereitete Steuerungszuordnungen. Keine Steuerung.",
     '<button type="button" class="secondary" data-ev-add="'+kind+'">'+(isVehicle?"Fahrzeug":"Ladepunkt")+' hinzufügen</button>');

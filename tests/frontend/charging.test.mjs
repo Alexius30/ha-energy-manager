@@ -43,3 +43,16 @@ test("ambiguous equal candidates stay manual",()=>{
  const values=Object.fromEntries(reg.map(e=>[e.entity_id,states["sensor.power"]]));
  assert.deepEqual(discoverBindings("wall",reg,values,spec,{bindings:{}}),[]);
 });
+
+import {deviceMatches} from "../../custom_components/ha_energy_manager/www/ev-discovery.mjs";
+import {scopeEntities,reviewMarkup} from "../../custom_components/ha_energy_manager/www/device-picker.mjs";
+test("device-first scope and automatic review; ambiguous roles stay manual",()=>{
+ const registry=[{device_id:"wall",entity_id:"sensor.power",name:"Charging power"},{device_id:"wall",entity_id:"select.phase",name:"Phase switch mode"},{device_id:"other",entity_id:"sensor.soc"}];
+ const rows=deviceMatches(["wall"],registry,states,fields.charge_points,{bindings:{}});
+ assert.equal(rows.find(r=>r.role==="power").recommended.id,"sensor.power");
+ assert.deepEqual(rows.find(r=>r.role==="set_phase").recommended.mapping,{automatic:"Auto",single_phase:"Force_1",three_phase:"Force_3"});
+ assert.match(reviewMarkup(rows),/value="sensor.power" selected/);
+ assert.deepEqual(scopeEntities(["sensor.power","sensor.soc"],{ha_device_ids:["wall"]},registry,""),["sensor.power"]);
+ assert.deepEqual(scopeEntities(["sensor.power","sensor.soc"],{ha_device_ids:["wall"]},registry,"",true),["sensor.power","sensor.soc"]);
+ assert.equal(scopeEntities(["sensor.soc"],{ha_device_ids:["wall"]},registry,"")[0],"sensor.__energy_manager_no_matching_entity");
+});

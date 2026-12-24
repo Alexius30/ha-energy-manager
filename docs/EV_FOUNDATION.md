@@ -16,3 +16,7 @@ No concurrent control with EVCC is introduced; all associated controls are metad
 - Ein standortweiter Speicherschutz gilt für alle Ladepunkte: ausgeschlossen, kurzfristiger Puffer (Standard: 500 W, 120 s, 0,02 kWh je rollender Stunde, Mindest-SoC 20 %) oder verfügbar.
 - Der reine Budget-Rechenkern zieht den Haushaltsbedarf ohne Wallboxen sowie den aktuellen Speicherladebedarf von PV ab. Im Puffer-Modus begrenzen Dauer, Leistung, SoC und tatsächliche verbrauchte Pufferenergie gemeinsam die Freigabe. Der derzeitige Einmal-Vorschauaufruf kalkuliert bewusst ohne Puffer, da noch keine laufende Verbrauchserfassung implementiert ist.
 - Keine aktive Ladesteuerung, keine Datenerfassung und keine neuen HA-Sensoren. Einstellungen liegen im bestehenden Konfigurationsspeicher und werden im Excel-Export berücksichtigt.
+
+## 0.9.8b3
+
+Incomplete EV configuration is persisted with nullable technical fields. Strict units and actual invalid inputs remain validated. Readiness is evaluated independently in the configuration checks endpoint, including missing and unavailable entities, per charge point. Device selection uses the authenticated HA registry endpoint, reusable profile declarations and one shared browser matching engine; existing selections are preserved by default. Scope can be expanded explicitly, and metadata is filled only if empty or still the default name. No actuator or session collector is added.

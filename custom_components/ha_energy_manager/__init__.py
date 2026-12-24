@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
 from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b2"
+PANEL_VERSION = "0.9.8b3"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -195,7 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass)):
+        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 

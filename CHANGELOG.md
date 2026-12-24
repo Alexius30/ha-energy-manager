@@ -1,3 +1,9 @@
+## 0.9.8b3
+
+- Save incomplete EV configurations, separate readiness from storage, restore unsaved session drafts after refresh.
+- Shared device selection for EVs, charging points, PV, grid, battery and price entities, with multi-device support, preselected review, metadata and scoped pickers.
+- Compact status mapping and central configuration/program prerequisite checks (read-only).
+
 ## 0.9.8b2
 
 - Device registry selection with individually confirmed, exact-unit entity suggestions; preserves existing assignments and supports textual phase options.

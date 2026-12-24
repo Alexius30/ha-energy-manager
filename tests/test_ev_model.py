@@ -39,7 +39,7 @@ class EVTests(unittest.TestCase):
         self.config["vehicles"][0]["bindings"]["soc"]["entity_id"]="sensor.power"
         with self.assertRaises(ValueError): self.clean()
         self.config["vehicles"][0]["bindings"]={}
-        with self.assertRaises(ValueError): self.clean()
+        self.assertEqual(self.clean()["vehicles"][0]["bindings"]["soc"]["entity_id"], "")
     def test_existing_unavailable_and_stale(self):
         saved=self.clean(); del self.states["sensor.soc"]
         self.assertEqual(validate_ev_config(saved,self.states.get,previous=saved),saved)
@@ -74,3 +74,15 @@ class EVTests(unittest.TestCase):
         retired=sync_energy_sources(data,{"ev":clean},self.now+timedelta(seconds=30))
         self.assertTrue(any(x["asset_id"]=="charge_point:wall" and not x["enabled"] for x in retired["energy_assets"]))
         self.assertFalse(retired["energy_consumers"][0]["enabled"])
+
+    def test_partial_roundtrip(self):
+        import json
+        self.config = {"vehicles":[{"id":"car","name":"R4","bindings":{"soc":{"entity_id":"sensor.soc"}}}],
+                       "charge_points":[{"id":"wall","name":"go-e","bindings":{"set_phase":{"entity_id":"select.phase","mapping":{}}}}]}
+        saved=self.clean()
+        self.assertIsNone(saved["vehicles"][0]["max_power_kw"])
+        self.assertIsNone(saved["vehicles"][0]["capacity_kwh"])
+        self.assertEqual(saved["charge_points"][0]["phases"],"")
+        self.assertEqual(saved["charge_points"][0]["bindings"]["set_phase"]["entity_id"],"select.phase")
+        restored=json.loads(json.dumps(saved))
+        self.assertEqual(validate_ev_config(restored,lambda _:None,previous=restored),saved)
