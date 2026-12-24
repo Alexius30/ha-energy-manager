@@ -3,7 +3,8 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b7";
+import {nicePriceAxis,quarterTicks} from "./charts.mjs?v=0.9.8b8";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b8";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {
@@ -43,44 +44,60 @@ export function tariffMetrics(data, full = true) {
 }
 
 // Equal elapsed-time x coordinates across every series/track, even on DST days.
-export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights = [],unit = "",format = String}) {
+export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights = [],unit = "",format = String, decisions=[]}) {
   const from = Date.parse(start), to = Date.parse(end), duration = to-from;
   if (!(duration > 0)) return '<p class="empty">Keine gültige Zeitachse vorhanden.</p>';
   const all = series.flatMap(s=>s.segments).filter(s=>Number.isFinite(s.value));
-  const min = Math.min(0,...all.map(s=>s.value)), max = Math.max(.0001,...all.map(s=>s.value));
+  const axis=unit==="€/kWh"?nicePriceAxis(all.map(s=>s.value)):null;
+  const min=axis?.min??Math.min(0,...all.map(s=>s.value)), max=axis?.max??Math.max(.0001,...all.map(s=>s.value));
   const W=800,H=224,L=70,R=22,T=14,B=42,P=W-L-R,Q=H-T-B;
   const x = t=>L+Math.max(0,Math.min(1,(Date.parse(t)-from)/duration))*P;
   const y = v=>T+(max-v)/(max-min||1)*Q;
   let svg = "";
-  for(let i=0;i<5&&series.length;i++){
-    const v=max-(max-min)*i/4, yy=y(v);
-    svg += '<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" class="timeline-grid"/><text x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+escape(format(v))+'</text>';
+  for(const d of decisions){
+    const l=x(d.start),r=x(d.end);
+    if(r>l)svg+='<rect class="decision-zone '+(d.status==="eligible"?"allowed":d.status==="outside"?"denied":"conditional")+'" x="'+l+'" y="'+T+'" width="'+(r-l)+'" height="'+Q+'"><title>'+escape(d.reason||"")+'</title></rect>';
   }
-  for(let i=0;i<=4;i++){
-    const stamp=new Date(from+duration*i/4).toISOString(), xx=x(stamp);
+  const ticks=axis?Array.from({length:Math.min(12,Math.floor((max-min)/axis.step+1e-6)+1)},(_,i)=>min+i*axis.step):Array.from({length:5},(_,i)=>max-(max-min)*i/4);
+  for(const v of series.length?ticks:[]){
+    const yy=y(v),label=axis?v.toLocaleString("de-AT",{minimumFractionDigits:2,maximumFractionDigits:3}):format(v);
+    svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" class="timeline-grid"/><text x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+escape(label)+'</text>';
+  }
+  for(const ms of quarterTicks(from,to)){
+    const stamp=new Date(ms).toISOString(),xx=x(stamp);
     const t=dateTime(stamp,timeZone);
-    svg += '<line x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+(H-B)+'" class="timeline-grid"/><text x="'+xx+'" y="'+(H-20)+'" text-anchor="'+(i===0?"start":i===4?"end":"middle")+'">'+escape(i===0?"Jetzt":t)+'</text>';
+    svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+(H-B)+'" class="timeline-grid"/><text x="'+xx+'" y="'+(H-20)+'" text-anchor="middle">'+escape(t)+'</text>';
   }
   const descriptions=[];
-  const controls=series.map((s,si)=>{
+  series.forEach((s,si)=>{
     let previous=null;
-    const buttons=s.segments.map((seg,i)=>{
+    s.segments.forEach(seg=>{
       const a=x(seg.start),b=x(seg.end),v=seg.value,color=seg.color||s.color;
-      const title=s.label+" · "+seg.label+" · "+(Number.isFinite(v)?format(v)+" "+unit:"Preis unbekannt")+" · "+dateTime(seg.start,timeZone)+" – "+dateTime(seg.end,timeZone);
-      const n=descriptions.push(title)-1;
       if(Number.isFinite(v)){
         if(previous && Number.isFinite(previous.value) && previous.end===seg.start) svg+='<path d="M'+a+' '+y(previous.value)+' V'+y(v)+'" stroke="'+color+'" class="timeline-step"/>';
-        svg+='<path d="M'+a+' '+y(v)+' H'+b+'" stroke="'+color+'" class="timeline-step" '+(si?'stroke-dasharray="7 4"':'')+'><title>'+escape(title)+'</title></path>';
+        svg+='<path d="M'+a+' '+y(v)+' H'+b+'" stroke="'+color+'" class="timeline-step" '+(si?'stroke-dasharray="7 4"':'')+'/>';
       } else {
-        svg+='<rect x="'+a+'" y="'+T+'" width="'+Math.max(0,b-a)+'" height="'+Q+'" class="timeline-unknown"><title>'+escape(title)+'</title></rect>';
+        svg+='<rect x="'+a+'" y="'+T+'" width="'+Math.max(0,b-a)+'" height="'+Q+'" class="timeline-unknown"/>';
       }
       previous=seg;
-      return '<button type="button" class="timeline-interval'+(Number.isFinite(v)?"":" unknown")+'" style="--segment-color:'+color+';flex-basis:'+Math.max(0,(b-a)/P*100)+'%" data-timeline-description="'+n+'" aria-label="'+escape(title)+'" title="'+escape(title)+'"><span>'+escape(Number.isFinite(v)?format(v):"?")+'</span></button>';
-    }).join("");
-    return '<div class="timeline-row"><strong>'+escape(s.label)+'</strong><div class="interval-track">'+buttons+'</div></div>';
-  }).join("");
-  const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
-  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg></div>'+controls+extra+'<p class="timeline-detail" role="status">Zeitabschnitt antippen oder mit der Tastatur auswählen.</p><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
+    });
+  });
+  const boundaries=[...new Set([from,to,...series.flatMap(s=>s.segments.flatMap(seg=>[Date.parse(seg.start),Date.parse(seg.end)])),...decisions.flatMap(d=>[Date.parse(d.start),Date.parse(d.end)])])].filter(t=>t>=from&&t<=to).sort((a,b)=>a-b);
+  for(let i=0;i<boundaries.length-1;i++){
+    const a=boundaries[i],b=boundaries[i+1],m=(a+b)/2;
+    const items=series.map(s=>{
+      const v=s.segments.find(seg=>Date.parse(seg.start)<=m&&m<Date.parse(seg.end));
+      return v?s.label+" · "+v.label+" · "+(Number.isFinite(v.value)?format(v.value)+" "+unit:"Preis unbekannt"):null;
+    }).filter(Boolean);
+    const d=decisions.find(v=>Date.parse(v.start)<=m&&m<Date.parse(v.end));
+    if(d)items.push(d.reason||d.status);
+    if(!items.length)continue;
+    const title=dateTime(new Date(a).toISOString(),timeZone)+" – "+dateTime(new Date(b).toISOString(),timeZone)+" · "+items.join(" | ");
+    const n=descriptions.push(title)-1;
+    svg+='<rect class="timeline-hit" x="'+x(new Date(a).toISOString())+'" y="'+T+'" width="'+(x(new Date(b).toISOString())-x(new Date(a).toISOString()))+'" height="'+Q+'" fill="transparent" tabindex="0" data-timeline-description="'+n+'" aria-label="'+escape(title)+'"/>';
+  }
+  const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span class="decision-'+escape(s.status||'eligible')+'" style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
+  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg></div>'+extra+'<p class="timeline-detail" role="status">Zeitabschnitt antippen oder mit der Tastatur auswählen.</p><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
 }
 export function wireTimelines(root) {
   root.querySelectorAll("[data-timeline]").forEach(timeline=>{

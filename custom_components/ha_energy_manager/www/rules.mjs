@@ -1,6 +1,6 @@
 /** Rule editor mounts independently of frequently refreshed charging telemetry. */
-import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b7";
-import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b7";
+import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b8";
+import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b8";
 
 const route="/api/ha_energy_manager/charging_rules";
 export const newRule=()=>({tariff:{enabled:false,zone_ids:[],max_price:null},pv:{enabled:false,start_w:null,stop_w:null,start_min:5,stop_min:5,grid_kw:0,protection:"inherit"},follow_up:{enabled:false,time:"",minimum_soc:null,rule_id:""},ha_control:"",name:"Neue Laderegel",charge_point_id:"",priority:null,conditions:{},start_time:"",end_time:"",phase:"",current_a:null,enabled:false});
@@ -26,13 +26,24 @@ export function priorityList(rules) {
 }
 const check=(name,label,checked,value="on")=>'<label class="rule-toggle"><input type="checkbox" name="'+name+'" value="'+escape(value)+'" '+(checked?"checked":"")+'><span>'+escape(label)+'</span></label>';
 const block=(title,name,enabled,body,hint)=>'<div class="rule-module"><h4>'+check(name,title,enabled)+'</h4><p class="hint">'+escape(hint)+'</p><div data-rule-module="'+name+'" '+(enabled?"":"hidden")+'>'+body+'</div></div>';
-export function ruleEditor(rule, points, rules=[], priceConfig={}) {
+const phases=[["","Unverändert"],["automatic","Automatik der Wallbox"],["single_phase","Einphasig"],["three_phase","Dreiphasig"]];
+export function setpointMarkup(rule,caps){
+  const point=caps[rule.charge_point_id],modes=point?.modes||{};
+  const selected=Object.hasOwn(modes,rule.phase)?rule.phase:"";
+  const values=modes[selected]?.currents||[];
+  const valid=values.some(v=>v===rule.current_a);
+  return select("phase","Phasenmodus",selected,phases.filter(([v])=>v===""||Object.hasOwn(modes,v)))+
+    select("current_a","Ladestrom / PV-Obergrenze (A)",valid?String(rule.current_a):"",[["","Nicht eingestellt"],...values.map(v=>[String(v),v+" A"])])+
+    (rule.current_a!=null&&!valid?'<p class="hint">Bisheriger Wert '+escape(rule.current_a)+' A ist nicht mehr zulässig. Eine neue Auswahl ist nötig.</p>':"")+
+    (!values.length?'<p class="hint">Ladepunkt auswählen und technische Grenzen konfigurieren. '+escape(point?.reason||"")+'</p>':"");
+}
+export function ruleEditor(rule, points, rules=[], priceConfig={},caps={}) {
   const opts=[["","Bitte auswählen"],...points.filter(p=>p.enabled).map(p=>[p.id,p.name])];
   if(rule.charge_point_id&&!opts.some(([id])=>id===rule.charge_point_id))opts.push([rule.charge_point_id,"Ladepunkt nicht verfügbar"]);
   const tariff=rule.tariff||{enabled:"price" in rule.conditions,zone_ids:null,max_price:rule.conditions.price};
   const pv=rule.pv||{enabled:"pv" in rule.conditions,start_w:rule.conditions.pv,stop_w:rule.conditions.pv,start_min:0,stop_min:0,grid_kw:0,protection:"inherit"};
   const follow=rule.follow_up||{};
-  const zones=[["base_import","Grundtarif / Preissensor"],...(priceConfig.tariff_profiles||[]).filter(p=>p.direction==="import").map(p=>[p.id,p.name+" · "+p.start_time+"–"+p.end_time+" · "+formatPrice(p.price_eur_kwh)+" €/kWh"+(p.enabled===false?" · deaktiviert":"")])];
+  const zones=[["base_import","Grundtarif · "+(priceConfig.source==="ha_entity"?"Preissensor (aktuell: "+(Number.isFinite(priceConfig.live_price)?formatPrice(priceConfig.live_price)+" €/kWh":"unbekannt")+", Fallback: ":"")+formatPrice(priceConfig.import_price)+" €/kWh"+(priceConfig.source==="ha_entity"?")":"")],...(priceConfig.tariff_profiles||[]).filter(p=>p.direction==="import").map(p=>[p.id,p.name+" · "+p.start_time+"–"+p.end_time+" · "+formatPrice(p.price_eur_kwh)+" €/kWh"+(p.enabled===false?" · deaktiviert":"")])];
   for(const id of tariff.zone_ids||[])if(!zones.some(([z])=>z===id))zones.push([id,"Nicht mehr vorhandener Tarif"]);
   const zoneList='<div class="rule-zones" data-rule-zones '+(tariff.zone_ids===null?"hidden":"")+'>'+zones.map(([id,label])=>check("tariff_zone",label,(tariff.zone_ids||[]).includes(id),id)).join("")+'</div>';
   const followOptions=[["","Bitte auswählen"],...rules.filter(r=>r.id!==rule.id).map(r=>[r.id,r.name||"Unbenannte Regel"])];
@@ -43,10 +54,15 @@ export function ruleEditor(rule, points, rules=[], priceConfig={}) {
     '<div class="rule-module"><h4>Zeit und Ladeziel</h4><div class="form-grid">'+input("start_time","Beginn (optional)",rule.start_time,"time")+input("end_time","Ende (optional)",rule.end_time,"time")+input("soc","Ladeziel Fahrzeug (%, optional)",rule.conditions.soc,"number","min=1 max=100 step=1")+'</div><p class="hint">Nur Beginn oder Ende genügt. Die andere Grenze folgt der Tarifzone bzw. Mitternacht ohne Tarifwahl.</p></div>'+
     block("PV-Überschuss","pv_enabled",pv.enabled,'<div class="form-grid">'+input("pv","Start ab Überschuss (W)",pv.start_w,"number","min=0 max=100000")+input("pv_start_min","Für mindestens (min)",pv.start_min,"number","min=0 max=180")+input("pv_stop","Stopp unter Überschuss (W)",pv.stop_w,"number","min=0 max=100000")+input("pv_stop_min","Für mindestens (min)",pv.stop_min,"number","min=0 max=180")+input("pv_grid","Max. zusätzlicher Netzbezug fürs Auto (kW)",pv.grid_kw,"number","min=0 max=100 step=.1")+select("pv_protection","Hausspeicher",pv.protection,[["inherit","Globalen Speicherschutz übernehmen"],["exclude","Speicher vollständig ausschließen"]])+'</div>',"Haushalt hat Vorrang. Unterschiedliche Start- und Stoppschwellen vermeiden häufige Wechsel.")+
     block("Folgeregel bei zu niedrigem Ladestand","follow_enabled",follow.enabled,'<div class="form-grid">'+input("follow_time","Prüfzeit",follow.time,"time")+input("follow_soc","Mindestladestand (%)",follow.minimum_soc,"number","min=1 max=100")+select("follow_rule","Andere Laderegel",follow.rule_id||"",followOptions)+'</div>',"Nur Vorschau: andere Regel desselben Ladepunkts nach ihren eigenen Bedingungen prüfen.")+
-    '<h4>Aktion · Laden freigeben, wenn Bedingungen erfüllt</h4><div class="form-grid">'+input("current_a","Ladestrom / PV-Obergrenze (A)",rule.current_a,"number","min=.1 max=100 step=any")+select("phase","Phasenmodus",rule.phase,[["","Unverändert"],["automatic","Automatik der Wallbox"],["single_phase","Einphasig"],["three_phase","Dreiphasig"]])+select("ha_control","Home Assistant Bedienung",rule.ha_control||"",[["","Keine Entität"],["button","Button · Vorschau aktivieren"],["switch","Schalter · Vorschau ein/aus"],["both","Button und Schalter"]])+'</div><p class="hint">Optionale HA-Entitäten ändern nur den Regelstatus. Keine Wallbox-Steuerung in dieser Version.</p>'+
+    '<h4>Aktion · Laden freigeben, wenn Bedingungen erfüllt</h4><div class="form-grid">'+'<div class="form-grid rule-setpoints" data-setpoints>'+setpointMarkup(rule,caps)+'</div>'+select("ha_control","Home Assistant Bedienung",rule.ha_control||"",[["","Keine Entität"],["button","Button · Vorschau aktivieren"],["switch","Schalter · Vorschau ein/aus"],["both","Button und Schalter"]])+'</div><p class="hint">Optionale HA-Entitäten ändern nur den Regelstatus. Keine Wallbox-Steuerung in dieser Version.</p>'+
     '<div class="rule-actions"><button type="submit" class="primary">Inaktiv speichern</button><button type="button" class="secondary" data-rule-preview>Vorschau</button><button type="button" class="secondary" data-rule-cancel>Schließen</button></div></form>';
 }
 const fmt=(x,unit)=>x==null?"—":Number(x).toLocaleString("de-AT",{maximumFractionDigits:2})+" "+unit;
+export function simulationMarkup(s,zone){
+  if(!s)return "";
+  const e=s.estimate;
+  return '<section class="rule-module"><h4>Simulation · keine Hardwarebefehle</h4>'+(e?'<div class="form-grid"><div><strong>'+escape(e.finish?dateTime(e.finish,zone):"Ziel nicht im Vorschaufenster erreichbar")+'</strong><small>Voraussichtlich fertig</small></div><div><strong>'+escape(fmt(e.energy_kwh,"kWh"))+'</strong><small>AC-Energie · '+escape(e.duration_min)+' min Ladezeit</small></div></div><p class="hint">'+escape(e.soc+" → "+e.target+" % · "+e.capacity_kwh+" kWh · "+e.efficiency+" % Wirkungsgrad")+'</p>':"")+'<ol class="simulation-steps">'+s.trace.map(t=>'<li class="simulation-'+escape(t.status)+'"><strong>'+escape(t.label)+'</strong><span>'+escape(t.detail||"")+'</span>'+(t.entity_id?'<small>'+escape(t.entity_id)+'</small>':"")+(t.solution?'<small>'+escape(t.solution)+'</small>':"")+'</li>').join("")+'</ol><details><summary>Beteiligte HA-Entitäten</summary>'+Object.entries(s.readings).map(([k,v])=>'<p class="hint">'+escape(k+": "+v.entity_id+" · "+(v.value??"unbekannt")+" · "+v.quality)+'</p>').join("")+'</details></section>';
+}
 export function previewMarkup(p) {
   const f=p.forecast;
   const windows=p.windows.filter(w=>w.status!=="outside");
@@ -54,30 +70,26 @@ export function previewMarkup(p) {
   const temporal=p.uses_price||p.uses_time;
   const reactive=p.uses_pv||p.uses_soc;
   const lead=!temporal&&!reactive?"Sofortladen · ohne Tarif-, Zeit- oder PV-Bedingung":reactive?"Bedingungen werden anhand aktueller Messwerte bewertet.":"Zeitliche Vorschau der konfigurierten Bedingungen.";
-  const diagram=temporal?(p.uses_price?timelineMarkup({start:f.start,end:f.end,timeZone:f.time_zone,series:adaptTariffs(f.lanes).slice(0,1),tracks:[
-      {label:"Zeitlich möglich",segments:windows.filter(w=>w.status==="eligible").map(w=>({...w,label:w.reason}))},
-      {label:"Bedingt / unbekannt",conditional:true,segments:windows.filter(w=>w.status==="conditional").map(w=>({...w,label:w.reason}))}],unit:"€/kWh",format:formatPrice}):
-      '<div class="rule-timebar"><div class="rule-time-track">'+windows.map(w=>'<span class="'+(w.status==="conditional"?"conditional":"eligible")+'" style="left:'+((Date.parse(w.start)-Date.parse(f.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%;width:'+((Date.parse(w.end)-Date.parse(w.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%" title="'+escape(w.reason)+'"></span>').join("")+'</div><div class="rule-time-labels"><span>Jetzt</span><span>+24 h</span><span>+48 h</span></div></div>'):"";
+  const diagram=temporal?(p.uses_price?timelineMarkup({start:f.start,end:f.end,timeZone:f.time_zone,series:adaptTariffs(f.lanes).slice(0,1),decisions:p.simulation?.windows||p.windows,unit:"€/kWh",format:formatPrice})+ '<p class="hint">Grün: im Modell freigegeben · Rot: keine Freigabe · Gelb: bedingt</p>':
+      '<div class="rule-timebar"><div class="rule-time-track">'+p.windows.map(w=>'<span class="decision-'+escape(w.status)+'" style="left:'+((Date.parse(w.start)-Date.parse(f.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%;width:'+((Date.parse(w.end)-Date.parse(w.start))/(Date.parse(f.end)-Date.parse(f.start))*100)+'%" title="'+escape(w.reason)+'"></span>').join("")+'</div><div class="rule-time-labels"><span>Jetzt</span><span>+24 h</span><span>+48 h</span></div></div>'):"";
   const metric=(label,value)=>'<div class="rule-check"><span>'+escape(label)+'</span><strong>'+escape(value)+'</strong></div>';
   return '<div class="rule-preview"><h4>Vorschau'+(temporal?" · 48 Stunden":"")+'</h4><p><strong>'+escape(p.rule_name)+'</strong> · '+escape(p.point_name||"Kein Ladepunkt")+'</p><p class="hint">Geplante Aktion: Freigabe · '+escape(fmt(p.action.current_a,"A"))+' · '+escape(({automatic:"Wallbox-Automatik",single_phase:"Einphasig",three_phase:"Dreiphasig"})[p.action.phase]||"Phasenmodus unverändert")+'</p><p class="hint">'+escape(lead)+'</p>'+
     diagram+'<div class="form-grid">'+metric("Bedingungen jetzt",p.live.reason)+(p.live.effect?metric("Auswirkung jetzt",p.live.effect):"")+(p.uses_pv?metric("PV-Budget jetzt",fmt(p.live.pv_w,"W"))+metric("Möglicher Nenn-Ladestrom (PV + Netz)",(p.live.pv_options||[]).map(o=>fmt(o.current_a,"A")+" · "+o.phases+"P").join(" / ")||"Kein zulässiger Sollwert"):"")+(p.follow_up?metric("Folgeregel",p.follow_up.detail):"")+metric("Nennleistung (230 V je Phase)",fmt(p.power_kw,"kW"))+
     (temporal?metric("Rechnerische Energie (bekannte Zeitfenster)",fmt(p.energy_upper_kwh,"kWh")):"")+(p.uses_price?metric("Rechnerische Bezugskosten (100 % Netz)",fmt(p.grid_cost_upper_eur,"€")):"")+'</div>'+
     (temporal?'<details class="plain-details"><summary>Zeitfenster ('+windows.length+')</summary><div class="forecast-entries">'+windows.map(w=>'<article><small>'+escape(dateTime(w.start,f.time_zone)+" – "+dateTime(w.end,f.time_zone))+'</small><strong>'+escape(w.status==="eligible"?"Freigabe vorgesehen":"Nur wenn Bedingungen erfüllt")+'</strong><span>'+escape(w.reason)+'</span></article>').join("")+'</div></details>':"")+
-    '<h4>Konfigurationsprüfung · '+(p.ready?"Grundlagen vorhanden":"Noch nicht bereit")+'</h4><div class="rule-checks">'+checks+'</div><p class="hint">'+escape(p.activation_reason)+'</p></div>';
+    simulationMarkup(p.simulation,f.time_zone)+'<h4>Konfigurationsprüfung · '+(p.ready?"Grundlagen vorhanden":"Noch nicht bereit")+'</h4><div class="rule-checks">'+checks+'</div><p class="hint">'+escape(p.activation_reason)+'</p></div>';
 }
 export function planMarkup(p){
-  const tracks=p.rules.flatMap(r=>[
-    {label:r.priority+" · "+r.name+(r.enabled?" · Vorschau aktiv":" · Inaktiv"),segments:r.windows.filter(w=>w.status==="eligible").map(w=>({...w,label:w.reason}))},
-    {label:"Bedingt / unbekannt",conditional:true,segments:r.windows.filter(w=>w.status==="conditional").map(w=>({...w,label:w.reason}))}]);
+  const tracks=p.rules.filter(r=>r.uses_price||r.uses_time||r.uses_pv).map(r=>({label:r.priority+" · "+r.name,segments:(r.simulation?.windows||r.windows).map(w=>({...w,label:w.reason}))}));
   const diagram=timelineMarkup({start:p.start,end:p.end,timeZone:p.time_zone,series:p.forecast?adaptTariffs(p.forecast.lanes).slice(0,1):[],tracks,unit:"€/kWh",format:formatPrice});
-  return section("Gemeinsame Ladeplanung · 48 Stunden",'<p class="hint">Freie Zeitfenster aller Regeln, nach Priorität sortiert. Grün: Bedingungen zeitlich erfüllt. Schraffiert: Messwerte oder Prüfungen nötig. Keine Vorhersage von PV oder Fahrzeug-SoC; keine echte Ladefreigabe.</p>'+diagram+'<div class="rule-plan-stats">'+p.rules.map(r=>'<article class="rule-card"><div><strong>'+escape(r.priority+" · "+r.name)+'</strong><small>'+escape(r.point||"Kein Ladepunkt")+' · '+(r.ready?"Konfiguration OK":"Konfiguration prüfen")+'</small><small>'+escape(r.live.reason)+'</small></div><div><strong>'+escape(fmt(r.hours.eligible,"h"))+'</strong><small>Zeitlich möglich</small></div><div><strong>'+escape(fmt(r.hours.conditional,"h"))+'</strong><small>Bedingt</small></div><div><strong>'+escape(fmt(r.grid_cost_upper_eur,"€"))+'</strong><small>Rechnerische Netzbezugskosten</small></div><div><strong>'+escape(fmt(r.price_stats?.average,"€/kWh"))+'</strong><small>Ø bekannter Preis · '+escape(fmt(r.price_stats?.min,"")+ " – "+fmt(r.price_stats?.max,"€/kWh"))+'</small></div></article>').join("")+'</div>');
+  return section("Gemeinsame Ladeplanung · 48 Stunden",'<p class="hint">Freie Zeitfenster aller Regeln, nach Priorität sortiert. Grün: geplante Freigabe. Rot: keine Freigabe. Gelb: bedingt. Keine echte Ladefreigabe.</p>'+diagram+'<div class="rule-plan-stats">'+p.rules.map(r=>'<article class="rule-card"><div><strong>'+escape(r.priority+" · "+r.name)+'</strong><small>'+escape(r.point||"Kein Ladepunkt")+' · '+(r.ready?"Konfiguration OK":"Konfiguration prüfen")+'</small><small>'+escape(r.live.reason)+'</small>'+(r.simulation?.estimate?.finish?'<small>Fertig (geschätzt): '+escape(dateTime(r.simulation.estimate.finish,p.time_zone))+'</small>':'')+'</div><div><strong>'+escape(fmt(r.hours.eligible,"h"))+'</strong><small>Zeitlich möglich</small></div><div><strong>'+escape(fmt(r.hours.conditional,"h"))+'</strong><small>Bedingt</small></div><div><strong>'+escape(fmt(r.grid_cost_upper_eur,"€"))+'</strong><small>Rechnerische Netzbezugskosten</small></div><div><strong>'+escape(fmt(r.price_stats?.average,"€/kWh"))+'</strong><small>Ø bekannter Preis · '+escape(fmt(r.price_stats?.min,"")+ " – "+fmt(r.price_stats?.max,"€/kWh"))+'</small></div></article>').join("")+'</div>');
 }
 export function mountRules(root, api, points, priceConfig={}) {
   let records=null, draft=null, busy=false, request=0, planData=null;
   const display=(message="")=>{
     root.innerHTML=section("Laderegeln",'<div role="status" class="hint" data-rule-status>'+escape(message)+'</div>'+
       (records?[...records.rules].sort((a,b)=>a.priority-b.priority).map(r=>'<article class="rule-card"><div><strong>'+escape(r.name||"Unbenannte Regel")+'</strong><small>'+escape(points.find(p=>p.id===r.charge_point_id)?.name||"Kein verfügbarer Ladepunkt")+' · Priorität '+escape(r.priority)+'</small></div><span class="rule-status">'+(r.enabled?"Vorschau aktiv":"Inaktiv")+'</span><div class="rule-actions"><button class="secondary small" data-rule-edit="'+escape(r.id)+'">Bearbeiten / Vorschau</button><button class="secondary small" data-rule-arm="'+escape(r.id)+'">'+(r.enabled?"Deaktivieren":"Aktivieren")+'</button><button class="danger small" data-rule-delete="'+escape(r.id)+'">Entfernen</button></div></article>').join("")||'<p class="empty">Noch keine Laderegeln.</p>':'<p class="hint">Regeln noch nicht geladen.</p>')+
-      (records?priorityList(records.rules)+(records.priority_notice?'<p class="hint">'+escape(records.priority_notice)+'</p>':""):"")+(draft?ruleEditor(draft,points,records.rules,priceConfig):"")+'<div data-rule-result></div><div data-rule-plan>'+(planData?planMarkup(planData):'')+'</div>',"Neue Regeln sind immer inaktiv. Live-Steuerung ist in dieser Version gesperrt.",
+      (records?priorityList(records.rules)+(records.priority_notice?'<p class="hint">'+escape(records.priority_notice)+'</p>':""):"")+(draft?ruleEditor(draft,points,records.rules,priceConfig,records.capabilities||{}):"")+'<div data-rule-result></div><div data-rule-plan>'+(planData?planMarkup(planData):'')+'</div>',"Neue Regeln sind immer inaktiv. Live-Steuerung ist in dieser Version gesperrt.",
       records?'<div class="rule-actions"><button class="secondary" data-rule-new>Regel hinzufügen</button><button class="secondary" data-rule-plan-refresh>Ladeplanung aktualisieren</button></div>':'<button class="secondary" data-rule-retry>Neu laden</button>');
     wireTimelines(root);
   };
@@ -101,6 +113,12 @@ export function mountRules(root, api, points, priceConfig={}) {
       target.innerHTML=previewMarkup(p);wireTimelines(target);
     }catch(e){if(seq===request)target.textContent=e.message;}
   };
+  root.addEventListener("change",e=>{
+    if(e.target.matches('[name="charge_point_id"],[name="phase"]')){
+      const form=e.target.closest(".rule-editor");
+      if(form)form.querySelector("[data-setpoints]").innerHTML=setpointMarkup(readRule(form,draft),records?.capabilities||{});
+    }
+  });
   root.addEventListener("change",e=>{const el=e.target;if(el.matches("[name=tariff_scope]")){root.querySelector("[data-rule-zones]").hidden=el.value==="all";}else if(el.matches("input[type=checkbox]")){const module=root.querySelector('[data-rule-module="'+el.name+'"]');if(module)module.hidden=!el.checked;}});
   root.addEventListener("input",e=>{if(e.target.closest(".rule-editor")){request++;const result=root.querySelector("[data-rule-result]");if(result)result.textContent="Einstellungen geändert – Vorschau neu berechnen."; }});
   root.addEventListener("submit",async e=>{

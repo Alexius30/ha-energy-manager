@@ -632,10 +632,12 @@ class ChargingRulesView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable()
-        return self.json(entry["stored_data"].get("charging_rules", {"revision":0,"rules":[]}))
+        from .charging_limits import all_capabilities
+        return self.json({**entry["stored_data"].get("charging_rules", {"revision":0,"rules":[]}),"capabilities":all_capabilities(entry["stored_data"].get("app_config",{}),self.hass.states.get)})
 
     async def post(self, request):
-        from .charging_rules import update_rules
+        from .charging_rules import update_rules, validate_rule
+        from .charging_limits import all_capabilities, require_setpoint
         if not request["hass_user"].is_admin:
             raise web.HTTPForbidden()
         entry = _stored_entry(self.hass)
@@ -656,9 +658,11 @@ class ChargingRulesView(HomeAssistantView):
                 if not isinstance(raw,dict) or type(raw.get("enabled")) is not bool or type(payload.get("revision")) is not int or raw["enabled"] and payload.get("confirm") is not True:
                     raise ValueError("Aktivierung der Vorschau ausdrücklich bestätigen.")
                 records=await change_enabled(self.hass,entry,raw.get("id"),raw["enabled"],revision=payload["revision"])
-                return self.json(records)
+                return self.json({**records,"capabilities":all_capabilities(entry["stored_data"].get("app_config",{}),self.hass.states.get)})
             async with entry["storage_lock"]:
                 data=entry["stored_data"]
+                caps=all_capabilities(data.get("app_config",{}),self.hass.states.get)
+                if payload.get("action")=="save": require_setpoint(validate_rule(payload.get("rule")),caps)
                 records=update_rules(data.get("charging_rules",{"revision":0,"rules":[]}),payload)
                 candidate={**data,"charging_rules":records}
                 try:
@@ -669,7 +673,7 @@ class ChargingRulesView(HomeAssistantView):
             async_dispatcher_send(self.hass,signal(entry["coordinator"].entry.entry_id))
         except (ValueError,TypeError,HomeAssistantError) as err:
             raise web.HTTPBadRequest(text=str(err)) from err
-        return self.json(records)
+        return self.json({**records,"capabilities":caps})
 
 
 class ChargingPreviewView(HomeAssistantView):

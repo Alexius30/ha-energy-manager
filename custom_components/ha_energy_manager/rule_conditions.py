@@ -114,10 +114,10 @@ def nominal_pv_options(point, vehicle, rule, budget_w, bounds, measured_phases=N
         supported&={int(s) for s in str(vehicle["phases"]).split(",") if s in ("1","3")}
     phases={fixed} & supported if fixed else ({measured_phases} & supported if measured_phases not in (None,0) else supported)
     minimum=max(bounds["min"],(vehicle or {}).get("min_current_a") or 0)
-    maximum=min(bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
+    maximum=min(bounds["max"],point.get("installation_max_current_a") or bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
     result=[]
     for phase in sorted(phases):
-        power=min([budget_w,*[x["max_power_kw"]*1000 for x in (point,vehicle or {}) if x.get("max_power_kw")]])
+        power=min([budget_w,*[x["max_power_kw"]*1000 for x in (point,vehicle or {}) if x.get("max_power_kw")],*(([point["installation_max_power_kw"]*1000]) if point.get("installation_max_power_kw") else [])])
         upper=min(maximum,power/(230*phase))
         if bounds["choices"]:
             choices=[v for v in bounds["choices"] if minimum<=v<=upper+1e-9]

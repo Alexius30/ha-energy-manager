@@ -1,11 +1,13 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b7";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b7";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b7";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b7";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b7";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b7";
-import {mountRules} from "./rules.mjs?v=0.9.8b7";
+import {styles} from "./styles.mjs?v=0.9.8b8";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b8";
+import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b8";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b8";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b8";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b8";
+import {requestAPI, clearAuthBlock, authBlocked} from "./api-client.mjs?v=0.9.8b8";
+import {flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b8";
+import {mountRules} from "./rules.mjs?v=0.9.8b8";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -48,13 +50,15 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   connectedCallback() {
+    this._resetReadScope();
     window.addEventListener("beforeunload",this._beforeUnload);
     if (!this._clockTimer) this._clockTimer = setInterval(() => {
-      if (this._config && this._showsTariffs()) this._loadForecast();
+      if (this.isConnected && !document.hidden && !authBlocked() && this._config && this._showsTariffs()) this._loadForecast();
     }, 60000);
   }
 
   disconnectedCallback() {
+    this._readScope?.abort();
     window.removeEventListener("beforeunload",this._beforeUnload);
     if (this._clockTimer) clearInterval(this._clockTimer);
     this._clockTimer = null;
@@ -72,7 +76,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (this._page === "settings") {this._updateSensorReadings();this._updateEVReadings(previous);}
     if (this._page === "charging") this._updateCharging();
     const priceId=this._config.price.source==="ha_entity"?this._config.price.price_entity:null;
-    if(priceId && previous?.states?.[priceId]?.state!==value?.states?.[priceId]?.state &&
+    if(this.isConnected && this._showsTariffs() && !document.hidden && !authBlocked() && priceId && previous?.states?.[priceId]?.state!==value?.states?.[priceId]?.state &&
         !this._forecastError && Date.now()-(this._forecastLoadedAt||0)>10000) this._loadForecast(true);
   }
 
@@ -88,22 +92,32 @@ class HaEnergyManagerPanel extends HTMLElement {
   }
 
   async _api(path, options = {}) {
-    const token = this._hass?.auth?.data?.access_token;
-    if (!token) throw new Error("Home-Assistant-Anmeldung konnte nicht gelesen werden.");
-    const response = await fetch(path, {
-      ...options,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(options.body ? { "Content-Type": "application/json" } : {}),
-        ...(options.headers || {})
+    // Writes must receive their result even if the user leaves a page.
+    const read=!options.method||options.method.toUpperCase()==="GET";
+    const opts=read&&this._readScope?{...options,signal:this._readScope.signal}:options;
+    try{return await requestAPI(()=>this._hass,path,opts);}
+    catch(error){
+      if(error.authBlocked){
+        clearTimeout(this._evTimer); this._evTimer=null;
+        const status=this.shadowRoot.querySelector("#global-status");
+        if(status){status.textContent=error.message;const button=document.createElement("button");button.textContent="Nach HA-Neuanmeldung erneut verbinden";button.className="secondary";button.dataset.authRetry="";status.append(button);}
       }
-    });
-    if (!response.ok) {
-      let message = `Anfrage fehlgeschlagen (HTTP ${response.status}).`;
-      try { message = (await response.text()) || message; } catch (_) {}
-      throw new Error(message);
+      throw error;
     }
-    return response;
+  }
+
+  _resetReadScope(){
+    this._readScope?.abort();
+    this._readScope=new AbortController();
+  }
+
+  async _retryAuth(){
+    if(!window.confirm("Erst nach erneuter erfolgreicher HA-Anmeldung erneut verbinden?"))return;
+    clearAuthBlock();
+    this._resetReadScope();
+    if(!this._config){await this._loadInitial();return;}
+    try{await this._api("/api/ha_energy_manager/config");this._forecastError="";this._evSignature=null;this._evRetryAfter=0;this._showSaveStatus("HA-Verbindung wiederhergestellt.");this._render();this._loadForecast();}
+    catch(error){if(!error.authBlocked)this._showSaveStatus(error.message);}
   }
 
   async _loadInitial() {
@@ -369,6 +383,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._forecastLoadedAt = Date.now();
     } catch (error) {
       if (request !== this._forecastRequest) return;
+      if(error.name==="AbortError")return;
       this._forecastError = error.message;
       this._forecast = null;
     } finally {
@@ -478,7 +493,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b7</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b8</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -586,6 +601,13 @@ class HaEnergyManagerPanel extends HTMLElement {
       hasAvoidedData = observedValuations.has("avoided_cost");
       hasNetData = hasCostData || hasRevenueData;
     }
+    const observed=(key,value)=>observedFlows.has(key)&&Number.isFinite(value)?value:null;
+    const batteryTotal=flow=>snapshot?observed(flow,snapshotEnergy[flow+"_kwh"]):observed(flow,keys.reduce((sum,k)=>sum+(daily[k]?.observed_flows?.includes(flow)&&Number.isFinite(daily[k]?.[flow+"_kwh"])?daily[k][flow+"_kwh"]:0),0));
+    const flowValues={pv:observed("pv_generation",totals.pv),home:observed("home_consumption",totals.home),import:observed("grid_import",totals.import),export:observed("grid_export",totals.export),charge:batteryTotal("battery_charge"),discharge:batteryTotal("battery_discharge")};
+    const ratio=hasSelfConsumption&&!hasSelfConsumptionIncomplete&&flowValues.pv>0?totals.self/flowValues.pv*100:null;
+    // Net grid/house ratio is only indicative; storage charging affects the balance.
+    const autarky=flowValues.home>0&&flowValues.import!==null?100*(1-flowValues.import/flowValues.home):null;
+    const flowCards=flowMarkup({title:"Energieverteilung · Zeitraum",unit:"kWh",values:flowValues})+'<div class="mini-chart-grid">'+balanceMarkup(flowValues.import,flowValues.export)+gaugeMarkup("PV-Eigenverbrauch",ratio,"solar")+gaugeMarkup("Autarkie (rechnerisch)",autarky,"home")+'</div>';
     const label = period === "day" ? "Tageswerte" : period === "month" ? "Monatssumme" : period === "year" ? "Jahressumme" : "Zeitraumsumme";
     const tile = (name, value, unit = "") => metric({label:name,value,unit,tone:["Bezugskosten","Einspeiseerlöse","Vermiedene Kosten","Nettostromkosten"].includes(name)?"financial cost-tone":"energy-only",missing:!unit});
     return `<section class="panel history" data-mode="${this._page}">
@@ -612,7 +634,7 @@ class HaEnergyManagerPanel extends HTMLElement {
         ${tile("Vermiedene Kosten", hasAvoidedData ? this._format(totals.avoided,2) : "Nicht verfügbar", hasAvoidedData ? "€" : "")}
         ${tile("Nettostromkosten", hasNetData ? this._format(totals.net,2) : "Nicht verfügbar", hasNetData ? "€" : "")}
       </div>
-      ${this._page==="analysis"?this._statisticsChartsMarkup():""}
+      ${this._page==="analysis"?flowCards+this._statisticsChartsMarkup():""}
       <div class="table-wrap"><table><thead><tr><th>Datum</th><th>PV (kWh)</th><th>Haus (kWh)</th><th>PV selbst (kWh)</th><th>Bezug (kWh)</th><th>Einspeisung (kWh)</th><th>Kosten (€)</th><th>Erlös (€)</th><th>Ersparnis (€)</th><th>Netto (€)</th><th>Datenqualität</th></tr></thead><tbody>${rows || '<tr><td colspan="11">Für diesen Zeitraum sind noch keine lokalen Energiedaten vorhanden.</td></tr>'}</tbody></table></div>
       <p class="hint">Direkte Zählerintervalle werden als gemessen ausgewiesen. Hausverbrauch und Speicherflüsse aus Leistungssensoren sind zeitintegrierte Schätzungen. Tarifbewertungen zwischen zwei Zählerständen sind zeitgewichtet; vermiedene Kosten sind ein rechnerischer PV-Vorteil und keine Auszahlung.</p>
     </section>`;
@@ -622,7 +644,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     if (!this._config) {
       this.shadowRoot.innerHTML = '<style>'+styles+'</style><main class="page">'+section("HA Energy Manager",'<p>'+this._escape(this._loadError || "Konfiguration wird geladen …")+'</p><button id="retry-load" type="button">Erneut versuchen</button>')+'</main>';
-      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click",()=>this._loadInitial());
+      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click",()=>authBlocked()?this._retryAuth():this._loadInitial());
       return;
     }
     if (!this.shadowRoot.querySelector("#view")) {
@@ -645,7 +667,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
     } else if(this._page==="charging"){
-      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,this._config.price);this._evSignature=null;this._evSnapshot=null;this._updateCharging();
+      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,{...this._config.price,live_price:this._sensor(this._config.price.price_entity,"","€/kWh").value});this._evSignature=null;this._evSnapshot=null;this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
@@ -670,7 +692,13 @@ class HaEnergyManagerPanel extends HTMLElement {
       this._card(this._sensor(this._config.grid.import_energy_entity,"Netzbezug-Zähler","kWh"),"mdi:arrow-bottom-left","grid-tone"),
       this._card(this._sensor(this._config.grid.export_energy_entity,"Einspeise-Zähler","kWh"),"mdi:arrow-top-right","export-tone")
     ];
-    const live=heading("Energie in Echtzeit","Aktuelle Messwerte und Zählerstände")+'<div class="metric-grid">'+cards.join("")+'</div>';
+    const val=m=>!m.missing&&Number.isFinite(m.value)?m.value:null;
+    const grid=val(m.grid), battery=val(m.battery);
+    const signedGrid=grid===null?null:grid*(this._config.grid.power_sign==="export_positive"?-1:1);
+    const signedBattery=battery===null?null:battery*(this._config.battery.power_sign==="charge_positive"?-1:1);
+    const pos=(n,d=1)=>n===null?null:Math.max(0,n*d);
+    const flow=flowMarkup({title:"Leistungsflüsse · aktuell",unit:"W",values:{pv:val(m.pv),home:val(m.home),import:pos(signedGrid),export:pos(signedGrid,-1),charge:pos(signedBattery,-1),discharge:pos(signedBattery)}});
+    const live=heading("Energie in Echtzeit","Aktuelle Messwerte und Zählerstände")+flow+'<div class="metric-grid">'+cards.join("")+'</div>';
     if(root._lastMarkup!==live){root.innerHTML=live;root._lastMarkup=live;}
     const plants=m.plantMetrics.map(p=>'<article class="plant-card"><div class="plant-title">'+this._escape(p.name)+'</div><div class="plant-values"><div><span>Leistung</span><strong>'+this._escape(p.power.missing?p.power.value:this._format(p.power.value)+" W")+'</strong></div><div><span>Energiezähler</span><strong>'+this._escape(p.energy.missing?p.energy.value:this._format(p.energy.value)+" kWh")+'</strong></div></div></article>').join("");
     const plantMarkup=section("Meine PV-Anlagen",'<div class="plants">'+(plants||'<p class="empty">Noch keine PV-Anlage konfiguriert.</p>')+'</div>',"",'<button class="secondary" data-page="settings" data-target-settings="pv">PV-Anlagen verwalten</button>');
@@ -681,6 +709,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!pages.some(p=>p[0]===page) || this._busy) return;
     if(this._dirty&&page!=="settings")this._showSaveStatus("Ungespeicherte Einstellungen bleiben im Entwurf.");
     if(page==="settings"&&settingsPage) this._settingsPage=settingsPage;
+    if(page!==this._page){this._resetReadScope();clearTimeout(this._evTimer);this._evTimer=null;this._evSignature=null;}
     this._page=page;
     this._render();
     if(this._showsTariffs()) this._loadForecast();
@@ -695,6 +724,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   _handleClick(event) {
     const button=event.target.closest?.("button");
     if(!button) return;
+    if(button.hasAttribute("data-auth-retry")){this._retryAuth();return;}
     if(button.hasAttribute("data-ev-preview")){this._previewEV(button);return;}
     if(button.dataset.page) {this._navigate(button.dataset.page,button.dataset.targetSettings);return;}
     if(button.dataset.settingsPage && !this._busy){this._settingsPage=button.dataset.settingsPage;this._render();return;}
@@ -908,7 +938,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     }
   }
   _requestEVSnapshot(){
-    if(!this.isConnected||this._page!=="charging")return;
+    if(!this.isConnected||document.hidden||authBlocked()||this._page!=="charging"||Date.now()<(this._evRetryAfter||0))return;
     const ev=this._config.ev;
     const ids=[...new Set([...ev.vehicles,...ev.charge_points].flatMap(d=>Object.values(d.bindings||{}).map(b=>b.entity_id).filter(Boolean)))].sort();
     const signature=JSON.stringify([ev,ids.map(id=>[id,this._hass.states[id]?.state,this._hass.states[id]?.attributes])]);
@@ -917,12 +947,12 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._evSignature=signature;
     this._evTimer=setTimeout(async()=>{
       this._evTimer=null;
-      if(!this.isConnected||this._page!=="charging"){this._evSignature=null;return;}
-      this._evRequest=true;
+      if(!this.isConnected||document.hidden||authBlocked()||this._page!=="charging"){this._evSignature=null;return;}
+      this._evRequest=true;this._evLastRequest=Date.now();
       try{this._evSnapshot=await (await this._api("/api/ha_energy_manager/ev_state")).json();}
-      catch(_){this._evSnapshot=null;}
+      catch(_){this._evSnapshot=null;this._evRetryAfter=Date.now()+30000;}
       finally{this._evRequest=null;if(this.isConnected&&this._page==="charging")this._updateCharging();}
-    },100);
+    },Math.max(1000,5000-(Date.now()-(this._evLastRequest||0))));
   }
   _updateCharging(){
     const root=this.shadowRoot.querySelector("#charging-live");
