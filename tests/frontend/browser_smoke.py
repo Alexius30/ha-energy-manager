@@ -67,7 +67,8 @@ with sync_playwright() as pw:
   print("layout",width,"OK")
  page.locator('[data-page="charging"]').click()
  page.get_by_text("Zugeordnet: Renault R4",exact=True).wait_for()
- page.locator('[data-page="settings"]').click()
+ # The charging page has a second settings button; select the main navigation explicitly.
+ page.locator('#main-navigation [data-page="settings"]').click()
  page.locator('[data-settings-page="ev"]').click()
  page.locator('[data-ev-add="vehicles"]').click()
  assert page.locator(".plant-edit").count()==3
