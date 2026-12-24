@@ -162,12 +162,8 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
             checks.append({"label":"Phasenwahl","status":"invalid","detail":"Gewählte Phase wird nicht unterstützt","solution":"Unterstützte Phasen in E-Auto prüfen oder Modus unverändert lassen."})
         elif phases and valid:
             power = current * 230 * phases / 1000
-            limits = ([point["max_power_kw"]] if point.get("max_power_kw") else []) + ([vehicle["max_power_kw"]] if vehicle and vehicle.get("max_power_kw") else [])
-            if any(not isinstance(v,(int,float)) or v <= 0 for v in limits) or any(power > v*1.01 for v in limits):
-                checks.append({"label":"Nennleistung","status":"invalid","detail":"Leistungsgrenze überschritten","solution":"Maximale AC-Leistung in den technischen Eigenschaften ergänzen oder Ladestrom senken."})
-                power = None
-            elif limits:
-                power = min(power,*limits)
+            # require_setpoint already applies the shared nameplate and current limits.
+            # Report calculated AC power, not a value clipped to the rounded nameplate.
     else:
         checks.append({"label":"Ladestrom","status":"missing","detail":"Stromvorgabe fehlt","solution":"Gewünschten Ladestrom in A im Regeleditor eintragen."})
     if point and rule["phase"]:
