@@ -1,7 +1,7 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b3";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b4";
 
-import {deviceButton} from "./device-picker.mjs?v=0.9.8b3";
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b4";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
@@ -25,7 +25,7 @@ const bindingHelp = {
   charging:"Meldet, ob gerade aktiv geladen wird. Erwartet: Ein/Aus.",
   allowed:"Meldet, ob die Wallbox Laden freigegeben hat. Erwartet: Ein/Aus.",
   available:"Meldet die technische Verfügbarkeit der Wallbox. Erwartet: Ein/Aus.",
-  error:"Fehler- oder Störungsmeldung der Wallbox. Statuswerte werden explizit zugeordnet.",
+  error:"Fehler- oder Störungsmeldung der Wallbox. Ja = Störung, Nein = kein Fehler. Herstellerwerte eindeutig zuordnen.",
   current_limit:"Aktuell eingestellter Ladestrom. Erwartet: A.",
   allowed_current:"Vom Gerät erlaubter Ladestrom. Erwartet: A.",
   current_l1:"Gemessener Strom auf Phase L1. Erwartet: A.",
@@ -107,9 +107,9 @@ function bindingEditor(path,spec,binding,states,device) {
     return input(modeNames[mode]||mode+" (Originalwert)",field,v,"text",'maxlength="128"');
   }).join("")+'</div></details>':"";
   const role=path.split(".").at(-1);
-  const category=spec.control?"Steueraktion":spec.required?"Grundlage · erforderlich":"Zusatzinformation · optional";
+  const category=spec.control?("Steueraktion"+(spec.required_for?" · "+spec.required_for:" · optional")):spec.required_for?"Messwert · "+spec.required_for:"Zusatzinformation · optional";
   const help=bindingHelp[role]||(spec.control?"Steuerungsentität; wird erst von einer später ausdrücklich aktivierten Regel verwendet.":spec.required?"Für die Grundfunktion erforderlich.":"Optionaler Messwert zur Überwachung.");
-  return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.required?" *":"")+(spec.unit?" ("+escape(spec.unit)+")":"")+'</span>'+
+  return '<div class="sensor-setting"><div class="field"><span>'+escape(spec.label)+(spec.unit?" ("+escape(spec.unit)+")":"")+'</span>'+
     '<small><strong>'+escape(category)+':</strong> '+escape(help)+'</small><ha-entity-picker show-entity-id data-ev-binding="'+escape(path)+'" value="'+escape(id)+'" aria-label="'+escape(spec.label)+'"></ha-entity-picker></div>'+
     '<div class="sensor-live" data-ev-reading="'+escape(path)+'"><span class="live-entity">'+escape(id||"Keine Entität")+'</span><strong>'+escape(readingText(reading))+'</strong></div>'+mapping+'</div>';
 }
@@ -130,11 +130,11 @@ export function evSettingsMarkup(ev,schema,states) {
           check("Wallbox hat automatische Phasenwahl",p+"auto_phase",d.auto_phase)+num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100));
       const fieldsMarkup=control=>{
         const entries=Object.entries(fields).filter(([,spec])=>spec.control===control);
-        if(control)return entries.map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
-        const required=entries.filter(([,spec])=>spec.required);
-        const optional=entries.filter(([,spec])=>!spec.required);
+        if(control)return '<div class="binding-group"><h4>Steueraktionen für Laderegeln</h4>'+entries.filter(([,s])=>s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div><div class="binding-group"><h4>Weitere Aktionen · optional</h4>'+entries.filter(([,s])=>!s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div>';
+        const required=entries.filter(([,spec])=>spec.required_for);
+        const optional=entries.filter(([,spec])=>!spec.required_for);
         const render=items=>items.map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("");
-        return (required.length?'<div class="binding-group"><h4>Grundlage · erforderlich</h4>'+render(required)+'</div>':"")+
+        return (required.length?'<div class="binding-group"><h4>Steuerrelevante Messwerte</h4>'+render(required)+'</div>':"")+
           (optional.length?'<div class="binding-group"><h4>Zusatzinformationen · optional</h4>'+render(optional)+'</div>':"");
       };
       const vehicles=[["","Keine Zuordnung"],...(ev.vehicles||[]).filter(v=>v.enabled).map(v=>[v.id,v.name])];

@@ -1,10 +1,11 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b3";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b3";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b3";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b3";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b3";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b3";
+import {styles} from "./styles.mjs?v=0.9.8b4";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b4";
+import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b4";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b4";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b4";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b4";
+import {mountRules} from "./rules.mjs?v=0.9.8b4";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -473,7 +474,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b3</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b4</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -640,7 +641,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
     } else if(this._page==="charging"){
-      view.innerHTML='<div id="charging-live"></div>';this._updateCharging();
+      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points);this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
@@ -892,7 +893,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const key=JSON.stringify([spec.domains,spec.unit]);
       if(!cache.has(key))cache.set(key,matchingEntities(this._hass.states,spec,this._excludedEntities));
       const ids=this._scoped(path,cache.get(key),binding?.entity_id);if(JSON.stringify(picker.includeEntities)!==JSON.stringify(ids))picker.includeEntities=ids;
-      const live=picker.closest(".sensor-setting")?.querySelector("strong");
+      const live=picker.closest(".sensor-setting")?.querySelector(".sensor-live strong");
       if(live){const text=readingText(readEV(this._hass.states,binding,spec));if(live.textContent!==text)live.textContent=text;}
     }
   }

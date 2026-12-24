@@ -81,7 +81,7 @@ def preview_from_config(config, get_state, now=None):
         r = cache[entity]
         return r["value"] if r["quality"] == "valid" and r["updated_at"] else None
 
-    pv_values = [power(p.get("power_entity")) for p in config.get("plants", []) if p.get("power_entity")]
+    pv_values = [power(p.get("power_entity")) for p in config.get("plants", [])]
     points = [p for p in config.get("ev", {}).get("charge_points", []) if p.get("enabled", True)]
     ev_values = [power(p.get("bindings", {}).get("power", {}).get("entity_id")) for p in points]
     grid = config.get("grid", {})

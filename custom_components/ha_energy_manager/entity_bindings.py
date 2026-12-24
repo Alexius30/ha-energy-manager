@@ -37,7 +37,7 @@ POINT_FIELDS = {
     "charging": field("Aktiver Ladevorgang", ("binary_sensor", "sensor"), modes=BOOL),
     "allowed": field("Ladefreigabestatus", ("binary_sensor", "sensor", "switch"), modes=BOOL),
     "available": field("Wallbox verfügbar", ("binary_sensor", "sensor"), modes=BOOL),
-    "error": field("Fehlerstatus", ("binary_sensor", "sensor")),
+    "error": field("Fehler vorhanden", ("binary_sensor", "sensor"), modes=BOOL),
     "current_limit": field("Eingestellter Ladestrom", ("sensor", "number"), "A", minimum=0),
     "allowed_current": field("Erlaubter Ladestrom", unit="A", minimum=0),
     **{f"current_l{i}": field(f"Strom L{i}", unit="A", minimum=0) for i in range(1, 4)},
@@ -53,6 +53,19 @@ POINT_FIELDS = {
     "reset": field("Wallbox zurücksetzen", ("button",), control=True),
 }
 FIELDS = {"vehicles": VEHICLE_FIELDS, "charge_points": POINT_FIELDS}
+# Semantic role, independent of whether an incomplete configuration can be saved.
+for kind, specs in FIELDS.items():
+    for role, spec in specs.items():
+        required_for = ({"soc":"Ziel-SoC", "capacity":"Energieabschätzung"} if kind == "vehicles" else {
+            "power":"Alle Laderegeln", "connected":"Alle Laderegeln (oder Ladestatus)",
+            "status":"Verbindung / Fehler", "enable":"Alle Laderegeln", "set_current":"Alle Laderegeln",
+            "set_phase":"Phasenwahl", "active_phases":"Phasenprüfung",
+            "phase_mode":"Phasenprüfung", "allowed":"Freigabeprüfung", "current_limit":"Stromprüfung",
+            "available":"Sicherheitsprüfung", "error":"Sicherheitsprüfung"
+        }).get(role)
+        spec["required_for"] = required_for
+        spec["category"] = ("control" if spec["control"] else "measurement" if required_for else "optional")
+
 
 
 def state_options(state, domain):

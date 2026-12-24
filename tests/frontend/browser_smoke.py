@@ -12,6 +12,8 @@ from entity_bindings import FIELDS
 from device_profiles import PROFILES
 from ev_model import validate_ev_config
 from configuration_checks import configuration_checks
+from charging_rules import update_rules, validate_rule, preview_rule
+rule_records={"revision":0,"rules":[]}
 from types import SimpleNamespace
 today=datetime.date.today().isoformat()
 price={"source":"manual","import_price":.28,"feedin_price":.072,"tariff_profiles":[{"id":"night","name":"Reduzierter Stromtarif – Nacht und Wochenende","direction":"import","price_eur_kwh":.184,"weekdays":list(range(7)),"start_time":"20:00","end_time":"05:59","enabled":True}]}
@@ -39,13 +41,18 @@ const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};pan
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
-  data={"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
+  data={"/api/ha_energy_manager/charging_rules":rule_records,"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
   return super().do_GET()
  def do_POST(self):
-  global config
+  global config, rule_records
   value=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  if self.path=="/api/ha_energy_manager/configuration_checks":
+  if self.path=="/api/ha_energy_manager/charging_rules":
+   rule_records=update_rules(rule_records,value)
+   result=rule_records
+  elif self.path=="/api/ha_energy_manager/charging_preview":
+   result=preview_rule(validate_rule(value),config,fake_states.get,"Europe/Vienna")
+  elif self.path=="/api/ha_energy_manager/configuration_checks":
    result=configuration_checks(value,fake_states.get)
   else:
    value["ev"]=validate_ev_config(value["ev"],fake_states.get,previous=config["ev"])
@@ -84,6 +91,20 @@ with sync_playwright() as pw:
   print("layout",width,"OK")
  page.locator('[data-page="charging"]').click()
  page.get_by_text("Zugeordnet: Renault R4",exact=True).wait_for()
+ page.locator("[data-rule-new]").click()
+ page.locator(".rule-editor input[name=name]").fill("Test Nacht")
+ page.locator(".rule-editor select[name=charge_point_id]").select_option("point")
+ page.locator(".rule-editor input[name=price]").fill("0.2")
+ page.locator(".rule-editor button[type=submit]").click()
+ page.get_by_text("Regel dauerhaft inaktiv gespeichert.",exact=True).wait_for()
+ page.locator(".rule-preview .timeline").wait_for()
+ assert rule_records["rules"][0]["enabled"] is False
+ page.reload()
+ page.locator('#main-navigation [data-page="charging"]').click()
+ page.get_by_text("Test Nacht",exact=True).wait_for()
+ page.locator("[data-rule-arm]").click()
+ page.get_by_text("Sicherheitsstufe:",exact=False).wait_for()
+ assert rule_records["rules"][0]["enabled"] is False
  # The charging page has a second settings button; select the main navigation explicitly.
  page.locator('#main-navigation [data-page="settings"]').click()
  page.locator('.settings-nav [data-settings-page="ev"]').click()

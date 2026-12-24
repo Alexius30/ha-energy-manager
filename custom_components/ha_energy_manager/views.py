@@ -350,7 +350,7 @@ class ConfigurationChecksView(HomeAssistantView):
         except (ValueError, TypeError):
             raise web.HTTPBadRequest(text="Ungültige Konfiguration.")
         config = _validate_config(self.hass, payload, entry["stored_data"].get("app_config", {}))
-        return self.json(configuration_checks(config, self.hass.states.get))
+        return self.json(configuration_checks(config, self.hass.states.get, self.hass.services.has_service))
 
 
 class EVProtectionView(HomeAssistantView):
@@ -596,3 +596,71 @@ class EnergyExportView(HomeAssistantView):
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+
+
+class ChargingRulesView(HomeAssistantView):
+    """Read/write inactive rule drafts only. Never invokes a HA service."""
+    url = "/api/ha_energy_manager/charging_rules"
+    name = "api:ha_energy_manager:charging_rules"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def get(self, request):
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable()
+        return self.json(entry["stored_data"].get("charging_rules", {"revision":0,"rules":[]}))
+
+    async def post(self, request):
+        from .charging_rules import update_rules
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable()
+        async with entry["storage_lock"]:
+            data = entry["stored_data"]
+            try:
+                payload = await request.json()
+                records = update_rules(data.get("charging_rules", {"revision":0,"rules":[]}), payload)
+            except (ValueError, TypeError) as err:
+                raise web.HTTPBadRequest(text=str(err)) from err
+            candidate = {**data, "charging_rules": records}
+            try:
+                await entry["store"].async_save(candidate)
+            except Exception as err:
+                raise web.HTTPInternalServerError(text="Regel nicht gespeichert; bisheriger Stand bleibt erhalten.") from err
+            data["charging_rules"] = records
+        return self.json(records)
+
+
+class ChargingPreviewView(HomeAssistantView):
+    url = "/api/ha_energy_manager/charging_preview"
+    name = "api:ha_energy_manager:charging_preview"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+
+    async def post(self, request):
+        from .charging_rules import validate_rule, preview_rule
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
+        entry = _stored_entry(self.hass)
+        if entry is None:
+            raise web.HTTPServiceUnavailable()
+        try:
+            rule = validate_rule(await request.json())
+            config = json.loads(json.dumps(entry["stored_data"].get("app_config", {})))
+            # Snapshot only configured references; no HA state-machine access from worker.
+            ids = set(re.findall(r'"([a-z0-9_]+\.[a-z0-9_]+)"', json.dumps(config)))
+            states = {entity: self.hass.states.get(entity) for entity in ids}
+            services = {(domain, name) for domain, entries in self.hass.services.async_services().items() for name in entries}
+            result = await self.hass.async_add_executor_job(preview_rule, rule, config, states.get, self.hass.config.time_zone, None, lambda d,s: (d,s) in services)
+        except (ValueError, TypeError, KeyError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
+        return self.json(result)

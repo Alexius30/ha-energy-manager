@@ -1,3 +1,8 @@
+## 0.9.8b4
+
+- Central inactive charging rules with atomic revisioned storage, composable time/price/PV/SoC conditions, 48-hour preview and configuration checks.
+- Improved EV binding categories and live reading labels. Live activation remains locked pending hardware safety tests; no new HA entities or service calls.
+
 ## 0.9.8b3
 
 - Save incomplete EV configurations, separate readiness from storage, restore unsaved session drafts after refresh.

@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
 from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b3"
+PANEL_VERSION = "0.9.8b4"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -70,6 +70,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(
                 f"Datenspeicher-Feld '{key}' ist beschädigt. Die vorhandenen Daten werden nicht überschrieben."
             )
+    if "charging_rules" in stored_data:
+        from .charging_rules import validate_rule
+        records = stored_data["charging_rules"]
+        try:
+            if not isinstance(records, dict) or type(records.get("revision")) is not int or records["revision"] < 0 or not isinstance(records.get("rules"), list):
+                raise ValueError("Format")
+            ids = set()
+            for rule in records["rules"]:
+                if not isinstance(rule, dict) or not isinstance(rule.get("id"),str) or rule["id"] in ids or type(rule.get("revision")) is not int or rule["revision"] < 1 or rule.get("version") != 1 or rule.get("enabled") is not False:
+                    raise ValueError("Regelkennung oder Version")
+                validate_rule(rule)
+                ids.add(rule["id"])
+        except (ValueError,TypeError,KeyError) as err:
+            raise ConfigEntryNotReady("Gespeicherte Laderegeln ungültig; Daten bleiben unverändert.") from err
     stored_data.setdefault("schema_version", STORAGE_VERSION)
     if not isinstance(stored_data["schema_version"], int) or stored_data["schema_version"] > STORAGE_VERSION:
         raise ConfigEntryNotReady("Der Datenspeicher stammt aus einer neueren Version. Update wird zum Schutz der Daten abgebrochen.")
@@ -195,7 +209,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass)):
+        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass), ChargingRulesView(hass), ChargingPreviewView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 

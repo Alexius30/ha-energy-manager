@@ -1,13 +1,13 @@
 """Read-only readiness checks shared by settings and future charging programs."""
 try:
-    from .entity_bindings import FIELDS, field, read_binding
+    from .entity_bindings import FIELDS, field, read_binding, validate_binding
 except ImportError:
-    from entity_bindings import FIELDS, field, read_binding
+    from entity_bindings import FIELDS, field, read_binding, validate_binding
 
 RANK = {"ready": 0, "offline": 1, "missing": 2, "invalid": 3}
 
 
-def configuration_checks(config, get_state):
+def configuration_checks(config, get_state, has_service=None):
     def item(label, status, detail=""):
         return {"label": label, "status": status, "detail": detail}
 
@@ -23,11 +23,22 @@ def configuration_checks(config, get_state):
             return item(label, "invalid", "Erwartet: " + spec["unit"])
         if spec["modes"] and not mapping and not (set(spec["modes"]) == {"yes", "no"} and entity.split(".")[0] in ("switch", "binary_sensor")):
             return item(label, "missing", "Statuswerte zuordnen")
-        if spec["control"] and spec["modes"] and set(spec["modes"]) == {"yes", "no"} and mapping and set(mapping) != {"yes", "no"}:
-            return item(label, "missing", "Freigabe und Sperre zuordnen")
+        if spec["modes"] and set(spec["modes"]) == {"yes", "no"} and mapping and set(mapping) != {"yes", "no"}:
+            return item(label, "missing", "Ja- und Nein-Zustand zuordnen")
+        try:
+            validate_binding({"entity_id":entity,"mapping":mapping or {}},spec,get_state,allow_incomplete=True)
+        except (ValueError,TypeError):
+            return item(label,"invalid","Statuszuordnung oder Wertebereich ungültig")
+        if spec["control"] and has_service:
+            domain = entity.split(".")[0]
+            services = {"switch":("turn_on","turn_off"),"select":("select_option",),"number":("set_value",),"button":("press",)}.get(domain,())
+            if not services or not all(has_service(domain, service) for service in services):
+                return item(label,"invalid","HA-Aktion nicht verfügbar")
         r = read_binding({"entity_id":entity,"mapping":mapping or {}},spec,get_state)
+        if r["quality"] == "valid" and spec["max_age"] and not r["updated_at"]:
+            return item(label, "offline", "Zeitstempel fehlt")
         if r["quality"] == "valid":
-            return item(label, "ready", entity)
+            return item(label, "ready", entity+" · "+str(r["value"])+( (" "+spec["unit"]) if spec["unit"] else ""))
         if r["quality"] in ("unavailable","stale"):
             return item(label, "offline", r["quality"])
         return item(label, "invalid", "Messwert oder Status nicht plausibel")
@@ -71,6 +82,12 @@ def configuration_checks(config, get_state):
     for v in ev.get("vehicles",[]):
         capacity = item("Batteriekapazität","ready") if v.get("capacity_kwh") else ev_ref(v,"vehicles","capacity")
         groups.append(combine(v["name"],[ev_ref(v,"vehicles","soc"),capacity,technical(v,"max_power_kw","AC-Leistung"),technical(v,"phases","AC-Phasen")],"ev"))
+    # A physical actuator may not be shared by independent charge points.
+    ownership = {}
+    for p in points:
+        for role, binding in p.get("bindings", {}).items():
+            if role in ("enable","set_current","set_phase","set_power") and binding.get("entity_id"):
+                ownership.setdefault(binding["entity_id"],set()).add(p["id"])
     programs = []
     for p in ev.get("charge_points",[]):
         power = ev_ref(p,"charge_points","power")
@@ -84,8 +101,8 @@ def configuration_checks(config, get_state):
             phase = item("Phasenmodus","invalid","Phasenzuordnung und technische Eigenschaften abgleichen")
         elif not expected or not expected.issubset(mapping):
             phase = item("Phasenmodus","missing","Unterstützte Modi vollständig zuordnen")
-        groups.append(combine(p["name"],[power,enable,current,*limits],"ev"))
         if p not in points:
+            groups.append(combine(p["name"],[power,enable,current,*limits],"ev"))
             continue
         v=vehicles.get(p.get("selected_vehicle_id") or p.get("default_vehicle_id"))
         soc=ev_ref(v,"vehicles","soc") if v else item("Fahrzeug-SoC","missing","Fahrzeug zuordnen")
@@ -96,7 +113,20 @@ def configuration_checks(config, get_state):
             if status["status"]=="ready" and {"disconnected","charging"}.issubset(p.get("bindings",{}).get("status",{}).get("mapping",{})):
                 connection=status
         history=[power,connection] # power integration is a future alternative to an energy meter
-        base=[power,enable,current,*limits]
+        conflicts = [item("Steuerentität","invalid","Mehrere Ladepunkte verwenden "+entity) for entity, owners in ownership.items() if p["id"] in owners and len(owners)>1]
+        safety = []
+        for role in ("available","allowed","error","status"):
+            if not p.get("bindings",{}).get(role,{}).get("entity_id"):
+                continue
+            check = ev_ref(p,"charge_points",role)
+            r = read_binding(p["bindings"][role],FIELDS["charge_points"][role],get_state)
+            if role == "available" and r["value"] == "no" or role == "status" and r["value"] in ("error","unavailable"):
+                check = item(FIELDS["charge_points"][role]["label"],"invalid","Wallbox nicht betriebsbereit")
+            if role == "error" and r["value"] == "yes":
+                check = item("Fehlerstatus","invalid","Wallbox meldet Störung")
+            safety.append(check)
+        base=[power,connection,enable,current,*limits,*conflicts,*safety]
+        groups.append(combine(p["name"],base,"ev"))
         protection=ev.get("storage_protection",{}).get("mode","buffer")
         storage=[]
         if battery.get("power_entity") or battery.get("soc_entity") or battery.get("ha_device_ids"):
@@ -105,5 +135,5 @@ def configuration_checks(config, get_state):
                ("PV-Überschussladen",base+[grid_power,*pv_power,*storage]),
                ("Tarifoptimiertes Laden",base+[tariff]),("Laden bis Abfahrtszeit",base+[soc,cap]),
                ("Automatische Phasenumschaltung",base+[phase])]
-        programs.append({"name":p["name"],"functions":[combine(name,checks,"ev") for name,checks in rules]})
+        programs.append({"id":p["id"],"name":p["name"],"functions":[combine(name,checks,"ev") for name,checks in rules]})
     return {"groups":groups,"programs":programs,"implemented":False}

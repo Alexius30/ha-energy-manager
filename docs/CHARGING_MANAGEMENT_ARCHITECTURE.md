@@ -131,3 +131,11 @@ Tariff rules can preview exact known tariff windows. PV-surplus rules are reacti
 - Restart during an active rule, config edit after activation, tariff change/DST boundary and failed storage write.
 - Preview vs evaluator parity: the preview must use the same pure evaluation and price calculations as execution.
 - No automatic control until the go-e service calls and state feedback have been verified against the actual HA instance.
+
+## 9. Implemented foundation (0.9.8b4)
+
+- `configuration_checks.py` and field metadata are shared by settings and rule previews. HA service existence is checked read-only; command compatibility and feedback remain hardware-test requirements.
+- `charging_rules.py` owns the versioned rule contract, validation, pure AND evaluator, and tariff/PV/SoC preview. Conditions may be combined; blank conditions do not restrict the rule. Time windows use the HA time zone, including overnight.
+- `charging_rules` is separate from `app_config` in the same atomic HA Store. List revisions prevent concurrent lost writes, and every new or edited rule remains inactive. Removal of a device leaves the reference visible and blocks readiness instead of removing the rule.
+- The editor reuses the 48-hour tariff timeline. Future PV, connection and SoC are not forecast. Cost and energy are conditional nominal scenarios, not actual charges. Automatic phase selection preserves arbitrary mapped HA options and has no invented fixed phase power.
+- The preview reports per-rule requirements, not an execution permit. Priorities are persisted for the future deterministic arbitration layer; no scheduler, actuator, automatic phase switching or emergency-stop service is enabled in this release. Activation is explicitly rejected server-side, even if a client tries to bypass the UI.

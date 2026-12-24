@@ -3,7 +3,7 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b3";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b4";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {
@@ -79,7 +79,7 @@ export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights
     }).join("");
     return '<div class="timeline-row"><strong>'+escape(s.label)+'</strong><div class="interval-track">'+buttons+'</div></div>';
   }).join("");
-  const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track">'+track.segments.map(s=>'<span style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
+  const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
   return '<div class="timeline" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg></div>'+controls+extra+'<p class="timeline-detail" role="status">Zeitabschnitt antippen oder mit der Tastatur auswählen.</p><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
 }
 export function wireTimelines(root) {
