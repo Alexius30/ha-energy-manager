@@ -1,4 +1,4 @@
-"""HA controls for preview-only rule activation. No charger service calls."""
+"""HA controls delegate to the supervised controller."""
 import json
 import re
 from homeassistant.exceptions import HomeAssistantError
@@ -61,13 +61,16 @@ class RuleControl:
         self.refresh(rule)
 
     def refresh(self, rule):
-        self._attr_name=f"{rule['name'] or 'Laderegel'} · "+("Vorschau aktivieren" if self.domain=="button" else "Regelvorschau")
-        self._attr_extra_state_attributes={"regel_id":rule["id"],"live_steuerung":False}
+        self._attr_name=f"{rule['name'] or 'Laderegel'} · "+("Laderegel starten" if self.domain=="button" else "Laderegel")
+        self._attr_extra_state_attributes={"regel_id":rule["id"]}
         self._attr_available=rule.get("ha_control") in (self.domain,"both")
-        self._attr_is_on=rule.get("enabled",False)
+        self._attr_is_on=self.entry_data["controller"].owner==self.rule_id
 
     async def set_enabled(self,enabled):
-        await change_enabled(self.hass,self.entry_data,self.rule_id,enabled,self.domain)
+        try:
+            await self.entry_data["controller"].trigger(self.rule_id,enabled,self.domain)
+        except ValueError as exc:
+            raise HomeAssistantError(str(exc)) from exc
 
 async def setup_controls(hass, entry, async_add_entities, domain, cls):
     data=hass.data[DOMAIN][entry.entry_id]

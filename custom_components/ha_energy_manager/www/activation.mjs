@@ -59,8 +59,20 @@ export function monitor(root,json){
       if(edit)edit.onclick=()=>{
         const d=document.createElement("dialog");d.className="commission";
         d.innerHTML='<h3>Nur dieser Ladevorgang</h3><form method="dialog"><label class="field">Strom (A)<select name="amp">'+s.currents.map(a=>'<option '+(a===s.current?"selected":"")+'>'+a+'</option>').join("")+'</select></label><label class="field">Ziel (%)<input type="number" min="1" max="100" name="target" value="'+escape(s.target??"")+'"></label><button value="cancel" class="secondary" formnovalidate>Abbrechen</button> <button value="apply">Übernehmen</button></form>';
+        if(s.phase){
+          const field=document.createElement("label");field.className="field";field.textContent="Phasenmodus · Änderung unterbricht das Laden";
+          const select=document.createElement("select");select.name="phase";
+          for(const [key,amps] of Object.entries(s.phase_options)){
+            select.add(new Option({automatic:"Auto",single_phase:"Einphasig",three_phase:"Dreiphasig"}[key],key,false,key===s.phase));
+          }
+          select.onchange=()=>{
+            const amps=d.querySelector("[name=amp]"),old=amps.value;
+            amps.replaceChildren(...s.phase_options[select.value].map(a=>new Option(a,a,false,String(a)===old)));
+          };
+          field.append(select);d.querySelector("form").insertBefore(field,d.querySelector("button"));
+        }
         root.parentNode.append(d);d.showModal();
-        d.onclose=async()=>{try{if(d.returnValue==="apply")await json(route,{op:"adjust",id:s.owner,current:+d.querySelector("select").value,target:+d.querySelector("input").value||null});}catch(e){window.alert(e.message);}finally{d.remove();}};
+        d.onclose=async()=>{try{if(d.returnValue==="apply")await json(route,{op:"adjust",id:s.owner,phase:d.querySelector("[name=phase]")?.value||s.phase,current:+d.querySelector("[name=amp]").value,target:+d.querySelector("input").value||null});}catch(e){window.alert(e.message);}finally{d.remove();}};
       };
     }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";}
     if(root.isConnected)setTimeout(update,3000);

@@ -282,6 +282,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .charging_controller import ChargingController
     current=hass.data[DOMAIN][entry.entry_id]
     current["controller"]=ChargingController(hass,current)
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+    current["controller"].notify=lambda:async_dispatcher_send(hass,signal(entry.entry_id))
+    from homeassistant.helpers.event import async_track_state_change_event
+    from homeassistant.core import callback
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+    from .ev_state import referenced_entities
+    @callback
+    def changed(_event):
+        current["controller"].changed.set()
+    async def shutdown(_event):
+        await current["controller"].action({"op":"stop"},None)
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,shutdown))
+    sources=list(referenced_entities(app_config.get("ev",{})))
+    if sources:
+        entry.async_on_unload(async_track_state_change_event(hass,sources,changed))
     tracker.configure()
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

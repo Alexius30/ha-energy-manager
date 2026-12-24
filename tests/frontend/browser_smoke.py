@@ -52,7 +52,8 @@ class Handler(SimpleHTTPRequestHandler):
  def do_POST(self):
   global config, rule_records
   value=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  if self.path=="/api/ha_energy_manager/charging_rules":
+  if self.path=="/api/ha_energy_manager/commission": result={"owner":None,"message":""}
+  elif self.path=="/api/ha_energy_manager/charging_rules":
    if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")
    elif value.get("action")=="set_preview_enabled":
     result={**rule_records,"capabilities":all_capabilities(config,fake_states.get)} # Incomplete fixture must not be activated.
@@ -215,6 +216,9 @@ with sync_playwright() as pw:
  assert page.locator("#dashboard-title").inner_text()=="Neuer Name"
  page.locator('#main-navigation [data-page="tariffs"]').click()
  page.locator(".timeline-hit").first.wait_for(state="attached")
+ page.locator(".timeline-hit").first.hover()
+ assert page.locator(".guide").first.is_visible()
+ assert page.locator(".timeline-detail").first.is_visible()
  page.locator(".timeline-hit").first.click()
  assert "€/kWh" in page.locator(".timeline-detail").inner_text()
  print("interaction OK, errors:",errors)

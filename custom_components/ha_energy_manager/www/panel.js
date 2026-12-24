@@ -6,7 +6,7 @@ import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b9";
 import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b9";
 import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b9";
 import {requestAPI} from "./api-client.mjs?v=0.9.8b9";
-import {flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b9";
+import {sparkline,flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b9";
 import {mountRules} from "./rules.mjs?v=0.9.8b9";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
@@ -680,7 +680,10 @@ class HaEnergyManagerPanel extends HTMLElement {
     const signedGrid=grid===null?null:grid*(this._config.grid.power_sign==="export_positive"?-1:1);
     const signedBattery=battery===null?null:battery*(this._config.battery.power_sign==="charge_positive"?-1:1);
     const pos=(n,d=1)=>n===null?null:Math.max(0,n*d);
-    const flow=flowMarkup({title:"Leistungsflüsse · aktuell",unit:"W",values:{pv:val(m.pv),home:val(m.home),import:pos(signedGrid),export:pos(signedGrid,-1),charge:pos(signedBattery,-1),discharge:pos(signedBattery)}});
+    const chargers=this._config.ev.charge_points.filter(p=>p.enabled).map(p=>p.bindings?.power?.entity_id);
+    const powers=chargers.map(id=>id?val(this._sensor(id,"","W")):null);
+    const ev=chargers.length&&new Set(chargers).size===chargers.length&&powers.every(Number.isFinite)?powers.reduce((sum,v)=>sum+v,0):null;
+    const flow=flowMarkup({title:"Leistungsflüsse · aktuell",unit:"W",values:{ev,pv:val(m.pv),home:val(m.home),import:pos(signedGrid),export:pos(signedGrid,-1),charge:pos(signedBattery,-1),discharge:pos(signedBattery)}});
     const live=heading("Energie in Echtzeit","Aktuelle Messwerte und Zählerstände")+flow+'<div class="metric-grid">'+cards.join("")+'</div>';
     if(root._lastMarkup!==live){root.innerHTML=live;root._lastMarkup=live;}
     const plants=m.plantMetrics.map(p=>'<article class="plant-card"><div class="plant-title">'+this._escape(p.name)+'</div><div class="plant-values"><div><span>Leistung</span><strong>'+this._escape(p.power.missing?p.power.value:this._format(p.power.value)+" W")+'</strong></div><div><span>Energiezähler</span><strong>'+this._escape(p.energy.missing?p.energy.value:this._format(p.energy.value)+" kWh")+'</strong></div></div></article>').join("");
@@ -1017,7 +1020,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this._hass?.callWS || !this._config) return;
     const requestId = ++this._statisticsRequestId;
     const energyIds = [...this._config.plants.map((p) => p.energy_entity), this._config.grid.import_energy_entity, this._config.grid.export_energy_entity].filter(Boolean);
-    const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity].filter(Boolean);
+    const powerIds = [...this._config.plants.map((p) => p.power_entity), this._config.grid.power_entity, this._config.battery.power_entity,...this._config.ev.charge_points.filter(p=>p.enabled).map(p=>p.bindings?.power?.entity_id)].filter(Boolean);
     if (!energyIds.length && !powerIds.length) {
       this._statisticsPayload = { energy: {}, power: {}, error: "Bitte zuerst Sensoren zuordnen." };
       this._statisticsLoading = false;
@@ -1110,12 +1113,14 @@ class HaEnergyManagerPanel extends HTMLElement {
       ...(this._config.grid.export_energy_entity ? [{ entity: this._config.grid.export_energy_entity, label: "Netzeinspeisung", color:"var(--em-export)" }] : [])
     ];
     const power = [
+      ...this._config.ev.charge_points.filter(p=>p.enabled&&p.bindings?.power?.entity_id).map(p=>({entity:p.bindings.power.entity_id,label:p.name,color:"var(--em-ev,#ad9de5)"})),
       ...this._config.plants.filter((p) => p.power_entity).map((p) => ({ entity: p.power_entity, label: p.name + " · PV-Leistung", color:"var(--em-solar)" })),
       ...(this._config.grid.power_entity ? [{ entity: this._config.grid.power_entity, label: "Netzleistung", color:"var(--em-grid)" }] : []),
       ...(this._config.battery.power_entity ? [{ entity: this._config.battery.power_entity, label: "Speicherleistung", color:"var(--em-battery)" }] : [])
     ];
     const zone=this._hass.config.time_zone;
-    return historyChart("Energieverlauf",data.energy,energy,"change","kWh","bar",zone,data.energyPeriod)+
+    const cards=power.map(item=>sparkline(item.label+" · letzter Mittelwert",(data.power[item.entity]||[]).slice().sort((a,b)=>a.start-b.start).map(r=>r.mean),"W")).join("");
+    return '<div class="mini-chart-grid">'+cards+'</div>'+historyChart("Energieverlauf",data.energy,energy,"change","kWh","bar",zone,data.energyPeriod)+
       historyChart("Leistungsverlauf",data.power,power,"mean","W","line",zone,data.powerPeriod);
   }
 

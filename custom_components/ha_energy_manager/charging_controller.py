@@ -6,8 +6,8 @@ from uuid import uuid4
 
 from .charging_limits import point_capabilities, require_setpoint
 from .ev_state import point_state
-from .rule_controls import calculate, signal
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from .rule_controls import calculate
+
 from homeassistant.helpers import entity_registry as er
 
 
@@ -20,6 +20,8 @@ class ChargingController:
     def __init__(self,hass,entry):
         self.hass,self.entry=hass,entry
         self.lock=asyncio.Lock()
+        self.approved=None
+        self.notify=lambda:None
         self.ticket=None
         self.owner=None
         self.cancelled=False
@@ -27,6 +29,7 @@ class ChargingController:
         self.log=[]
         self.message=""
         self.task=None
+        self.changed=asyncio.Event()
         self.original={}
         self.overrides={}
         self.running=False
@@ -38,7 +41,10 @@ class ChargingController:
             readings=point_state(point,self.hass.states.get)["readings"]
             soc=self.hass.states.get(car["bindings"].get("soc",{}).get("entity_id",""))
             modes=point_capabilities(point,car,self.hass.states.get)["modes"]
-            extra=dict(name=self.rule["name"],power=readings["power"]["value"],
+            phase_options={k:v["currents"] for k,v in modes.items() if k and v["currents"]
+                           and "set_phase" in self.ids and (not self.rule["pv"]["enabled"] or k!="automatic")
+                           and self.point["bindings"]["set_phase"]["mapping"].get(k)=={"automatic":"Auto","three_phase":"Force_3","single_phase":"Force_1"}.get(k)}
+            extra=dict(phase=self.rule["phase"],phase_options=phase_options,name=self.rule["name"],power=readings["power"]["value"],
                        amps=[readings[f"current_l{i}"]["value"] for i in range(1,4)],
                        soc=getattr(soc,"state",None),target=self.rule["conditions"].get("soc"),
                        current=self.rule["current_a"],currents=modes.get(self.rule["phase"],{}).get("currents",[]))
@@ -63,20 +69,31 @@ class ChargingController:
         require(self.inputs(self.rid)==self.saved,"Konfiguration geändert. Prüfung wiederholen.")
         rule,_,point,car=self.saved
         require_setpoint(self.rule,{point["id"]:point_capabilities(point,car,self.hass.states.get)})
+        registry=er.async_get(self.hass)
+        require(all(getattr(registry.async_get(e),"device_id",None)==self.device for e in self.ids.values()),
+                "Gerätezuordnung geändert.")
         state=point_state(point,self.hass.states.get)
         require(state["connected"] and not state["conflict"] and not state["fault"] and state["available"],
                 "Fahrzeugverbindung, Fehlerstatus oder Ladepunkt prüfen.")
         for role in self.ids:
             r=state["readings"][role]
             require(r["quality"]=="valid",f'{self.ids[role]} · {r["quality"]} · Zuordnung und Einheit prüfen.')
+        require(state["readings"]["status"]["raw"] in ("Complete","WaitCar","Charging"),"Fahrzeugstatus nicht eindeutig.")
+        require(self.ids["allowed"].startswith("binary_sensor.") and
+                self.read("allowed")==("on" if state["readings"]["allowed"]["value"]=="yes" else "off"),
+                "Freigabe-Rückmeldung falsch zugeordnet.")
         return state
 
     def prepare(self,rid):
+        self.approved=None
         self.saved=deepcopy(self.inputs(rid))
         self.rid=rid
         self.rule,_,self.point,_=deepcopy(self.saved)
         self.cancelled=False
         self.overrides={}
+        require(self.rule["enabled"],"Zuerst die Vorschau aktivieren.")
+        require(self.point.get("installation_max_current_a") and self.point.get("installation_max_power_kw"),
+                "Installationsgrenzen in A und kW eintragen.")
         b=self.point["bindings"]
         roles=["enable","allowed","power","status","current_l1","current_l2","current_l3","set_current"]
         if self.rule["phase"]: roles.append("set_phase")
@@ -84,8 +101,12 @@ class ChargingController:
         missing=[k for k,v in self.ids.items() if not v]
         require(not missing,"In E-Auto zuordnen: "+", ".join(missing))
         require(len(set(self.ids.values()))==len(roles),"Doppelte Zuordnung am Ladepunkt.")
+        for key,suffix in {"power":"power_total","status":"car_state","allowed":"allowed_to_charge",
+                           **{f"current_l{i}":f"current_l{i}" for i in range(1,4)}}.items():
+            require(self.ids[key].endswith("_"+suffix),f"{key} · go-e Signal {suffix} prüfen.")
         registry=er.async_get(self.hass)
         devices={getattr(registry.async_get(e),"device_id",None) for e in self.ids.values()}
+        self.device=next(iter(devices))
         require(len(devices)==1 and None not in devices,"Alle Wallbox-Signale müssen vom selben HA-Gerät stammen.")
         require(self.ids["enable"].startswith("select.") and b["enable"]["mapping"].get("yes")=="On"
                 and b["enable"]["mapping"].get("no")=="Off" and self.ids["enable"].endswith("_force_state"),
@@ -96,8 +117,10 @@ class ChargingController:
             require(self.ids["set_phase"].startswith("select.") and self.ids["set_phase"].endswith("_phase_switch_mode"),
                     "Phasenmodus der Wallbox zuordnen.")
             self.phase=b["set_phase"]["mapping"][self.rule["phase"]]
-            require(self.phase in self.options("set_phase"),"Phasenoption fehlt in HA.")
+            require(self.phase in self.options("set_phase") and self.phase=={"automatic":"Auto","three_phase":"Force_3","single_phase":"Force_1"}[self.rule["phase"]],
+                    "Phasenoption nicht bestätigt. Auto, Force_1 oder Force_3 prüfen.")
         require({"On","Off"}<=set(self.options("enable")),"Force-State-Optionen prüfen.")
+        require(not self.rule["pv"]["enabled"] or self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt feste Phasenwahl.")
         require(self.rule["current_a"] is not None,"Stromvorgabe fehlt.")
         require(not self.rule["follow_up"]["enabled"],"Automatische Folgeregel noch nicht für den Hardwaretest unterstützt.")
         self.check()
@@ -125,6 +148,8 @@ class ChargingController:
             require(self.owner and not self.testing and not self.cancelled,"Freigabe gesperrt.")
             self.check()
             require(self.idle(),"Sperrzustand vor Ladebeginn verloren.")
+            require(self.read("set_current")==self.applied and
+                    (not self.rule["phase"] or self.read("set_phase")==self.phase),"Sollwerte vor Start geändert.")
         entity=self.ids[key]
         domain=entity.split(".")[0]
         service,field=("set_value","value") if domain=="number" else ("select_option","option")
@@ -167,7 +192,7 @@ class ChargingController:
         op=payload["op"]
         if op=="status":return self.state()
         if op=="cancel":
-            if getattr(self,"rid",None)==payload.get("id") and (self.testing or self.ticket or self.lock.locked()):
+            if getattr(self,"rid",None)==payload.get("id") and (self.owner or self.testing or self.ticket or self.lock.locked()):
                 self.cancelled=True
                 self.ticket=None
                 async with self.lock:
@@ -185,8 +210,18 @@ class ChargingController:
                     require(type(target) is int and 1<=target<=100,"Ungültiges Ziel.")
                     rule["conditions"]["soc"]=target
                 _,_,point,car=self.saved
-                require_setpoint(rule,{point["id"]:point_capabilities(point,car,self.hass.states.get)})
+                phase=payload.get("phase",rule["phase"])
+                require_setpoint({**rule,"phase":phase},{point["id"]:point_capabilities(point,car,self.hass.states.get)})
+                if phase!=rule["phase"]:
+                    require(phase in self.state()["phase_options"],"Phasenmodus nicht geprüft.")
+                    rule["phase"]=phase
+                    require_setpoint(rule,{point["id"]:point_capabilities(point,car,self.hass.states.get)})
+                    if self.running:
+                        await self.write("enable","Off")
+                        self.running=False
+                    self.phase=self.point["bindings"]["set_phase"]["mapping"][phase]
                 self.rule=rule
+                self.changed.set()
                 return self.state()
         if op=="stop":
             self.cancelled=True
@@ -229,7 +264,9 @@ class ChargingController:
                     self.testing=False
             require(op=="release" and self.idle(),"Erneute Prüfung erforderlich.")
             require(not self.rule["pv"]["enabled"] or self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt feste Phasenwahl.")
+            self.approved=deepcopy(self.saved)
             self.owner=rid
+            self.notify()
             self.message="Freigegeben · Bedingungen werden geprüft"
             self.task=self.hass.async_create_task(self.monitor())
             return self.state()
@@ -243,12 +280,35 @@ class ChargingController:
             raise ValueError(self.message) from exc
         self.running=False
         self.owner=None
+        self.notify()
+        self.rule=deepcopy(self.saved[0])
         self.message="Beendet · Sperre bestätigt"
         self.overrides={}
+
+    async def trigger(self,rid,enabled,domain):
+        """Re-use a tested revision only in the same HA runtime."""
+        if not enabled and self.owner==rid:
+            await self.action({"op":"stop"},None)
+            return
+        async with self.lock:
+            require(self.approved and self.approved[0]["id"]==rid and self.inputs(rid)==self.approved,
+                    "Zuerst die aktuelle Regel im Energiemanagement prüfen und freigeben.")
+            require(self.approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
+            if not enabled or self.owner==rid:return
+            require(not self.owner and self.idle(),"Ladepunkt belegt oder nicht gesperrt.")
+            self.cancelled=False
+            self.rule=deepcopy(self.approved[0])
+            if self.rule["phase"]:self.phase=self.point["bindings"]["set_phase"]["mapping"][self.rule["phase"]]
+            self.check()
+            await self.preview()
+            self.owner=rid
+            self.notify()
+            self.task=self.hass.async_create_task(self.monitor())
 
     async def monitor(self):
         task=asyncio.current_task()
         while self.task is task and self.owner:
+            self.changed.clear()
             async with self.lock:
                 if self.task is not task or not self.owner:return
                 try:
@@ -266,6 +326,7 @@ class ChargingController:
                             require(options and self.rule["phase"] in ("single_phase","three_phase"),"PV benötigt bestätigte feste Phasenwahl.")
                             current=options[0]["current_a"]
                         if self.running:
+                            require(not self.rule["phase"] or self.read("set_phase")==self.phase,"Phasenmodus extern geändert.")
                             require(self.read("enable")=="On" and self.read("set_current")==self.applied,
                                     "Externe Änderung festgestellt.")
                             if current!=self.applied:
@@ -277,6 +338,7 @@ class ChargingController:
                             require(latest["live"]["status"]=="eligible","Bedingung geändert.")
                             if self.rule["pv"]["enabled"]:
                                 require(latest["live"]["pv_options"]==live["pv_options"],"PV-Budget geändert.")
+                            self.applied=current
                             await self.write("enable","On")
                             self.running=True
                             self.applied=current
@@ -290,8 +352,13 @@ class ChargingController:
                                     and state["active_phases"] in ([expected] if expected else [1,3]),
                                     "Ladung oder Phasenströme nicht bestätigt.")
                 except Exception as exc:
+                    self.approved=None
                     try:await self.stop()
                     except Exception:return
                     self.message=f"Gestoppt · {exc or 'Keine Rückmeldung der Wallbox'}"
                     return
-            await asyncio.sleep(2)
+            try:
+                await asyncio.wait_for(self.changed.wait(),timeout=2)
+                await asyncio.sleep(.2)
+            except TimeoutError:
+                pass

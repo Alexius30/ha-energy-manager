@@ -246,6 +246,8 @@ class EnergyConfigView(HomeAssistantView):
                           "excluded_entities": [e.entity_id for e in er.async_get(self.hass).entities.values() if e.platform == DOMAIN]})
 
     async def post(self, request: web.Request) -> web.Response:
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
@@ -395,6 +397,8 @@ class EVAssignmentView(HomeAssistantView):
         self.hass = hass
 
     async def post(self, request):
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")
@@ -543,6 +547,8 @@ class EnergyInvoiceView(HomeAssistantView):
         return self.json({"invoices": entry["stored_data"].get("invoices", [])})
 
     async def post(self, request: web.Request) -> web.Response:
+        if not request["hass_user"].is_admin:
+            raise web.HTTPForbidden()
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable(text="Energiemanagement ist nicht geladen.")

@@ -22,27 +22,39 @@ export function quarterTicks(from,to,maxLabels=7){
 }
 const fmt=(v,u)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:u==="W"?0:2})+" "+u:"–";
 export function flowMarkup({title,unit,values}){
-  // Connect measured totals to a common bus, not guessed source-to-sink allocations.
-  const entries=[
-    ["pv","PV",values.pv,"mdi:solar-power","solar",76,52],
-    ["import","Netzbezug",values.import,"mdi:transmission-tower","grid",76,154],
-    ["export","Einspeisung",values.export,"mdi:transmission-tower","export",324,52],
-    ["home","Verbrauch",values.home,"mdi:home-lightning-bolt","home",324,154],
-    ["discharge","Speicherabgabe",values.discharge,"mdi:battery-arrow-up","battery",76,256],
-    ["charge","Speicherladung",values.charge,"mdi:battery-arrow-down","battery",324,256],
+  const show=v=>unit==="W"&&Math.abs(v)>=1000?fmt(v/1000,"kW"):fmt(v,unit);
+  const ev=Number.isFinite(values.ev)&&values.ev>=0&&Number.isFinite(values.home)&&values.home>=values.ev;
+  const nodes=[
+    ["PV","solar-power","solar",240,51,[show(values.pv)]],
+    ["Netz","transmission-tower","grid",73,169,["→ "+show(values.import),"← "+show(values.export)]],
+    [ev?"Haus ohne Auto":"Verbrauch","home-lightning-bolt","home",407,169,[show(ev?values.home-values.ev:values.home)]],
+    ["Speicher","battery","battery",240,288,["↓ "+show(values.charge),"↑ "+show(values.discharge)]],
   ];
-  const arrows=entries.map(([key,label,value,,tone,x,y])=>{
+  if(ev)nodes.push(["Wallbox","ev-station","ev",407,288,[show(values.ev)]]);
+  const paths=[
+    [values.pv,"solar","M240 94 V169"],
+    [values.import,"grid","M139 162 H240"],
+    [values.export,"export","M240 176 H139"],
+    [ev?values.home-values.ev:values.home,"home","M240 169 H341"],
+    [values.discharge,"battery","M233 245 V169"],
+    [values.charge,"battery","M247 169 V245"],
+    [ev?values.ev:null,"ev","M240 169 H285 Q306 169 306 190 V268 Q306 288 326 288 H341"]
+  ];
+  const edges=paths.map(([value,tone,d])=>{
     if(!Number.isFinite(value)||value<=0)return "";
-    const origin=x<200;
-    const edge=origin?142:258, bus=origin?181:219;
-    const d=origin?'M'+edge+' '+y+' C'+(edge+24)+' '+y+' '+(bus-12)+' 154 '+bus+' 154':'M'+bus+' 154 C'+(bus+12)+' 154 '+(edge-24)+' '+y+' '+edge+' '+y;
-    const tip=origin?bus:edge, ty=origin?154:y;
-    const duration=Math.max(1.2,4-Math.log10(1+value/(unit==="W"?100:1)));
-    return '<circle class="flow-pulse '+tone+'" r="3.5"><animateMotion dur="'+duration+'s" repeatCount="indefinite" path="'+d+'"/></circle><path class="flow-edge '+tone+'" d="'+d+'" fill="none" stroke-width="2.5"/><path class="flow-edge '+tone+'" d="M'+(tip-6)+' '+(ty-4)+' L'+tip+' '+ty+' L'+(tip-6)+' '+(ty+4)+'" fill="none" stroke-width="2"/>';
-
+    const duration=Math.max(1.2,3.8-Math.log10(1+value/(unit==="W"?100:1)));
+    return '<path class="flow-edge '+tone+'" d="'+d+'" stroke-width="2" fill="none"/><circle class="flow-pulse '+tone+'" r="4"><animateMotion dur="'+duration+'s" repeatCount="indefinite" path="'+d+'"/></circle>';
   }).join("");
-  const nodes=entries.map(([key,label,value,glyph,tone,x,y])=>'<g class="flow-node '+tone+'"><rect x="'+(x-66)+'" y="'+(y-33)+'" width="132" height="66" rx="14"/><text x="'+x+'" y="'+(y-8)+'" text-anchor="middle" class="flow-label">'+escape(label)+'</text><text x="'+x+'" y="'+(y+15)+'" text-anchor="middle" class="flow-value">'+escape(fmt(value,unit))+'</text></g>').join("");
-  return '<section class="panel flow-panel"><h3>'+escape(title)+'</h3><svg viewBox="0 0 400 308" role="img" aria-label="'+escape(title)+'">'+arrows+'<rect x="181" y="133" width="38" height="42" rx="10" class="flow-bus"/><text x="200" y="158" text-anchor="middle" class="flow-label">∑</text>'+nodes+'</svg><p class="hint">Gemessene bzw. berechnete Summen am gemeinsamen Energieverteiler; keine angenommene Herkunft einzelner Stromanteile.</p></section>';
+  const cards=nodes.map(([label,glyph,tone,x,y,lines])=>'<g class="flow-node '+tone+'"><rect x="'+(x-66)+'" y="'+(y-43)+'" width="132" height="86" rx="17"/><foreignObject x="'+(x-12)+'" y="'+(y-39)+'" width="24" height="24"><ha-icon icon="mdi:'+glyph+'"></ha-icon></foreignObject><text text-anchor="middle" x="'+x+'" y="'+(y-3)+'" class="flow-label">'+label+'</text>'+lines.map((v,i)=>'<text class="flow-value" text-anchor="middle" x="'+x+'" y="'+(y+(lines.length===1?22:14)+i*17)+'">'+escape(v)+'</text>').join("")+'</g>').join("");
+  return '<section class="panel flow-panel"><h3>'+escape(title)+'</h3><svg viewBox="0 0 480 340" role="img" aria-label="'+escape(title)+'">'+edges+'<circle cx="240" cy="169" r="8" class="flow-bus"/>'+cards+'</svg></section>';
+}
+export function sparkline(label,values,unit){
+  const known=values.filter(Number.isFinite);
+  if(!known.length)return "";
+  const max=Math.max(1,...known);
+  let d="";
+  values.forEach((v,i)=>{if(Number.isFinite(v))d+=(Number.isFinite(values[i-1])?" L":" M")+(i*150/Math.max(1,values.length-1))+" "+(46-42*v/max);});
+  return '<article class="mini-chart"><span>'+escape(label)+'</span><strong>'+escape(fmt(known.at(-1),unit))+'</strong><svg viewBox="0 0 150 50"><path fill="none" stroke="var(--em-grid)" stroke-width="2" d="'+d+'"/></svg></article>';
 }
 export function gaugeMarkup(label,value,tone="home"){
   const valid=Number.isFinite(value)&&value>=0&&value<=100;
