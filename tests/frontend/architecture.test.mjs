@@ -10,5 +10,5 @@ test("central charts only",()=>{
 });
 test("history uses shared timeline and retains gaps",()=>{
  const html=historyChart("Test",{a:[{start:0,change:1},{start:3600000,change:null}]},[{entity:"a",label:"PV",color:"blue"}],"change","kWh","bar","Europe/Vienna","hour");
- assert.match(html,/data-line="0"/);assert.match(html,/class="guide"/);assert.match(html,/timeline-hit/);
+ assert.match(html,/data-timeline=/);assert.match(html,/energy-chart/);assert.doesNotMatch(html,/<svg/);
 });

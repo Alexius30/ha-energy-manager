@@ -84,7 +84,7 @@ with sync_playwright() as pw:
   page.set_viewport_size({"width":width,"height":900})
   for name in ["overview","tariffs","analysis","costs","charging","settings"]:
    page.locator(f'#main-navigation [data-page="{name}"]').click()
-   if name=="tariffs": page.locator(".timeline-hit").first.wait_for(state="attached")
+   if name=="tariffs": page.locator(".energy-chart[data-engine=echarts]").first.wait_for(state="attached")
    if name in ["analysis","costs"]: page.locator("#period-select").wait_for()
    if name=="analysis": page.locator(".energy-chart").first.wait_for()
    page.wait_for_timeout(150)
@@ -215,11 +215,11 @@ with sync_playwright() as pw:
  page.get_by_text("Einstellungen gespeichert.",exact=True).wait_for()
  assert page.locator("#dashboard-title").inner_text()=="Neuer Name"
  page.locator('#main-navigation [data-page="tariffs"]').click()
- page.locator(".timeline-hit").first.wait_for(state="attached")
- page.locator(".timeline-hit").first.hover()
- assert page.locator(".guide").first.is_visible()
+ page.locator(".energy-chart[data-engine=echarts]").first.wait_for(state="attached")
+ page.locator(".energy-chart[data-engine=echarts]").first.hover()
+ page.locator(".timeline-detail").first.wait_for()
  assert page.locator(".timeline-detail").first.is_visible()
- page.locator(".timeline-hit").first.click()
+ page.locator(".energy-chart[data-engine=echarts]").first.click()
  assert "€/kWh" in page.locator(".timeline-detail").inner_text()
  print("interaction OK, errors:",errors)
  assert not errors,errors

@@ -44,134 +44,91 @@ export function tariffMetrics(data, full = true) {
 }
 
 // Equal elapsed-time x coordinates across every series/track, even on DST days.
-export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights = [],unit = "",format = String, decisions=[],kind="step"}) {
-  const from = Date.parse(start), to = Date.parse(end), duration = to-from;
-  if (!(duration > 0)) return '<p class="empty">Keine gültige Zeitachse vorhanden.</p>';
-  const all = series.flatMap(s=>s.segments).filter(s=>Number.isFinite(s.value));
-  const stacks=new Map();
-  if(kind==="bar")for(const seg of all){
-    const key=seg.start+(seg.value<0?"-":"+");
-    seg.base=stacks.get(key)||0;
-    stacks.set(key,seg.base+seg.value);
-  }
-  const axis=unit==="€/kWh"?nicePriceAxis(all.map(s=>s.value)):null;
-  const min=axis?.min??Math.min(0,...stacks.values(),...all.map(s=>s.value)), max=axis?.max??Math.max(.0001,...stacks.values(),...all.map(s=>s.value));
-  const W=800,H=224,L=70,R=22,T=14,B=42,P=W-L-R,Q=H-T-B;
-  const x = t=>L+Math.max(0,Math.min(1,(Date.parse(t)-from)/duration))*P;
-  const y = v=>T+(max-v)/(max-min||1)*Q;
-  let svg = "";
-  for(const d of decisions){
-    for(const seg of series[0]?.segments||[]){
-      const l=Math.max(x(d.start),x(seg.start)),r=Math.min(x(d.end),x(seg.end));
-      if(r<=l||!Number.isFinite(seg.value))continue;
-      const top=y(seg.value);
-      svg+='<rect class="decision-zone '+(d.status==="eligible"?"allowed":d.status==="outside"?"denied":"conditional")+'" x="'+l+'" y="'+top+'" width="'+(r-l)+'" height="'+(T+Q-top)+'"/>';
-    }
-  }
-  const ticks=axis?Array.from({length:Math.min(12,Math.floor((max-min)/axis.step+1e-6)+1)},(_,i)=>min+i*axis.step):Array.from({length:5},(_,i)=>max-(max-min)*i/4);
-  for(const v of series.length?ticks:[]){
-    const yy=y(v),label=axis?v.toLocaleString("de-AT",{minimumFractionDigits:2,maximumFractionDigits:3}):format(v);
-    svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" class="timeline-grid"/><text x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+escape(label)+'</text>';
-  }
-  for(const ms of quarterTicks(from,to,12)){
-    const stamp=new Date(ms).toISOString(),xx=x(stamp);
-    const t=new Intl.DateTimeFormat("de-AT",to-from<=48*3600000?{timeZone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}:{timeZone,day:"2-digit",month:"2-digit"}).format(ms);
-    svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+(H-B)+'" class="timeline-grid"/><text x="'+xx+'" y="'+(H-20)+'" text-anchor="middle">'+escape(t)+'</text>';
-  }
-  const descriptions=[];
-  series.forEach((s,si)=>{
-    let previous=null;
-    s.segments.forEach(seg=>{
-      const a=x(seg.start),b=x(seg.end),v=seg.value,color=seg.color||s.color;
-      if(Number.isFinite(v)){
-        if(kind==="bar"){
-          svg+='<rect data-line="'+si+'" x="'+(a+(b-a)*.09)+'" y="'+Math.min(y(seg.base),y(seg.base+v))+'" width="'+((b-a)*.82)+'" height="'+Math.abs(y(seg.base)-y(seg.base+v))+'" fill="'+color+'" opacity=".82" rx="1"/>';
-        }else if(kind==="line"){
-          const prior=previous&&Number.isFinite(previous.value)&&previous.end===seg.start;
-          svg+='<path data-line="'+si+'" d="M'+(prior?x(previous.start):a)+' '+y(prior?previous.value:v)+' L'+a+' '+y(v)+'" stroke="'+color+'" class="timeline-step"/><circle data-line="'+si+'" cx="'+a+'" cy="'+y(v)+'" r="1.7" fill="'+color+'"/>';
-        }else{
-        if(previous && Number.isFinite(previous.value) && previous.end===seg.start) svg+='<path d="M'+a+' '+y(previous.value)+' V'+y(v)+'" stroke="'+color+'" class="timeline-step"/>';
-        svg+='<path d="M'+a+' '+y(v)+' H'+b+'" stroke="'+color+'" class="timeline-step" '+(si?'stroke-dasharray="7 4"':'')+'/>';
-        }
-      } else {
-        svg+='<rect x="'+a+'" y="'+T+'" width="'+Math.max(0,b-a)+'" height="'+Q+'" class="timeline-unknown"/>';
-      }
-      previous=seg;
-    });
-  });
-  const boundaries=[...new Set([from,to,...series.flatMap(s=>s.segments.flatMap(seg=>[Date.parse(seg.start),Date.parse(seg.end)])),...decisions.flatMap(d=>[Date.parse(d.start),Date.parse(d.end)])])].filter(t=>t>=from&&t<=to).sort((a,b)=>a-b);
-  for(let i=0;i<boundaries.length-1;i++){
-    const a=boundaries[i],b=boundaries[i+1],m=(a+b)/2;
-    const items=series.map(s=>{
-      const v=s.segments.find(seg=>Date.parse(seg.start)<=m&&m<Date.parse(seg.end));
-      return v?s.label+(v.label?" · "+v.label:"")+" · "+(Number.isFinite(v.value)?format(v.value)+" "+unit:"Preis unbekannt"):null;
-    }).filter(Boolean);
-    const d=decisions.find(v=>Date.parse(v.start)<=m&&m<Date.parse(v.end));
-    if(d)items.push(d.reason||d.status);
-    if(!items.length)continue;
-    const title=dateTime(new Date(a).toISOString(),timeZone)+" – "+dateTime(new Date(b).toISOString(),timeZone)+" · "+items.join(" | ");
-    const n=descriptions.push(title)-1;
-    svg+='<rect class="timeline-hit" x="'+x(new Date(a).toISOString())+'" y="'+T+'" width="'+(x(new Date(b).toISOString())-x(new Date(a).toISOString()))+'" height="'+Q+'" fill="transparent" tabindex="0" data-timeline-description="'+n+'" aria-label="'+escape(title)+'"/>';
-  }
-  const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span class="decision-'+escape(s.status||'eligible')+'" style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
-  const zoom='<div class="chart-tools"><button type="button" class="secondary small" data-zoom="out" aria-label="Verkleinern">−</button><button type="button" class="secondary small" data-zoom="reset">100 %</button><button type="button" class="secondary small" data-zoom="in" aria-label="Vergrößern">+</button></div>';
-  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div>'+zoom+'<div class="chart-scroll"><div class="chart-window"><div class="timeline-chart"><svg class="energy-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg><i class="guide" hidden></i><div class="timeline-detail" hidden role="status"></div></div>'+extra+'</div></div><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
+export function timelineMarkup({start,end,timeZone,series,tracks=[],unit="",decisions=[],kind="step"}){
+  if(!(Date.parse(end)>Date.parse(start)))return '<p>Ungültiger Zeitraum</p>';
+  const model=escape(JSON.stringify({start,end,timeZone,series,unit,decisions,kind}));
+  const missing=series.some(s=>s.segments.some(v=>!Number.isFinite(v.value)));
+  const pct=t=>Math.max(0,Math.min(100,(Date.parse(t)-Date.parse(start))/(Date.parse(end)-Date.parse(start))*100));
+  const rows=tracks.map(t=>'<div class="timeline-row"><strong>'+escape(t.label)+'</strong><div class="extra-track">'+t.segments.map(v=>'<span class="decision-'+escape(v.status||'eligible')+'" style="left:'+pct(v.start)+'%;width:'+(pct(v.end)-pct(v.start))+'%" title="'+escape(v.label)+'"></span>').join("")+'</div></div>').join("");
+  return '<div class="timeline" data-timeline="'+model+'"><div class="timeline-legend">'+(missing?'<span class="timeline-unknown">Preis unbekannt</span>':'')+(decisions.length?'<span style="color:var(--em-battery)">● Laden</span><span style="color:var(--error-color)">● Kein Laden</span><span>◐ Bedingt</span>':'')+'</div><div class="energy-chart" tabindex="0" style="height:'+(series.length?305:88)+'px"></div>'+rows+'</div>';
 }
-export function wireTimelines(root) {
-  root.querySelectorAll("[data-timeline]").forEach(timeline=>{
-    const details=timeline.querySelector(".timeline-detail");
-    const texts=timeline.querySelectorAll("[data-timeline-text]");
-    if(timeline.dataset.wired)return;
-    timeline.dataset.wired="1";
-    const area=timeline.querySelector(".timeline-chart"),guide=area.querySelector(".guide");
-    const hide=()=>{details.hidden=guide.hidden=true;};
-    const scroll=timeline.querySelector(".chart-scroll"),content=timeline.querySelector(".chart-window");
-    let scale=1;
-    for(const control of timeline.querySelectorAll("[data-zoom]")){
-      control.onclick=()=>{
-        hide();
-        const center=(scroll.scrollLeft+scroll.clientWidth/2)/scale;
-        scale=control.dataset.zoom==="reset"?1:Math.max(1,Math.min(4,scale*(control.dataset.zoom==="in"?2:.5)));
-        content.style.width=scale*100+"%";
-        scroll.scrollLeft=center*scale-scroll.clientWidth/2;
-        timeline.querySelector("[data-zoom=reset]").textContent=scale*100+" %";
+
+let library;
+const mounted=new Map();
+function cleanup(){
+  for(const [el,item] of mounted)if(!el.isConnected){
+    item.observer.disconnect();item.chart.dispose();mounted.delete(el);
+  }
+}
+export function wireTimelines(root){
+  cleanup();
+  for(const node of root.querySelectorAll("[data-timeline]")){
+    if(node.dataset.wired)continue;
+    node.dataset.wired="1";
+    library??=import("./vendor/echarts.min.js").then(()=>globalThis.echarts);
+    library.then(ec=>{
+      if(!node.isConnected)return;
+      const model=JSON.parse(node.dataset.timeline);
+      const el=node.querySelector(".energy-chart");
+      const chart=ec.init(el,null,{renderer:"canvas"});
+      const observer=new ResizeObserver(()=>{cleanup();if(el.isConnected)chart.resize();});
+      mounted.set(el,{observer,chart});observer.observe(el);
+      chart.setOption(chartOptions(model,node));
+      el.dataset.engine="echarts";
+      let cursor=0;
+      el.onkeydown=e=>{
+        if(e.key==="Escape")chart.dispatchAction({type:"hideTip"});
+        if(!["ArrowLeft","ArrowRight"].includes(e.key))return;
+        e.preventDefault();
+        cursor=Math.max(0,Math.min(chart.getWidth()-75,cursor+(e.key==="ArrowLeft"?-12:12)));
+        chart.dispatchAction({type:"showTip",x:60+cursor,y:110});
       };
+    }).catch(e=>{node.querySelector(".energy-chart").textContent="Diagramm nicht verfügbar · "+e.message;});
+  }
+}
+
+export function chartOptions({start,end,timeZone,series,unit,decisions,kind},node){
+  const from=Date.parse(start),to=Date.parse(end),step=kind==="step";
+  const css=getComputedStyle(node),color=c=>c?.startsWith("var(")?css.getPropertyValue(c.slice(4,-1)).trim()||"#64a8df":c;
+  const muted=color("var(--em-muted)"),grid=color("var(--em-border)");
+  const time=new Intl.DateTimeFormat("de-AT",{timeZone,...(to-from<=172800000?{hour:"2-digit",minute:"2-digit",hourCycle:"h23"}:{day:"2-digit",month:"2-digit"})});
+  const axis=unit==="€/kWh"?nicePriceAxis(series.flatMap(s=>s.segments.map(v=>v.value))):null;
+  const number=v=>v.toLocaleString("de-AT",{maximumFractionDigits:axis?4:2});
+  const lines=series.map((s,i)=>{
+    const data=[];
+    for(const seg of s.segments){
+      const x=Date.parse(seg.start),v=Number.isFinite(seg.value)?seg.value:null;
+      if(step){data.push([x,v],[Date.parse(seg.end)-1,v]);continue;}
+      if(kind==="line"&&data.length&&data.at(-1)[2]<x)data.push([x-1,null,x]);
+      data.push([kind==="bar"?(x+Date.parse(seg.end))/2:x,v,Date.parse(seg.end)]);
     }
-    area.addEventListener("pointerleave",hide);
-    area.addEventListener("keydown",e=>{if(e.key==="Escape")hide();});
-    for(const button of timeline.querySelectorAll("[data-timeline-description]")){
-      const show=e=>{
-        const rect=area.getBoundingClientRect(),hit=button.getBoundingClientRect();
-        const pos=(e.clientX||hit.left+hit.width/2)-rect.left;
-        guide.style.left=pos+"px";
-        if(details.dataset.index!==button.dataset.timelineDescription){
-          details.dataset.index=button.dataset.timelineDescription;
-          const [time,...rows]=texts[Number(details.dataset.index)].textContent.split(" · ");
-          details.replaceChildren();
-          const title=document.createElement("strong");title.textContent=time;details.append(title);
-          for(const [i,row] of rows.join(" · ").split(" | ").entries()){
-            const line=document.createElement("div"),dot=document.createElement("i");
-            dot.style.background=timeline.querySelectorAll(".timeline-legend i")[i]?.style.background||"currentColor";
-            line.append(dot,document.createTextNode(row));details.append(line);
-          }
-        }
-        guide.hidden=details.hidden=false;
-        const w=details.offsetWidth;
-        const left=scroll.scrollLeft,right=left+scroll.clientWidth;
-        details.style.maxWidth=Math.max(100,scroll.clientWidth-8)+"px";
-        details.style.left=Math.max(left,Math.min(right-w,pos+w+16>right?pos-w-10:pos+10))+"px";
-      };
-      for(const event of ["pointerenter","pointermove","focus","click"]) button.addEventListener(event,show);
-      button.addEventListener("blur",hide);
+    const areas=[];
+    if(!i&&axis)for(const d of decisions)for(const seg of s.segments){
+      const a=Math.max(Date.parse(seg.start),Date.parse(d.start)),b=Math.min(Date.parse(seg.end),Date.parse(d.end));
+      if(a<b&&Number.isFinite(seg.value))areas.push([{xAxis:a,yAxis:axis.min,itemStyle:{color:d.status==="eligible"?"#30ad7970":d.status==="outside"?"#d651573b":"#dba43840"}},{xAxis:b,yAxis:seg.value}]);
     }
-    timeline.querySelectorAll(".timeline-legend span").forEach((el,i)=>{
-      const marks=timeline.querySelectorAll('[data-line="'+i+'"]');
-      if(!marks.length)return;
-      el.tabIndex=0;el.role="button";el.style.cursor="pointer";
-      el.onclick=()=>{const off=el.classList.toggle("muted");for(const m of marks)m.style.visibility=off?"hidden":"";};
-      el.onkeydown=e=>{if(e.key==="Enter")el.click();};
-    });
+    return {name:s.label,type:kind==="bar"?"bar":"line",stack:kind==="bar"?"energy":undefined,showSymbol:false,step:step?"end":false,data,color:color(s.color),lineStyle:{width:2.5},markArea:{silent:true,data:areas},encode:{x:0,y:1}};
   });
+  const locate=(segments,t)=>segments.find(v=>Date.parse(v.start)<=t&&t<Date.parse(v.end));
+  return {animation:false,grid:{left:"8.75%",right:"2.75%",top:series.length?54:8,bottom:series.length?64:34},
+    legend:{type:"scroll",textStyle:{color:muted},pageTextStyle:{color:muted}},
+    xAxis:{type:"time",min:from,max:to,splitNumber:node.clientWidth<520?5:12,minInterval:900000,axisLabel:{color:muted,hideOverlap:true,formatter:t=>time.format(t)},splitLine:{show:true,lineStyle:{color:grid,type:"dashed"}}},
+    yAxis:{type:"value",show:!!series.length,name:unit,nameTextStyle:{color:muted,align:"left"},axisLabel:{color:muted,formatter:number},splitLine:{lineStyle:{color:grid}},...(axis?{min:axis.min,max:axis.max,interval:axis.step}:{})},
+    dataZoom:series.length?[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl"},{type:"slider",filterMode:"none",height:17,bottom:8,showDetail:false}]:[],
+    tooltip:{trigger:"axis",confine:true,transitionDuration:0,backgroundColor:"#242930",borderColor:"#505961",textStyle:{color:"#f1f5f9",fontSize:12},className:"timeline-detail",axisPointer:{type:"line",snap:!step,lineStyle:{type:"dashed",color:"#80c9f3"}},
+      formatter:params=>{
+        const t=+params[0]?.axisValue;
+        if(!Number.isFinite(t))return "";
+        const rows=params.map(p=>{
+          const v=locate(series[p.seriesIndex].segments,t);
+          return [v,p];
+        });
+        const d=locate(decisions,t);
+        const intervals=[...rows.map(r=>r[0]),d].filter(Boolean);
+        if(!intervals.length)return "";
+        const left=Math.max(...intervals.map(v=>Date.parse(v.start))),right=Math.min(...intervals.map(v=>Date.parse(v.end)));
+        return "<strong>"+escape(dateTime(new Date(left).toISOString(),timeZone)+" – "+dateTime(new Date(right).toISOString(),timeZone))+"</strong>"+rows.map(([v,p])=>"<br>"+p.marker+escape([p.seriesName,v?.label,Number.isFinite(v?.value)?number(v.value)+" "+unit:"Unbekannt"].filter(Boolean).join(" · "))).join("")+(d?"<br>"+escape(d.reason):"");
+      }},series:lines};
 }
 export function tariffForecastMarkup(data) {
   const series=adaptTariffs(data.lanes);
