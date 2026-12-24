@@ -72,7 +72,7 @@ with sync_playwright() as pw:
    page.wait_for_timeout(150)
    if name=="settings":
     for sub in ["general","sensors","pv","price","ev","checks","design","data"]:
-     page.locator(f'[data-settings-page="{sub}"]').click()
+     page.locator(f'.settings-nav [data-settings-page="{sub}"]').click()
      if sub=="price": page.locator(".tariff-summary").first.click()
      if sub=="ev": page.locator(".plant-edit details").first.wait_for()
      assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),(width,name,sub)
@@ -86,7 +86,7 @@ with sync_playwright() as pw:
  page.get_by_text("Zugeordnet: Renault R4",exact=True).wait_for()
  # The charging page has a second settings button; select the main navigation explicitly.
  page.locator('#main-navigation [data-page="settings"]').click()
- page.locator('[data-settings-page="ev"]').click()
+ page.locator('.settings-nav [data-settings-page="ev"]').click()
  page.locator('[data-device-select="charge_points:ev.charge_points.0"]').click()
  page.locator("[data-discovery-device]").select_option("wallbox")
  page.locator("[data-discovery-role=energy_total]").wait_for()
@@ -109,21 +109,21 @@ with sync_playwright() as pw:
  page.get_by_text("Einstellungen gespeichert.",exact=True).wait_for()
  page.reload()
  page.locator('#main-navigation [data-page="settings"]').click()
- page.locator('[data-settings-page="ev"]').click()
+ page.locator('.settings-nav [data-settings-page="ev"]').click()
  assert page.evaluate("panel._draft.ev.vehicles[1].name")=="R4 Test"
  assert page.evaluate("panel._draft.ev.vehicles[1].max_power_kw") is None
- page.locator('[data-settings-page="checks"]').click()
+ page.locator('.settings-nav [data-settings-page="checks"]').click()
  page.get_by_text("Voraussetzungen für spätere Ladeprogramme").wait_for()
- page.locator('[data-settings-page="ev"]').click()
+ page.locator('.settings-nav [data-settings-page="ev"]').click()
  page.on("dialog",lambda dialog:dialog.accept())
  page.locator('[data-ev-remove="vehicles:1"]').click()
  assert page.locator(".plant-edit").count()==2
  # draft survives hass updates and settings nav
- page.locator('[data-settings-page="general"]').click()
+ page.locator('.settings-nav [data-settings-page="general"]').click()
  page.locator('[data-field="display_name"]').fill("Neuer Name")
  page.evaluate("panel.hass={...panel._hass,states:{...panel._hass.states}}")
  assert page.locator('[data-field="display_name"]').input_value()=="Neuer Name"
- page.locator('[data-settings-page="pv"]').click()
+ page.locator('.settings-nav [data-settings-page="pv"]').click()
  page.locator("#add-plant").click()
  assert page.locator(".plant-edit").count()==2
  page.locator('[data-device-select="pv:plants.1"]').click()
@@ -132,7 +132,7 @@ with sync_playwright() as pw:
  page.locator("[data-discovery-apply]").click()
  assert page.evaluate("panel._draft.plants[1].power_entity")=="sensor.pv_extra"
  assert page.evaluate("panel.shadowRoot.querySelector('[data-field=\"plants.1.power_entity\"]').includeEntities") == ["sensor.pv_extra"]
- page.locator('[data-settings-page="general"]').click()
+ page.locator('.settings-nav [data-settings-page="general"]').click()
  assert page.locator('[data-field="display_name"]').input_value()=="Neuer Name"
  page.locator("#save-config").click()
  page.get_by_text("Einstellungen gespeichert.",exact=True).wait_for()
