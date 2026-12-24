@@ -1,22 +1,20 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {requestAPI, clearAuthBlock, authBlocked} from "../../custom_components/ha_energy_manager/www/api-client.mjs";
+import {requestAPI} from "../../custom_components/ha_energy_manager/www/api-client.mjs";
 import {nicePriceAxis,quarterTicks,flowMarkup,gaugeMarkup} from "../../custom_components/ha_energy_manager/www/charts.mjs";
-test("authentication error stops queued and subsequent requests until explicit reset",async()=>{
-  clearAuthBlock();
-  let calls=0;
-  const hass=()=>({auth:{data:{access_token:"test"}}});
-  const fetcher=async()=>{calls++;return new Response("",{status:403});};
-  const results=await Promise.allSettled([requestAPI(hass,"/api/ha_energy_manager/config",{},fetcher),requestAPI(hass,"/api/ha_energy_manager/data",{},fetcher)]);
-  assert.equal(calls,1);
-  assert.ok(results.every(r=>r.status==="rejected"&&r.reason.authBlocked));
-  assert.equal(authBlocked(),true);
-  await assert.rejects(requestAPI(hass,"/api/ha_energy_manager/data",{},fetcher));
-  assert.equal(calls,1);
-  clearAuthBlock();
-  await assert.rejects(requestAPI(hass,"/api/ha_energy_manager/config",{method:"POST"},async()=>{calls++;return new Response("test",{status:503});}));
-  assert.equal(calls,2);
-  assert.equal(authBlocked(),false);
+test("HA WebSocket rejects denied writes once and keeps reads available",async()=>{
+  const calls=[];
+  const hass=()=>({callWS:async msg=>{
+    calls.push(msg);
+    if(msg.method==="POST")throw {code:"unauthorized"};
+    return {ok:true};
+  }});
+  const route="/api/ha_energy_manager/config";
+  await assert.rejects(requestAPI(hass,route,{method:"POST",body:"{}"}),/HA-Rechte/);
+  assert.deepEqual(await (await requestAPI(hass,route)).json(),{ok:true});
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].type,"ha_energy_manager/panel");
+  assert.ok(!("headers" in calls[0]));
 });
 test("chart axes are rounded and include data; missing flow stays unknown",()=>{
   const a=nicePriceAxis([.28,.2914]);

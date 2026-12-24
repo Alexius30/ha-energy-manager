@@ -1,3 +1,9 @@
+## 0.9.8b9
+
+- Panel communication via HA WebSocket, shared interactive tariff and history charts.
+- Supervised go-e commissioning with separate test and release, session-only overrides.
+- Experimental. No automatic reactivation after restart. Check charger locally if communication fails.
+
 ## 0.9.8b8
 
 - Central API authentication stop and explicit reconnect, reduced requests. EV state reads use the existing HA WebSocket connection instead of the former REST endpoint implicated in IP bans.

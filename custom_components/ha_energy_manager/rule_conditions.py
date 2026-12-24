@@ -30,6 +30,7 @@ def modules(raw, conditions, number):
     if protection not in ("inherit","exclude"):
         raise ValueError("Unbekannter Speicherschutz.")
     pv = {"enabled":enabled(p,"pv" in conditions),
+          "dynamic_phase":enabled({"enabled":p.get("dynamic_phase",False)}),
           "start_w":optional(p,"start_w",0,100000) if "start_w" in p else conditions.get("pv"),
           "stop_w":optional(p,"stop_w",0,100000) if "stop_w" in p else conditions.get("pv"),
           "start_min":optional(p,"start_min",0,180) if "start_min" in p else 0,
@@ -117,6 +118,8 @@ def nominal_pv_options(point, vehicle, rule, budget_w, bounds, measured_phases=N
     if vehicle and vehicle.get("phases"):
         supported&={int(s) for s in str(vehicle["phases"]).split(",") if s in ("1","3")}
     phases={fixed} & supported if fixed else ({measured_phases} & supported if measured_phases not in (None,0) else supported)
+    if rule.get("pv",{}).get("enabled") and rule.get("phase")=="automatic":
+        phases=supported if rule["pv"].get("dynamic_phase") else {max(supported,default=0)} & supported
     minimum=max(bounds["min"],(vehicle or {}).get("min_current_a") or 0)
     maximum=min(bounds["max"],point.get("installation_max_current_a") or bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
     result=[]

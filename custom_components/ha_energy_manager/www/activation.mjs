@@ -1,0 +1,87 @@
+import {escape, icon} from "./ui.mjs?v=0.9.8b9";
+const route="/api/ha_energy_manager/commission";
+const step=(name,value,glyph="check-circle-outline")=>'<li>'+icon("mdi:"+glyph)+'<div><strong>'+escape(name)+'</strong><small>'+escape(value)+'</small></div></li>';
+export async function wizard(root,json,rule,done){
+  const dialog=document.createElement("dialog");
+  dialog.className="commission";
+  root.append(dialog);
+  let token,stage="check",pending=false,aborted=false;
+  dialog.innerHTML='<h2>'+escape(rule.name)+'</h2><p class="hint">Überwachter Test · '+escape(rule.current_a)+' A · Ziel '+escape(rule.conditions.soc??"–")+' %</p><div data-report></div><div class="actions"><button type="button" class="secondary" data-abort>Abbrechen</button><button type="button" data-next hidden></button></div>';
+  const report=dialog.querySelector("[data-report]"),next=dialog.querySelector("[data-next]");
+  const close=async()=>{
+    aborted=true;
+    if(pending||token){
+      try{await json(route,{op:"cancel",id:rule.id,token});}
+      catch(e){report.textContent=e.message;return;}
+    }
+    dialog.close();dialog.remove();done();
+  };
+  dialog.oncancel=e=>{e.preventDefault();close();};
+  dialog.querySelector("[data-abort]").onclick=close;
+  next.onclick=async()=>{
+    if(pending)return;
+    const exclusive=!!report.querySelector("input:checked");
+    if(stage==="test"&&!exclusive)return;
+    pending=true;next.hidden=true;
+    report.textContent=stage==="test"?"Sperre und Stellgrößen werden geprüft …":"Regel und aktuelle Messwerte werden geprüft …";
+    try{
+      const data=await json(route,{op:stage,id:rule.id,token,exclusive,confirm:stage!=="check"});
+      if(aborted)return;
+      token=data.token;
+      if(stage==="release"){dialog.close();dialog.remove();done();return;}
+      if(stage==="check"){
+        stage="test";
+        report.innerHTML='<ol>'+data.checks.map(c=>step(c.label,c.detail)).join("")+step("Aktuelle Bedingung",data.live.reason,"clock-outline")+'</ol><label><input type="checkbox"> EVCC und andere Steuerungen sind deaktiviert. Ich überwache den Test. Die Wallbox bleibt danach gesperrt.</label>';
+        next.textContent="Jetzt produktiven Test starten";next.disabled=true;
+        report.querySelector("input").onchange=e=>next.disabled=!e.target.checked;
+      }else{
+        stage="release";
+        report.innerHTML='<h3>Hardwaretest bestanden · Laden gesperrt</h3><ol>'+data.log.map(v=>step("Rückmeldung",v)).join("")+'</ol><h3>Vorgesehener Ablauf</h3><ol>'+step("Auslöser",rule.name,"gesture-tap")+step("Bedingungen","Verbindung, Tarif, Zeit, PV und Ladeziel gemäß Regel","shield-check")+step("Ladesperre","Off · 0 W · L1–L3 stromlos","lock")+step("Sollwerte",rule.current_a+" A · "+(rule.pv?.enabled&&rule.pv.dynamic_phase?"PV-gesteuert · 1 oder 3 Phasen":({automatic:"Wallbox-Automatik",single_phase:"Einphasig",three_phase:"Dreiphasig"}[rule.phase]||"Phasenmodus unverändert")),"flash")+step("Freigabe","On bei erfüllten Bedingungen · Start kann sofort erfolgen","play-circle")+step("Überwachung","Strom, Leistung, Phasen und Ladeziel","pulse")+(rule.follow_up?.enabled?step("Folgeregel",rule.follow_up.time+" · unter "+rule.follow_up.minimum_soc+" % erst sperren, dann Folgeregel prüfen","arrow-right"): "")+'</ol><p>Nur unter Aufsicht. Bei HA- oder Netzausfall kann die Wallbox weiterladen.</p>';
+        next.textContent="Laderegel erstmalig freigeben";
+      }
+      next.hidden=false;
+    }catch(e){report.textContent=e.message+" · Wallbox und Zuordnung prüfen. Keine Freigabe bestätigt.";}
+    finally{pending=false;}
+  };
+  dialog.showModal();next.onclick();
+}
+export function monitor(root,json){
+  let last="";
+  async function update(){
+    if(!root.isConnected)return;
+    try{
+      const s=await json(route,{op:"status"});
+      for(const badge of root.parentNode?.querySelectorAll("[data-approval]")||[]){
+        const id=badge.dataset.approval;
+        badge.dataset.initial??=badge.textContent;
+        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?"Geprüft und freigegeben":badge.dataset.initial;
+        if(badge.textContent!==text)badge.textContent=text;
+      }
+      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(s.running?"Freigabe erteilt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
+      if(last!==html){root.innerHTML=html;last=html;}
+      const stop=root.querySelector("[data-stop]");
+      if(stop)stop.onclick=async()=>{try{await json(route,{op:"stop"});}catch(e){window.alert(e.message);}};
+      const edit=root.querySelector("[data-adjust]");
+      if(edit)edit.onclick=()=>{
+        const d=document.createElement("dialog");d.className="commission";
+        d.innerHTML='<h3>Nur dieser Ladevorgang</h3><form method="dialog"><label class="field">Strom (A)<select name="amp">'+s.currents.map(a=>'<option '+(a===s.current?"selected":"")+'>'+a+'</option>').join("")+'</select></label><label class="field">Ziel (%)<input type="number" min="1" max="100" name="target" value="'+escape(s.target??"")+'"></label><button value="cancel" class="secondary" formnovalidate>Abbrechen</button> <button value="apply">Übernehmen</button></form>';
+        if(s.phase){
+          const field=document.createElement("label");field.className="field";field.textContent="Phasenmodus · Änderung unterbricht das Laden";
+          const select=document.createElement("select");select.name="phase";
+          for(const [key,amps] of Object.entries(s.phase_options)){
+            select.add(new Option({automatic:"Auto",single_phase:"Einphasig",three_phase:"Dreiphasig"}[key],key,false,key===s.phase));
+          }
+          select.onchange=()=>{
+            const amps=d.querySelector("[name=amp]"),old=amps.value;
+            amps.replaceChildren(...s.phase_options[select.value].map(a=>new Option(a,a,false,String(a)===old)));
+          };
+          field.append(select);d.querySelector("form").insertBefore(field,d.querySelector("button"));
+        }
+        root.parentNode.append(d);d.showModal();
+        d.onclose=async()=>{try{if(d.returnValue==="apply")await json(route,{op:"adjust",id:s.owner,phase:d.querySelector("[name=phase]")?.value||s.phase,current:+d.querySelector("[name=amp]").value,target:+d.querySelector("input").value||null});}catch(e){window.alert(e.message);}finally{d.remove();}};
+      };
+    }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";}
+    if(root.isConnected)setTimeout(update,3000);
+  }
+  update();
+}

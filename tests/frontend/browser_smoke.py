@@ -41,7 +41,7 @@ states["sensor.wallbox_energy"]={state:"7",attributes:{unit_of_measurement:"kWh"
 states["number.current"]={state:"6",attributes:{min:6,max:16,step:1,unit_of_measurement:"A"}};
 states["select.phase"]={state:"Auto",attributes:{options:["Auto","Force_1","Force_3"]}};
 const EV_SNAPSHOT=__EV_SNAPSHOT__;
-const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="ha_energy_manager/ev_state"?EV_SNAPSHOT:data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
+const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="ha_energy_manager/panel"?fetch(data.route,{method:data.method,body:JSON.stringify(data.payload)}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()}):data.type==="ha_energy_manager/ev_state"?EV_SNAPSHOT:data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
 </script>""".replace("__EV_SNAPSHOT__",json.dumps(ev_snapshot(config["ev"],fake_states.get)))
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
@@ -52,7 +52,8 @@ class Handler(SimpleHTTPRequestHandler):
  def do_POST(self):
   global config, rule_records
   value=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  if self.path=="/api/ha_energy_manager/charging_rules":
+  if self.path=="/api/ha_energy_manager/commission": result={"owner":None,"message":""}
+  elif self.path=="/api/ha_energy_manager/charging_rules":
    if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")
    elif value.get("action")=="set_preview_enabled":
     result={**rule_records,"capabilities":all_capabilities(config,fake_states.get)} # Incomplete fixture must not be activated.
@@ -83,7 +84,7 @@ with sync_playwright() as pw:
   page.set_viewport_size({"width":width,"height":900})
   for name in ["overview","tariffs","analysis","costs","charging","settings"]:
    page.locator(f'#main-navigation [data-page="{name}"]').click()
-   if name=="tariffs": page.locator(".timeline-hit").first.wait_for(state="attached")
+   if name=="tariffs": page.locator(".energy-chart[data-engine=echarts]").first.wait_for(state="attached")
    if name in ["analysis","costs"]: page.locator("#period-select").wait_for()
    if name=="analysis": page.locator(".energy-chart").first.wait_for()
    page.wait_for_timeout(150)
@@ -214,8 +215,11 @@ with sync_playwright() as pw:
  page.get_by_text("Einstellungen gespeichert.",exact=True).wait_for()
  assert page.locator("#dashboard-title").inner_text()=="Neuer Name"
  page.locator('#main-navigation [data-page="tariffs"]').click()
- page.locator(".timeline-hit").first.wait_for(state="attached")
- page.locator(".timeline-hit").first.click()
+ page.locator(".energy-chart[data-engine=echarts]").first.wait_for(state="attached")
+ page.locator(".energy-chart[data-engine=echarts]").first.hover()
+ page.locator(".timeline-detail").first.wait_for()
+ assert page.locator(".timeline-detail").first.is_visible()
+ page.locator(".energy-chart[data-engine=echarts]").first.click()
  assert "€/kWh" in page.locator(".timeline-detail").inner_text()
  print("interaction OK, errors:",errors)
  assert not errors,errors

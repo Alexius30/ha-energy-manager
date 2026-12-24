@@ -1,4 +1,4 @@
-import {escape} from "./ui.mjs?v=0.9.8b8";
+import {escape} from "./ui.mjs?v=0.9.8b9";
 export const selectedDevices = d => Array.isArray(d?.ha_device_ids)?d.ha_device_ids:d?.ha_device_id?[d.ha_device_id]:[];
 export const deviceButton = (profile,path,d) => '<button class="secondary" type="button" data-device-select="'+escape(profile+":"+path)+'">'+(selectedDevices(d).length?"Geräte & Zuordnungen prüfen":"HA-Gerät auswählen und Entitäten erkennen")+'</button>';
 export function scopeEntities(ids, target, entries, current, all=false){

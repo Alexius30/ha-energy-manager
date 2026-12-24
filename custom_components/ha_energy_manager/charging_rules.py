@@ -102,7 +102,7 @@ def evaluate(rule, local_time, *, price=None, pv=None, soc=None, tariff_id=None,
         elif soc>=target: return "outside","Ladeziel erreicht"
     return ("conditional",", ".join(missing)+" · Prüfung erforderlich") if missing else ("eligible","Bedingungen erfüllt")
 
-def preview_rule(rule, config, get_state, zone, now=None, has_service=None, records=None, shared_forecast=None, runtime=None):
+def preview_rule(rule, config, get_state, zone, now=None, has_service=None, records=None, shared_forecast=None, runtime=None, live_only=False):
     now = now or datetime.now(timezone.utc)
     rule = {**rule, **{k:v for k,v in validate_rule(rule).items() if k in ("tariff","pv","follow_up","ha_control")}}
     uses_price=rule["tariff"]["enabled"]
@@ -174,7 +174,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     price_config = config.get("price", {}) if uses_price else {}
     binding = read_binding({"entity_id":price_config.get("price_entity")},field("Preis",unit="€/kWh",minimum=0,maximum=100),get_state,now)
     live_price = binding["value"] if binding["quality"] == "valid" else None
-    forecast = (shared_forecast or build_tariff_forecast(price_config, now, zone, live_price)) if uses_price else {
+    forecast = (shared_forecast or build_tariff_forecast(price_config, now, zone, live_price, hours=1 if live_only else 48)) if uses_price else {
         "start":now.isoformat(), "end":(now+timedelta(hours=48)).isoformat(), "time_zone":zone,
         "current":{"import":{"price_eur_kwh":None,"source":"not_required"}},
         "lanes":{"import":[{"start":now.isoformat(),"end":(now+timedelta(hours=48)).isoformat(),
@@ -191,7 +191,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     if uses_pv and (any(rule["pv"][k] is None for k in ("start_w","stop_w","start_min","stop_min","grid_kw")) or rule["pv"]["stop_w"]>rule["pv"]["start_w"]):
         checks.append({"label":"PV-Hysterese","status":"missing","detail":"PV-Grenzen unvollständig oder Stoppschwelle größer als Startschwelle.","solution":"Alle PV-Grenzen setzen; Stopp ≤ Start."})
     budget_config=config if rule["pv"]["protection"]=="inherit" else {**config,"ev":{**ev,"storage_protection":{**ev.get("storage_protection",{}),"mode":"exclude"}}}
-    budget = preview_from_config(budget_config, get_state, now,rule["charge_point_id"]) if uses_pv else {"quality":"not_required","available_w":None}
+    budget = preview_from_config(budget_config, get_state, now,rule["charge_point_id"],accounting=(runtime or {}).get(rule["id"],{}).get("accounting")) if uses_pv else {"quality":"not_required","available_w":None}
     soc = read_binding(vehicle.get("bindings",{}).get("soc",{}),FIELDS["vehicles"]["soc"],get_state,now) if vehicle and ("soc" in rule["conditions"] or rule["follow_up"]["enabled"]) else {}
     current_tariff = forecast["current"]["import"]
     current_price = current_tariff["price_eur_kwh"] if current_tariff["source"] != "fallback" else None
@@ -202,7 +202,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     # Forecast never extrapolates reactive inputs. Split at minute and exact tariff boundaries.
     windows = []
     z = ZoneInfo(zone)
-    for segment in forecast["lanes"]["import"]:
+    for segment in ([] if live_only else forecast["lanes"]["import"]):
         left, end = (datetime.fromisoformat(segment[k]) for k in ("start","end"))
         price = segment["tariff"]["price_eur_kwh"]
         while left < end:
@@ -213,6 +213,8 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
             else:
                 windows.append(dict(start=left.isoformat(),end=right.isoformat(),status=status,reason=reason,price=price))
             left = right
+    if uses_pv and rule["pv"]["dynamic_phase"] and rule["phase"]!="automatic":
+        checks.append(dict(label="PV-Phasenwahl",status="invalid",detail="Automatik auswählen oder dynamischen Wechsel deaktivieren.",solution="Phasenmodus ändern."))
     if uses_pv and budget["quality"] != "valid":
         checks.append({"label":"PV-Leistungsbudget","status":"offline","detail":"Vollständige aktuelle Messwerte fehlen","solution":"Netz-, PV-, Speicher- und Ladepunkt-Leistung in der Konfigurationsprüfung überprüfen."})
     physical = point_state(point,get_state) if point else {}

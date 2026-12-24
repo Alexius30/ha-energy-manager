@@ -20,6 +20,6 @@ test("forecast retains unknown and calculated schedule",()=>{
 test("timeline supports independent interval tracks and unknown price gaps",()=>{
  const html=timelineMarkup({start,end,timeZone:data.time_zone,series:adaptTariffs(data.lanes),tracks:[{label:"Ladeprogramm",segments:[{start,end:middle,label:"Ladefenster"}]}],unit:"€/kWh",format:formatPrice});
  assert.match(html,/timeline-unknown/);assert.match(html,/Preis unbekannt/);assert.match(html,/Ladeprogramm/);
- assert.match(html,/Nacht &lt;&amp;&gt;/);assert.match(html,/data-timeline-description/);
+ assert.match(html,/Nacht &lt;&amp;&gt;/);assert.match(html,/data-timeline=/);
  assert.doesNotMatch(html,/NaN|Infinity|<script>/);
 });
