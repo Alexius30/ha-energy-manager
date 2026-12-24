@@ -3,7 +3,7 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b4";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b5";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {

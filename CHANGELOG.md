@@ -1,3 +1,9 @@
+## 0.9.8b5
+
+- Save incomplete inactive charging rules; unique priorities with automatic free allocation and migration of legacy duplicates.
+- Condition-specific previews, immediate charging without irrelevant charts, actionable readiness checks and improved go-e/Renault entity guidance.
+- No new HA sensors or live actuator commands.
+
 ## 0.9.8b4
 
 - Central inactive charging rules with atomic revisioned storage, composable time/price/PV/SoC conditions, 48-hour preview and configuration checks.
