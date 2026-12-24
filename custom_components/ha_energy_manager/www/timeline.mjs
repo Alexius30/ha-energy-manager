@@ -3,8 +3,8 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {nicePriceAxis,quarterTicks} from "./charts.mjs?v=0.9.8b8";
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b8";
+import {nicePriceAxis,quarterTicks} from "./charts.mjs?v=0.9.8b9";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b9";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {
@@ -44,28 +44,38 @@ export function tariffMetrics(data, full = true) {
 }
 
 // Equal elapsed-time x coordinates across every series/track, even on DST days.
-export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights = [],unit = "",format = String, decisions=[]}) {
+export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights = [],unit = "",format = String, decisions=[],kind="step"}) {
   const from = Date.parse(start), to = Date.parse(end), duration = to-from;
   if (!(duration > 0)) return '<p class="empty">Keine gültige Zeitachse vorhanden.</p>';
   const all = series.flatMap(s=>s.segments).filter(s=>Number.isFinite(s.value));
+  const stacks=new Map();
+  if(kind==="bar")for(const seg of all){
+    const key=seg.start+(seg.value<0?"-":"+");
+    seg.base=stacks.get(key)||0;
+    stacks.set(key,seg.base+seg.value);
+  }
   const axis=unit==="€/kWh"?nicePriceAxis(all.map(s=>s.value)):null;
-  const min=axis?.min??Math.min(0,...all.map(s=>s.value)), max=axis?.max??Math.max(.0001,...all.map(s=>s.value));
+  const min=axis?.min??Math.min(0,...stacks.values(),...all.map(s=>s.value)), max=axis?.max??Math.max(.0001,...stacks.values(),...all.map(s=>s.value));
   const W=800,H=224,L=70,R=22,T=14,B=42,P=W-L-R,Q=H-T-B;
   const x = t=>L+Math.max(0,Math.min(1,(Date.parse(t)-from)/duration))*P;
   const y = v=>T+(max-v)/(max-min||1)*Q;
   let svg = "";
   for(const d of decisions){
-    const l=x(d.start),r=x(d.end);
-    if(r>l)svg+='<rect class="decision-zone '+(d.status==="eligible"?"allowed":d.status==="outside"?"denied":"conditional")+'" x="'+l+'" y="'+T+'" width="'+(r-l)+'" height="'+Q+'"><title>'+escape(d.reason||"")+'</title></rect>';
+    for(const seg of series[0]?.segments||[]){
+      const l=Math.max(x(d.start),x(seg.start)),r=Math.min(x(d.end),x(seg.end));
+      if(r<=l||!Number.isFinite(seg.value))continue;
+      const top=y(seg.value);
+      svg+='<rect class="decision-zone '+(d.status==="eligible"?"allowed":d.status==="outside"?"denied":"conditional")+'" x="'+l+'" y="'+top+'" width="'+(r-l)+'" height="'+(T+Q-top)+'"/>';
+    }
   }
   const ticks=axis?Array.from({length:Math.min(12,Math.floor((max-min)/axis.step+1e-6)+1)},(_,i)=>min+i*axis.step):Array.from({length:5},(_,i)=>max-(max-min)*i/4);
   for(const v of series.length?ticks:[]){
     const yy=y(v),label=axis?v.toLocaleString("de-AT",{minimumFractionDigits:2,maximumFractionDigits:3}):format(v);
     svg+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" class="timeline-grid"/><text x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+escape(label)+'</text>';
   }
-  for(const ms of quarterTicks(from,to)){
+  for(const ms of quarterTicks(from,to,12)){
     const stamp=new Date(ms).toISOString(),xx=x(stamp);
-    const t=dateTime(stamp,timeZone);
+    const t=new Intl.DateTimeFormat("de-AT",to-from<=48*3600000?{timeZone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}:{timeZone,day:"2-digit",month:"2-digit"}).format(ms);
     svg+='<line x1="'+xx+'" x2="'+xx+'" y1="'+T+'" y2="'+(H-B)+'" class="timeline-grid"/><text x="'+xx+'" y="'+(H-20)+'" text-anchor="middle">'+escape(t)+'</text>';
   }
   const descriptions=[];
@@ -74,8 +84,15 @@ export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights
     s.segments.forEach(seg=>{
       const a=x(seg.start),b=x(seg.end),v=seg.value,color=seg.color||s.color;
       if(Number.isFinite(v)){
+        if(kind==="bar"){
+          svg+='<rect data-line="'+si+'" x="'+(a+(b-a)*.09)+'" y="'+Math.min(y(seg.base),y(seg.base+v))+'" width="'+((b-a)*.82)+'" height="'+Math.abs(y(seg.base)-y(seg.base+v))+'" fill="'+color+'" opacity=".82" rx="1"/>';
+        }else if(kind==="line"){
+          const prior=previous&&Number.isFinite(previous.value)&&previous.end===seg.start;
+          svg+='<path data-line="'+si+'" d="M'+(prior?x(previous.start):a)+' '+y(prior?previous.value:v)+' L'+a+' '+y(v)+'" stroke="'+color+'" class="timeline-step"/><circle data-line="'+si+'" cx="'+a+'" cy="'+y(v)+'" r="1.7" fill="'+color+'"/>';
+        }else{
         if(previous && Number.isFinite(previous.value) && previous.end===seg.start) svg+='<path d="M'+a+' '+y(previous.value)+' V'+y(v)+'" stroke="'+color+'" class="timeline-step"/>';
         svg+='<path d="M'+a+' '+y(v)+' H'+b+'" stroke="'+color+'" class="timeline-step" '+(si?'stroke-dasharray="7 4"':'')+'/>';
+        }
       } else {
         svg+='<rect x="'+a+'" y="'+T+'" width="'+Math.max(0,b-a)+'" height="'+Q+'" class="timeline-unknown"/>';
       }
@@ -87,7 +104,7 @@ export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights
     const a=boundaries[i],b=boundaries[i+1],m=(a+b)/2;
     const items=series.map(s=>{
       const v=s.segments.find(seg=>Date.parse(seg.start)<=m&&m<Date.parse(seg.end));
-      return v?s.label+" · "+v.label+" · "+(Number.isFinite(v.value)?format(v.value)+" "+unit:"Preis unbekannt"):null;
+      return v?s.label+(v.label?" · "+v.label:"")+" · "+(Number.isFinite(v.value)?format(v.value)+" "+unit:"Preis unbekannt"):null;
     }).filter(Boolean);
     const d=decisions.find(v=>Date.parse(v.start)<=m&&m<Date.parse(v.end));
     if(d)items.push(d.reason||d.status);
@@ -97,16 +114,48 @@ export function timelineMarkup({start,end,timeZone,series,tracks = [],highlights
     svg+='<rect class="timeline-hit" x="'+x(new Date(a).toISOString())+'" y="'+T+'" width="'+(x(new Date(b).toISOString())-x(new Date(a).toISOString()))+'" height="'+Q+'" fill="transparent" tabindex="0" data-timeline-description="'+n+'" aria-label="'+escape(title)+'"/>';
   }
   const extra=tracks.map(track=>'<div class="timeline-row"><strong>'+escape(track.label)+'</strong><div class="extra-track'+(track.conditional?" conditional":"")+'">'+track.segments.map(s=>'<span class="decision-'+escape(s.status||'eligible')+'" style="left:'+((x(s.start)-L)/P*100)+'%;width:'+((x(s.end)-x(s.start))/P*100)+'%" title="'+escape(s.label)+'"></span>').join("")+'</div></div>').join("");
-  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg></div>'+extra+'<p class="timeline-detail" role="status">Zeitabschnitt antippen oder mit der Tastatur auswählen.</p><div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
+  return '<div class="timeline'+(series.length?'':' no-price')+'" data-timeline><div class="timeline-legend">'+[...series,...highlights].map(s=>'<span><i style="background:'+s.color+'"></i>'+escape(s.label)+'</span>').join("")+'<span><i class="unknown-key"></i>Unbekannt</span></div><div class="timeline-chart"><svg class="energy-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Zeitlicher Verlauf ('+escape(unit)+')">'+svg+'</svg><i class="guide" hidden></i><div class="timeline-detail" hidden role="status"></div></div>'+extra+'<div hidden>'+descriptions.map(d=>'<span data-timeline-text>'+escape(d)+'</span>').join("")+'</div></div>';
 }
 export function wireTimelines(root) {
   root.querySelectorAll("[data-timeline]").forEach(timeline=>{
     const details=timeline.querySelector(".timeline-detail");
     const texts=timeline.querySelectorAll("[data-timeline-text]");
+    if(timeline.dataset.wired)return;
+    timeline.dataset.wired="1";
+    const area=timeline.querySelector(".timeline-chart"),guide=area.querySelector(".guide");
+    const hide=()=>{details.hidden=guide.hidden=true;};
+    area.addEventListener("pointerleave",hide);
+    area.addEventListener("keydown",e=>{if(e.key==="Escape")hide();});
     for(const button of timeline.querySelectorAll("[data-timeline-description]")){
-      const show=()=>{details.textContent=texts[Number(button.dataset.timelineDescription)]?.textContent || "";};
-      for(const event of ["pointerenter","focus","click"]) button.addEventListener(event,show);
+      const show=e=>{
+        const rect=area.getBoundingClientRect(),hit=button.getBoundingClientRect();
+        const pos=(e.clientX||hit.left+hit.width/2)-rect.left;
+        guide.style.left=pos+"px";
+        if(details.dataset.index!==button.dataset.timelineDescription){
+          details.dataset.index=button.dataset.timelineDescription;
+          const [time,...rows]=texts[Number(details.dataset.index)].textContent.split(" · ");
+          details.replaceChildren();
+          const title=document.createElement("strong");title.textContent=time;details.append(title);
+          for(const [i,row] of rows.join(" · ").split(" | ").entries()){
+            const line=document.createElement("div"),dot=document.createElement("i");
+            dot.style.background=timeline.querySelectorAll(".timeline-legend i")[i]?.style.background||"currentColor";
+            line.append(dot,document.createTextNode(row));details.append(line);
+          }
+        }
+        guide.hidden=details.hidden=false;
+        const w=details.offsetWidth;
+        details.style.left=Math.max(0,Math.min(rect.width-w,pos+w+16>rect.width?pos-w-10:pos+10))+"px";
+      };
+      for(const event of ["pointerenter","pointermove","focus","click"]) button.addEventListener(event,show);
+      button.addEventListener("blur",hide);
     }
+    timeline.querySelectorAll(".timeline-legend span").forEach((el,i)=>{
+      const marks=timeline.querySelectorAll('[data-line="'+i+'"]');
+      if(!marks.length)return;
+      el.tabIndex=0;el.role="button";el.style.cursor="pointer";
+      el.onclick=()=>{const off=el.classList.toggle("muted");for(const m of marks)m.style.visibility=off?"hidden":"";};
+      el.onkeydown=e=>{if(e.key==="Enter")el.click();};
+    });
   });
 }
 export function tariffForecastMarkup(data) {
@@ -116,4 +165,17 @@ export function tariffForecastMarkup(data) {
   return section("Tarifvorausblick · 48 Stunden",'<p class="hint">'+escape(range+" · "+data.time_zone)+'</p>'+
     timelineMarkup({start:data.start,end:data.end,timeZone:data.time_zone,series,highlights:series[0].segments.some(s=>s.color)?[{label:"Günstigster bekannter Bezug",color:"var(--em-battery)"}]:[],unit:"€/kWh",format:formatPrice})+entries+
     '<p class="hint">Geplante Tarifzonen ersetzen den Grundtarif. Zukünftige Werte eines dynamischen Preissensors sind unbekannt, sofern keine Tarifzone gilt.</p>');
+}
+
+export function historyChart(title,source,items,key,unit,kind,timeZone,period){
+  const series=items.map(item=>({...item,segments:(source[item.entity]||[]).filter(r=>r[key]!=null&&Number.isFinite(+r[key])).map(r=>{
+    const start=new Date(r.start),end=new Date(start);
+    if(period==="month")end.setMonth(end.getMonth()+1);
+    else if(period==="day")end.setDate(end.getDate()+1);
+    else end.setMinutes(end.getMinutes()+(period==="5minute"?5:60));
+    return {start:start.toISOString(),end:new Date(r.end??end).toISOString(),value:(item.label==="Netzeinspeisung"?-1:1)*Number(r[key])};
+  }).sort((a,b)=>a.start.localeCompare(b.start))}));
+  const times=series.flatMap(s=>s.segments.flatMap(v=>[Date.parse(v.start),Date.parse(v.end)]));
+  if(!times.length)return '<p class="chart-empty">'+escape(title)+' · Keine Messwerte</p>';
+  return '<section class="panel"><h3>'+escape(title)+' · '+unit+'</h3>'+timelineMarkup({start:new Date(Math.min(...times)).toISOString(),end:new Date(Math.max(...times)).toISOString(),timeZone,series,kind,unit,format:v=>v.toLocaleString("de-AT",{maximumFractionDigits:2})})+'</section>';
 }

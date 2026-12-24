@@ -1,5 +1,5 @@
 /** Reusable chart scaling and energy primitives. Data values are never invented. */
-import {escape} from "./ui.mjs?v=0.9.8b8";
+import {escape} from "./ui.mjs?v=0.9.8b9";
 export function nicePriceAxis(values){
   const valid=values.filter(Number.isFinite);
   if(!valid.length)return {min:0,max:.3,step:.05};
@@ -14,7 +14,7 @@ export function nicePriceAxis(values){
 export function quarterTicks(from,to,maxLabels=7){
   const interval=15*60*1000;
   const count=Math.ceil((to-from)/interval);
-  const stride=[1,2,4,8,12,16,24,48,96].find(n=>count/n<=maxLabels)||96;
+  const stride=[1,2,4,8,12,16,24,48,96].find(n=>count/n<=maxLabels)||96*Math.ceil(count/(96*maxLabels));
   const step=interval*stride, first=Math.ceil(from/step)*step;
   const ticks=[];
   for(let t=first;t<=to;t+=step)ticks.push(t);
@@ -37,7 +37,8 @@ export function flowMarkup({title,unit,values}){
     const edge=origin?142:258, bus=origin?181:219;
     const d=origin?'M'+edge+' '+y+' C'+(edge+24)+' '+y+' '+(bus-12)+' 154 '+bus+' 154':'M'+bus+' 154 C'+(bus+12)+' 154 '+(edge-24)+' '+y+' '+edge+' '+y;
     const tip=origin?bus:edge, ty=origin?154:y;
-    return '<path class="flow-edge '+tone+'" d="'+d+'" fill="none" stroke-width="2.5"/><path class="flow-edge '+tone+'" d="M'+(tip-6)+' '+(ty-4)+' L'+tip+' '+ty+' L'+(tip-6)+' '+(ty+4)+'" fill="none" stroke-width="2"/>';
+    const duration=Math.max(1.2,4-Math.log10(1+value/(unit==="W"?100:1)));
+    return '<circle class="flow-pulse '+tone+'" r="3.5"><animateMotion dur="'+duration+'s" repeatCount="indefinite" path="'+d+'"/></circle><path class="flow-edge '+tone+'" d="'+d+'" fill="none" stroke-width="2.5"/><path class="flow-edge '+tone+'" d="M'+(tip-6)+' '+(ty-4)+' L'+tip+' '+ty+' L'+(tip-6)+' '+(ty+4)+'" fill="none" stroke-width="2"/>';
 
   }).join("");
   const nodes=entries.map(([key,label,value,glyph,tone,x,y])=>'<g class="flow-node '+tone+'"><rect x="'+(x-66)+'" y="'+(y-33)+'" width="132" height="66" rx="14"/><text x="'+x+'" y="'+(y-8)+'" text-anchor="middle" class="flow-label">'+escape(label)+'</text><text x="'+x+'" y="'+(y+15)+'" text-anchor="middle" class="flow-value">'+escape(fmt(value,unit))+'</text></g>').join("");

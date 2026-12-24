@@ -24,7 +24,7 @@ async def calculate(hass,data,rule=None,runtime=None):
     records=data.get("charging_rules",{"rules":[]})["rules"]
     if rule is None:
         return await hass.async_add_executor_job(preview_all,records,config,get_state,hass.config.time_zone,None,has_service,dict(runtime or {}))
-    return await hass.async_add_executor_job(preview_rule,rule,config,get_state,hass.config.time_zone,None,has_service,records)
+    return await hass.async_add_executor_job(preview_rule,rule,config,get_state,hass.config.time_zone,None,has_service,records,None,dict(runtime or {}))
 
 async def change_enabled(hass, entry, rule_id, enabled, domain=None, revision=None):
     """Serialize with editing; validate saved rule before a preview activation."""

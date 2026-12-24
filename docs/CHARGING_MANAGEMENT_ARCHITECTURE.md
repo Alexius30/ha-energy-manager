@@ -182,3 +182,12 @@ Folgeregel ist in b7 konfigurierbar und auf einen anderen Ladepunkt nicht
 Umschaltung. Endgültige Prioritätsarbitration, persistentes Sitzungs-Latching,
 dynamische Strom-/Phasenregelung und rollierende Speicherbilanz folgen vor
 Freigabe einer tatsächlichen Ladesteuerung. Keine neuen Sensoren.
+
+## 0.9.8b9
+Diagramme folgen AGENTS.md. Vorhandene HA-Komponenten bevorzugen.
+Der Assistent verwendet flüchtige, benutzergebundene Einmalfreigaben (5 min).
+Die Prüfung verändert reale Stellgrößen und lässt Force State auf Off.
+Vorher evcc und alle konkurrierenden Steuerungen deaktivieren. Ausschließlich
+beaufsichtigt testen. Ein Netz- oder HA-Ausfall kann die Ladefreigabe bestehen
+lassen. Nach Neustart Wallbox direkt überprüfen. Der HA-Zustand einer
+MQTT-Entität ist keine unabhängige Bestätigung der physischen Hardware.

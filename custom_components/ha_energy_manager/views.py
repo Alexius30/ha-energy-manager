@@ -698,3 +698,57 @@ class ChargingPreviewView(HomeAssistantView):
         except (ValueError, TypeError, KeyError) as err:
             raise web.HTTPBadRequest(text=str(err)) from err
         return self.json(result)
+
+# Shared request handlers retain validation and atomic storage across transports.
+import base64
+import voluptuous as vol
+
+class PanelRequest(dict):
+    async def json(self):
+        return self["payload"]
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "ha_energy_manager/panel",
+    vol.Required("route"): str,
+    vol.Required("method"): vol.In(["GET","POST"]),
+    vol.Optional("payload"): dict,
+})
+@websocket_api.async_response
+async def websocket_panel(hass, connection, msg):
+    routes = {cls.url: cls for cls in (
+        EnergyConfigView, EnergyDataView, EnergyInvoiceView, EnergyPriceHistoryView,
+        EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView,
+        ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, EnergyExportView,
+    )}
+    if msg["route"] == "/api/ha_energy_manager/commission":
+        if not connection.user.is_admin or msg["method"]!="POST":
+            connection.send_error(msg["id"], "unauthorized", "Administratorrechte erforderlich.")
+            return
+        entry=_stored_entry(hass)
+        try:
+            result=await entry["controller"].action(msg["payload"],connection.user.id)
+        except Exception as exc:
+            connection.send_error(msg["id"], "commission_failed", str(exc) or "Keine Rückmeldung. Wallbox direkt prüfen.")
+            return
+        connection.send_result(msg["id"], result)
+        return
+    cls = routes.get(msg["route"])
+    method = msg["method"].lower()
+    if not cls or method not in vars(cls):
+        connection.send_error(msg["id"], "unknown_command", "Unbekannte Aktion.")
+        return
+    if method == "post" and not connection.user.is_admin and cls is not ConfigurationChecksView:
+        connection.send_error(msg["id"], "unauthorized", "Administratorrechte erforderlich.")
+        return
+    request = PanelRequest(hass_user=connection.user, payload=msg.get("payload",{}))
+    try:
+        response = await getattr(cls(hass), method)(request)
+        if cls is EnergyExportView:
+            result = {"xlsx":base64.b64encode(response.body).decode("ascii")}
+        else:
+            result = json.loads(response.body)
+    except web.HTTPException as err:
+        connection.send_error(msg["id"], "unauthorized" if err.status==403 else "request_failed", err.text or err.reason)
+        return
+    connection.send_result(msg["id"], result)

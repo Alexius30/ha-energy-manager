@@ -1,13 +1,13 @@
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b8";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b8";
-import {tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b8";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b8";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b8";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b8";
-import {requestAPI, clearAuthBlock, authBlocked} from "./api-client.mjs?v=0.9.8b8";
-import {flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b8";
-import {mountRules} from "./rules.mjs?v=0.9.8b8";
+import {styles} from "./styles.mjs?v=0.9.8b9";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b9";
+import {historyChart,tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b9";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b9";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b9";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b9";
+import {requestAPI} from "./api-client.mjs?v=0.9.8b9";
+import {flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b9";
+import {mountRules} from "./rules.mjs?v=0.9.8b9";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -53,7 +53,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._resetReadScope();
     window.addEventListener("beforeunload",this._beforeUnload);
     if (!this._clockTimer) this._clockTimer = setInterval(() => {
-      if (this.isConnected && !document.hidden && !authBlocked() && this._config && this._showsTariffs()) this._loadForecast();
+      if (this.isConnected && !document.hidden && this._config && this._showsTariffs()) this._loadForecast();
     }, 60000);
   }
 
@@ -76,7 +76,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (this._page === "settings") {this._updateSensorReadings();this._updateEVReadings(previous);}
     if (this._page === "charging") this._updateCharging();
     const priceId=this._config.price.source==="ha_entity"?this._config.price.price_entity:null;
-    if(this.isConnected && this._showsTariffs() && !document.hidden && !authBlocked() && priceId && previous?.states?.[priceId]?.state!==value?.states?.[priceId]?.state &&
+    if(this.isConnected && this._showsTariffs() && !document.hidden && priceId && previous?.states?.[priceId]?.state!==value?.states?.[priceId]?.state &&
         !this._forecastError && Date.now()-(this._forecastLoadedAt||0)>10000) this._loadForecast(true);
   }
 
@@ -95,29 +95,12 @@ class HaEnergyManagerPanel extends HTMLElement {
     // Writes must receive their result even if the user leaves a page.
     const read=!options.method||options.method.toUpperCase()==="GET";
     const opts=read&&this._readScope?{...options,signal:this._readScope.signal}:options;
-    try{return await requestAPI(()=>this._hass,path,opts);}
-    catch(error){
-      if(error.authBlocked){
-        clearTimeout(this._evTimer); this._evTimer=null;
-        const status=this.shadowRoot.querySelector("#global-status");
-        if(status){status.textContent=error.message;const button=document.createElement("button");button.textContent="Nach HA-Neuanmeldung erneut verbinden";button.className="secondary";button.dataset.authRetry="";status.append(button);}
-      }
-      throw error;
-    }
+    return requestAPI(()=>this._hass,path,opts);
   }
 
   _resetReadScope(){
     this._readScope?.abort();
     this._readScope=new AbortController();
-  }
-
-  async _retryAuth(){
-    if(!window.confirm("Erst nach erneuter erfolgreicher HA-Anmeldung erneut verbinden?"))return;
-    clearAuthBlock();
-    this._resetReadScope();
-    if(!this._config){await this._loadInitial();return;}
-    try{await this._api("/api/ha_energy_manager/config");this._forecastError="";this._evSignature=null;this._evRetryAfter=0;this._showSaveStatus("HA-Verbindung wiederhergestellt.");this._render();this._loadForecast();}
-    catch(error){if(!error.authBlocked)this._showSaveStatus(error.message);}
   }
 
   async _loadInitial() {
@@ -493,7 +476,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b8</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b9</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -644,7 +627,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass || !this._panel) return;
     if (!this._config) {
       this.shadowRoot.innerHTML = '<style>'+styles+'</style><main class="page">'+section("HA Energy Manager",'<p>'+this._escape(this._loadError || "Konfiguration wird geladen …")+'</p><button id="retry-load" type="button">Erneut versuchen</button>')+'</main>';
-      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click",()=>authBlocked()?this._retryAuth():this._loadInitial());
+      this.shadowRoot.querySelector("#retry-load")?.addEventListener("click",()=>this._loadInitial());
       return;
     }
     if (!this.shadowRoot.querySelector("#view")) {
@@ -667,7 +650,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
     } else if(this._page==="charging"){
-      view.innerHTML='<div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,{...this._config.price,live_price:this._sensor(this._config.price.price_entity,"","€/kWh").value});this._evSignature=null;this._evSnapshot=null;this._updateCharging();
+      view.innerHTML='<div id="session"></div><div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,{...this._config.price,live_price:this._sensor(this._config.price.price_entity,"","€/kWh").value});this._evSignature=null;this._evSnapshot=null;this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
@@ -676,7 +659,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       else if(["sensors","pv","ev","price"].includes(this._settingsPage))this._loadRegistry().then(()=>this._updatePickerScopes()).catch(()=>this._updatePickerScopes());
     } else {
       view.innerHTML=this._historyMarkup()+(this._page==="costs"?this._invoiceMarkup():"");
-      this._wireHistory();
+      this._wireHistory();wireTimelines(view);
       this.shadowRoot.querySelector("#invoice-form")?.addEventListener("submit",event=>this._submitInvoice(event));
     }
   }
@@ -724,7 +707,7 @@ class HaEnergyManagerPanel extends HTMLElement {
   _handleClick(event) {
     const button=event.target.closest?.("button");
     if(!button) return;
-    if(button.hasAttribute("data-auth-retry")){this._retryAuth();return;}
+
     if(button.hasAttribute("data-ev-preview")){this._previewEV(button);return;}
     if(button.dataset.page) {this._navigate(button.dataset.page,button.dataset.targetSettings);return;}
     if(button.dataset.settingsPage && !this._busy){this._settingsPage=button.dataset.settingsPage;this._render();return;}
@@ -938,7 +921,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     }
   }
   _requestEVSnapshot(){
-    if(!this.isConnected||document.hidden||authBlocked()||this._page!=="charging"||Date.now()<(this._evRetryAfter||0))return;
+    if(!this.isConnected||document.hidden||this._page!=="charging"||Date.now()<(this._evRetryAfter||0))return;
     const ev=this._config.ev;
     const ids=[...new Set([...ev.vehicles,...ev.charge_points].flatMap(d=>Object.values(d.bindings||{}).map(b=>b.entity_id).filter(Boolean)))].sort();
     const signature=JSON.stringify([ev,ids.map(id=>[id,this._hass.states[id]?.state,this._hass.states[id]?.attributes])]);
@@ -947,7 +930,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     this._evSignature=signature;
     this._evTimer=setTimeout(async()=>{
       this._evTimer=null;
-      if(!this.isConnected||document.hidden||authBlocked()||this._page!=="charging"){this._evSignature=null;return;}
+      if(!this.isConnected||document.hidden||this._page!=="charging"){this._evSignature=null;return;}
       this._evRequest=true;this._evLastRequest=Date.now();
       try{this._evSnapshot=await this._hass.callWS({type:"ha_energy_manager/ev_state"});}
       catch(_){this._evSnapshot=null;this._evRetryAfter=Date.now()+30000;}
@@ -1061,7 +1044,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       }) : Promise.resolve({});
       const results = await Promise.all([energyPromise, powerPromise]);
       if (requestId === this._statisticsRequestId) {
-        this._statisticsPayload = { energy: results[0], power: results[1], error: "" };
+        this._statisticsPayload = { energyPeriod,powerPeriod,energy: results[0], power: results[1], error: "" };
       }
     } catch (error) {
       if (requestId === this._statisticsRequestId) {
@@ -1116,91 +1099,6 @@ class HaEnergyManagerPanel extends HTMLElement {
     }));
   }
 
-  _chartMarkup(title, description, sourceMap, series, valueKey, unit, kind, rangeLabel) {
-    const merged = new Map();
-    for (const item of series) {
-      for (const row of sourceMap?.[item.entity] || []) {
-        const value = Number(row[valueKey]);
-        const start = this._timestamp(row.start);
-        if (!Number.isFinite(value) || !Number.isFinite(start)) continue;
-        if (!merged.has(start)) merged.set(start, { start, values: {} });
-        merged.get(start).values[item.entity] = value;
-      }
-    }
-    const points = [...merged.values()].sort((a, b) => a.start - b.start);
-    const heading = '<div class="chart-heading"><div><h3>' + this._escape(title) + '</h3><p>' + this._escape(description) + '</p></div><span class="chart-unit">' + unit + '</span></div>';
-    if (!points.length) return '<section class="chart-panel">' + heading + '<div class="chart-meta">' + this._escape(rangeLabel) + '</div><div class="chart-empty">Für diesen Zeitraum liegen keine passenden Home-Assistant-Statistiken vor. Prüfe unter Entwicklerwerkzeuge → Statistik, ob die Sensoren Langzeitstatistiken liefern.</div></section>';
-    const width = 900, height = 270, left = 58, right = 18, top = 18, bottom = 42;
-    const plotW = width - left - right, plotH = height - top - bottom;
-    const values = points.flatMap((point) => series.map((item) => point.values[item.entity]).filter(Number.isFinite));
-    const min = kind === "bar" ? 0 : values.reduce((min,v)=>Math.min(min,v),0);
-    const max = values.reduce((max,v)=>Math.max(max,v),1);
-    const y = (value) => top + (max - value) / (max - min || 1) * plotH;
-    const x = (index) => left + (kind === "bar" ? (index+.5)*plotW/points.length : points.length <= 1 ? plotW / 2 : index * plotW / (points.length - 1));
-    const colors = ["var(--em-solar)", "var(--em-grid)", "var(--em-export)", "var(--primary-color)", "var(--accent-color,#9c6ade)"];
-    let svg = "";
-    for (let i = 0; i < 5; i++) {
-      const value = max - (max - min) * i / 4, yy = top + plotH * i / 4;
-      svg += '<line x1="' + left + '" y1="' + yy + '" x2="' + (width - right) + '" y2="' + yy + '" stroke="var(--divider-color)"/><text x="' + (left - 8) + '" y="' + (yy + 4) + '" text-anchor="end" fill="var(--secondary-text-color)" font-size="11">' + this._format(value) + '</text>';
-    }
-    if (kind === "bar") {
-      const group = plotW / points.length;
-      const barWidth = Math.max(.15, Math.min(20, group * .72 / Math.max(1, series.length)));
-      points.forEach((point, index) => series.forEach((item, seriesIndex) => {
-        const value = point.values[item.entity];
-        if (!Number.isFinite(value)) return;
-        const bx = x(index) - group * .36 + seriesIndex * barWidth, by = y(Math.max(0, value));
-        const stamp = new Date(point.start).toLocaleString("de-AT");
-        svg += '<rect x="' + bx + '" y="' + by + '" width="' + Math.max(.1,barWidth*.9) + '" height="' + Math.max(1, top + plotH - by) + '" rx="2" fill="' + (item.color || colors[seriesIndex % colors.length]) + '"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 3) + ' ' + unit + '</title></rect>';
-      }));
-    } else {
-      series.forEach((item, seriesIndex) => {
-        let coords = "", markers = "";
-        points.forEach((point, index) => {
-          const value = point.values[item.entity];
-          if (!Number.isFinite(value)) return;
-          const px = x(index), py = y(value);
-          coords += px + "," + py + " ";
-          const stamp = new Date(point.start).toLocaleString("de-AT");
-          markers += '<circle cx="' + px + '" cy="' + py + '" r="4" fill="' + (item.color || colors[seriesIndex % colors.length]) + '" stroke="var(--card-background-color,var(--primary-background-color))" stroke-width="1.5"><title>' + this._escape(item.label) + ' · ' + stamp + ': ' + this._format(value, 2) + ' ' + unit + '</title></circle>';
-        });
-        svg += '<polyline points="' + coords.trim() + '" fill="none" stroke="' + (item.color || colors[seriesIndex % colors.length]) + '" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>' + markers;
-      });
-    }
-    const indexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
-    for (const index of indexes) {
-      const date = new Date(points[index].start);
-      const label = date.toLocaleString("de-AT", kind === "line" ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { day: "2-digit", month: "2-digit" });
-      svg += '<text x="' + x(index) + '" y="' + (height - 10) + '" text-anchor="middle" fill="var(--secondary-text-color)" font-size="11">' + this._escape(label) + '</text>';
-    }
-    const legend = series.map((item, index) => {
-      const values = (sourceMap?.[item.entity] || []).map((row) => Number(row[valueKey])).filter(Number.isFinite);
-      const total = values.length ? values.reduce((sum, value) => sum + value, 0) : 0;
-      const shown = valueKey === "mean" && values.length ? total / values.length : total;
-      const label = valueKey === "mean" ? "Durchschnitt" : "Summe im Zeitraum";
-      return '<div class="legend-item"><i class="legend-dot" style="background:' + (item.color || colors[index % colors.length]) + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._escape(item.entity) + ' · Zeitraum: ' + this._escape(rangeLabel) + ' · ' + label + ': ' + this._format(shown, 2) + ' ' + unit + '</small></span></div>';
-    }).join("");
-    return '<section class="chart-panel">' + heading + '<div class="chart-meta"><span>Zeitraum: ' + this._escape(rangeLabel) + '</span><span>' + points.length + ' Messpunkte · lokale Zeit</span></div><div class="chart-wrap"><svg class="energy-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + this._escape(title) + '">' + svg + '</svg></div><div class="chart-legend">' + legend + '</div><p class="chart-hint">Mauszeiger über einen Balken oder Messpunkt bewegen, um den exakten Wert mit Datum und Uhrzeit zu sehen.</p></section>';
-  }
-
-  _donutMarkup(series, rangeLabel) {
-    const valid = series.filter((item) => Number.isFinite(item.value) && item.value > 0);
-    const total = valid.reduce((sum, item) => sum + item.value, 0);
-    const heading = '<div class="chart-heading"><div><h3>Energieflüsse im Überblick</h3><p>Verteilung der erfassten Energiezähler im ausgewählten Zeitraum.</p></div><span class="chart-unit">kWh</span></div>';
-    if (!total) return '<section class="chart-panel">' + heading + '<div class="chart-meta">' + this._escape(rangeLabel) + '</div><div class="chart-empty">Für diesen Zeitraum liegen keine positiven Energiezähleränderungen vor.</div></section>';
-    const colors = ["var(--em-solar)", "var(--em-grid)", "var(--em-export)"];
-    const radius = 72, circumference = 2 * Math.PI * radius;
-    let offset = 0;
-    const arcs = valid.map((item, index) => {
-      const length = item.value / total * circumference;
-      const arc = '<circle cx="100" cy="100" r="' + radius + '" fill="none" stroke="' + (item.color || colors[index % colors.length]) + '" stroke-width="24" stroke-dasharray="' + length + ' ' + (circumference - length) + '" stroke-dashoffset="' + (-offset) + '" transform="rotate(-90 100 100)"><title>' + this._escape(item.label) + ': ' + this._format(item.value, 2) + ' kWh (' + this._format(item.value / total * 100, 1) + ' %)</title></circle>';
-      offset += length;
-      return arc;
-    }).join("");
-    const legend = valid.map((item, index) => '<div class="legend-item"><i class="legend-dot" style="background:' + (item.color || colors[index % colors.length]) + '"></i><span><strong>' + this._escape(item.label) + '</strong><small>' + this._format(item.value, 2) + ' kWh · ' + this._format(item.value / total * 100, 1) + ' %</small></span></div>').join("");
-    return '<section class="chart-panel">' + heading + '<div class="chart-meta">Zeitraum: ' + this._escape(rangeLabel) + '</div><div class="donut-layout"><svg viewBox="0 0 200 200" class="donut-chart" role="img" aria-label="Energieflüsse">' + arcs + '<text x="100" y="96" text-anchor="middle" class="donut-total">' + this._format(total, 1) + '</text><text x="100" y="116" text-anchor="middle" class="donut-unit">kWh gesamt</text></svg><div class="chart-legend">' + legend + '</div></div><p class="chart-hint">Die Grafik zeigt die Summe der erfassten Zähleränderungen, nicht den Hausverbrauch.</p></section>';
-  }
-
   _statisticsChartsMarkup() {
     if (this._statisticsLoading) return '<div class="chart-empty">Home-Assistant-Statistiken werden geladen …</div>';
     const data = this._statisticsPayload;
@@ -1216,25 +1114,9 @@ class HaEnergyManagerPanel extends HTMLElement {
       ...(this._config.grid.power_entity ? [{ entity: this._config.grid.power_entity, label: "Netzleistung", color:"var(--em-grid)" }] : []),
       ...(this._config.battery.power_entity ? [{ entity: this._config.battery.power_entity, label: "Speicherleistung", color:"var(--em-battery)" }] : [])
     ];
-    const range = this._rangeLabel();
-    const totals = this._seriesTotals(data.energy, energy, "change");
-    const pv = totals.filter((item) => this._config.plants.some((plant) => plant.energy_entity === item.entity)).reduce((sum, item) => sum + Math.max(0, item.total), 0);
-    const imported = Math.max(0, totals.find((item) => item.entity === this._config.grid.import_energy_entity)?.total || 0);
-    const exported = Math.max(0, totals.find((item) => item.entity === this._config.grid.export_energy_entity)?.total || 0);
-    const ownUse = Math.max(0, pv - exported);
-    const ownUseRate = pv > 0 ? ownUse / pv * 100 : null;
-    const estimatedLoad = ownUse + imported;
-    const solarCoverage = estimatedLoad > 0 ? ownUse / estimatedLoad * 100 : null;
-    const summary = '<div class="stats-summary">' +
-      '<article><span>☀ PV-Erzeugung</span><strong>' + this._format(pv, 2) + ' <small>kWh</small></strong><em>Summe der PV-Energiezähler</em></article>' +
-      '<article><span>↙ Netzbezug</span><strong>' + this._format(imported, 2) + ' <small>kWh</small></strong><em>Bezug aus dem öffentlichen Netz</em></article>' +
-      '<article><span>↗ Netzeinspeisung</span><strong>' + this._format(exported, 2) + ' <small>kWh</small></strong><em>Abgabe an das öffentliche Netz</em></article>' +
-      '<article><span>⌂ PV-Eigenverbrauchsanteil</span><strong>' + this._format(ownUseRate, 1) + ' <small>' + (ownUseRate == null ? "" : "%") + '</small></strong><em>Anteil der PV-Erzeugung, der nicht eingespeist wurde</em></article>' +
-      '<article><span>⚡ Rechnerischer Solar-Anteil</span><strong>' + this._format(solarCoverage, 1) + ' <small>' + (solarCoverage == null ? "" : "%") + '</small></strong><em>Näherung aus PV-Eigenverbrauch und Netzbezug</em></article></div>';
-    const energyChart = energy.length ? this._chartMarkup("Energieverlauf", "Zeigt die Energieänderung je Zeitabschnitt. Die Balkenhöhe entspricht der in diesem Abschnitt erfassten Energiemenge.", data.energy, energy, "change", "kWh", "bar", range) : "";
-    const powerChart = power.length ? this._chartMarkup("Leistungsverlauf", "Zeigt die mittlere Leistung der ausgewählten Sensoren. So lassen sich Erzeugungs- und Netzlastspitzen im Verlauf erkennen.", data.power, power, "mean", "W", "line", range) : "";
-    const donut = this._donutMarkup([{ label: "PV-Erzeugung", value: pv, color:"var(--em-solar)" }, { label: "Netzbezug", value: imported, color:"var(--em-grid)" }, { label: "Netzeinspeisung", value: exported, color:"var(--em-export)" }], range);
-    return summary + energyChart + powerChart + donut;
+    const zone=this._hass.config.time_zone;
+    return historyChart("Energieverlauf",data.energy,energy,"change","kWh","bar",zone,data.energyPeriod)+
+      historyChart("Leistungsverlauf",data.power,power,"mean","W","line",zone,data.powerPeriod);
   }
 
   _showSaveStatus(message) {

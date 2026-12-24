@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, websocket_ev_state
+from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, websocket_ev_state, websocket_panel
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
 from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b8"
+PANEL_VERSION = "0.9.8b9"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -35,6 +35,7 @@ PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
+    websocket_api.async_register_command(hass, websocket_panel)
     websocket_api.async_register_command(hass, websocket_ev_state)
     await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(STATIC_DIR), False)])
     return True
@@ -278,6 +279,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id]["rule_tracker"]=tracker
     entry.async_on_unload(tracker.stop)
     entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),tracker.configure))
+    from .charging_controller import ChargingController
+    current=hass.data[DOMAIN][entry.entry_id]
+    current["controller"]=ChargingController(hass,current)
     tracker.configure()
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -306,6 +310,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await hass.data[DOMAIN][entry.entry_id]["controller"].action({"op":"stop"},None)
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
