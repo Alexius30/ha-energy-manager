@@ -23,8 +23,9 @@ class MockPicker extends HTMLElement {set hass(h){this._h=h} set value(v){this._
 customElements.define("ha-entity-picker",MockPicker);
 const states={}; for(const [id,value,unit] of [["long_power_name_for_home_assistant_solar_inverter",1240,"W"],["pv_energy",220,"kWh"],["grid_power",680,"W"],["grid_import",252,"kWh"],["grid_export",140,"kWh"],["battery",-300,"W"],["soc",64,"%"]]) states["sensor."+id]={state:String(value),attributes:{unit_of_measurement:unit}};
 states["sensor.wallbox_power"]={state:"1800",attributes:{unit_of_measurement:"W"}};
+states["sensor.wallbox_energy"]={state:"7",attributes:{unit_of_measurement:"kWh",state_class:"total_increasing",friendly_name:"Total energy"}};
 states["select.phase"]={state:"Auto",attributes:{options:["Auto","Force_1","Force_3"]}};
-const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
+const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
 </script>"""
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
@@ -70,6 +71,15 @@ with sync_playwright() as pw:
  # The charging page has a second settings button; select the main navigation explicitly.
  page.locator('#main-navigation [data-page="settings"]').click()
  page.locator('[data-settings-page="ev"]').click()
+ page.locator('[data-ev-discover="charge_points:0"]').click()
+ page.locator("[data-discovery-device]").select_option("wallbox")
+ page.locator("[data-suggestion]").first.wait_for()
+ page.locator("[data-suggestion]").first.check()
+ page.locator("[data-discovery-apply]").click()
+ assert page.evaluate("panel._draft.ev.charge_points[0].bindings.energy_total.entity_id")=="sensor.wallbox_energy"
+ assert page.evaluate("panel._draft.ev.charge_points[0].ha_device_id")=="wallbox"
+ page.locator('[data-field="ev.storage_protection.mode"]').select_option("exclude")
+ assert page.evaluate("panel._draft.ev.storage_protection.mode")=="exclude"
  page.locator('[data-ev-add="vehicles"]').click()
  assert page.locator(".plant-edit").count()==3
  page.on("dialog",lambda dialog:dialog.accept())

@@ -1,3 +1,8 @@
+## 0.9.8b2
+
+- Device registry selection with individually confirmed, exact-unit entity suggestions; preserves existing assignments and supports textual phase options.
+- Shared EV battery protection settings and tested read-only power-budget contract with household priority and bounded buffering. No active charging, new sensors or history capture.
+
 ## 0.9.8b1
 
 - Read-only EV vehicle and charge point setup, typed HA entity bindings and flexible phase modes.

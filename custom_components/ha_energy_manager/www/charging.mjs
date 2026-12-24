@@ -1,22 +1,24 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b1";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b2";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
 const qualityNames = {valid:"Verfügbar",stale:"Veraltet (letzte HA-Meldung)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
 export const optionsOf = (state,id) => ["switch","binary_sensor"].includes(id?.split(".")[0]) ? ["on","off"] : Array.isArray(state?.attributes?.options) ? state.attributes.options : [];
-export const emptyEV = () => ({vehicles:[],charge_points:[]});
+export const defaultProtection = () => ({mode:"buffer",buffer_power_w:500,buffer_duration_s:120,buffer_energy_kwh:0.02,minimum_soc:20});
+export const emptyEV = () => ({vehicles:[],charge_points:[],storage_protection:defaultProtection()});
 export function createDevice(kind, schema) {
   return {id: (kind==="vehicles"?"ev-":"cp-")+Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,"0")).join(""), name:kind==="vehicles"?"Neues E-Auto":"Neuer Ladepunkt", enabled:true,
-    manufacturer:"",model:"",max_power_kw:"", min_current_a:"",max_current_a:"",phases:"",
+    manufacturer:"",model:"",ha_device_id:"",max_power_kw:"", min_current_a:"",max_current_a:"",phases:"",
     ...(kind==="vehicles"?{capacity_kwh:"",standard_target:80,year:"",efficiency:"",image:""}:{location:"",auto_phase:false,current_step_a:1,default_vehicle_id:"",selected_vehicle_id:""}),
     bindings:Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}]))};
 }
 export function normalizeEV(value, schema={}) {
   const clean=emptyEV();
-  for(const kind of Object.keys(clean)) clean[kind]=(Array.isArray(value?.[kind])?value[kind]:[]).map(d=>({
+  for(const kind of ["vehicles","charge_points"]) clean[kind]=(Array.isArray(value?.[kind])?value[kind]:[]).map(d=>({
     ...d,bindings:{...Object.fromEntries(Object.keys(schema[kind]||{}).map(k=>[k,{entity_id:"",mapping:{}}])),...d.bindings}
   }));
+  clean.storage_protection={...defaultProtection(),...value?.storage_protection};
   return clean;
 }
 export function matchingEntities(states,spec,excluded=[]) {
@@ -71,7 +73,10 @@ function bindingEditor(path,spec,binding,states,device) {
     '<div class="sensor-live" data-ev-reading="'+escape(path)+'"><span class="live-entity">'+escape(id||"Keine Entität")+'</span><strong>'+escape(readingText(reading))+'</strong></div>'+mapping+'</div>';
 }
 export function evSettingsMarkup(ev,schema,states) {
-  return Object.keys(emptyEV()).map(kind=>{
+  const protection=ev.storage_protection||defaultProtection();
+  const policy=select("Hausspeicher für E-Auto", "ev.storage_protection.mode", protection.mode, [["exclude","Nicht für das Auto verwenden"],["buffer","Nur kurzzeitige Schwankungen puffern"],["use","Speicher verfügbar"]], "data-ev-refresh")+
+    (protection.mode==="buffer"?num("Maximale Pufferleistung (W)","ev.storage_protection.buffer_power_w",protection.buffer_power_w,0,1000,1)+num("Maximale Pufferdauer (Sekunden)","ev.storage_protection.buffer_duration_s",protection.buffer_duration_s,0,300,1)+num("Maximale Pufferenergie je rollender Stunde (kWh)","ev.storage_protection.buffer_energy_kwh",protection.buffer_energy_kwh,0,.1,.001)+num("Mindest-Ladezustand des Speichers (%)","ev.storage_protection.minimum_soc",protection.minimum_soc,0,100,1):"");
+  return section("Hausspeicherschutz",'<div class="form-grid">'+policy+'</div>', "Gemeinsame Einstellung für alle Ladepunkte. Haushalt hat PV-Vorrang. Noch keine aktive Steuerung.")+["vehicles","charge_points"].map(kind=>{
     const isVehicle=kind==="vehicles";
     const items=ev[kind]||[];
     return section(isVehicle?"Fahrzeuge":"Ladepunkte", items.map((d,i)=>{
@@ -86,7 +91,7 @@ export function evSettingsMarkup(ev,schema,states) {
       const vehicles=[["","Keine Zuordnung"],...(ev.vehicles||[]).filter(v=>v.enabled).map(v=>[v.id,v.name])];
       const assignment=isVehicle?"":details("Fahrzeugzuordnung",select("Standardfahrzeug",p+"default_vehicle_id",d.default_vehicle_id,vehicles)+select("Manuelle Auswahl (hat Vorrang)",p+"selected_vehicle_id",d.selected_vehicle_id,[["","Standard verwenden"],...vehicles.slice(1)]));
       return '<article class="plant-edit"><div class="plant-head"><strong>'+escape(d.name)+'</strong><button class="danger small" type="button" data-ev-remove="'+kind+':'+i+'">Entfernen</button></div>'+
-        details("Allgemein",general,true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steuerungsentitäten (nur Zuordnung)",fieldsMarkup(true))+assignment+'</article>';
+        details("Allgemein",general+'<div class="field"><span>Home-Assistant-Gerät</span><button type="button" class="secondary" data-ev-discover="'+kind+':'+i+'">'+(d.ha_device_id?"Gerät / Entitäten prüfen":"Gerät auswählen")+'</button><small>'+escape(d.ha_device_id?"Gerät zugeordnet":"Manuelle Zuordnung weiterhin möglich")+'</small></div>',true)+details("Technische Eigenschaften",technical)+details("Messwerte und Status",fieldsMarkup(false))+details("Steuerungsentitäten (nur Zuordnung)",fieldsMarkup(true))+assignment+'</article>';
     }).join("")||'<p class="empty">Noch keine '+(isVehicle?"Fahrzeuge":"Ladepunkte")+' eingerichtet.</p>',
     isVehicle?"Ladezustand aus einer bestehenden HA-Entität ist erforderlich.":"Messwerte und vorbereitete Steuerungszuordnungen. Keine Steuerung.",
     '<button type="button" class="secondary" data-ev-add="'+kind+'">'+(isVehicle?"Fahrzeug":"Ladepunkt")+' hinzufügen</button>');
@@ -103,7 +108,9 @@ export function evLiveMarkup(ev,schema,states){
   const vehicles=(ev.vehicles||[]).filter(v=>v.enabled);
   const points=(ev.charge_points||[]).filter(p=>p.enabled);
   const assignments=points.map(p=>p.selected_vehicle_id||p.default_vehicle_id).filter(Boolean);
-  return section("Ladepunkte",points.map(p=>{
+  const protection=ev.storage_protection||defaultProtection();
+  const policyLabel={exclude:"Nicht für das Auto verwenden",buffer:"Kurzzeitige Schwankungen puffern",use:"Speicher verfügbar"}[protection.mode];
+  return section("Hausspeicherschutz",'<p>'+escape(policyLabel)+'</p>'+(protection.mode==="buffer"?'<p class="hint">'+escape(protection.buffer_power_w+" W · "+protection.buffer_duration_s+" s · "+protection.buffer_energy_kwh+" kWh pro Stunde · Mindest-SoC "+protection.minimum_soc+" %")+'</p>':""),"Vorgabe für spätere Ladesteuerung · keine aktive Steuerung",'<button type="button" class="secondary" data-ev-preview>PV-Budget berechnen</button>')+section("Ladepunkte",points.map(p=>{
     const id=p.selected_vehicle_id||p.default_vehicle_id;
     const vehicle=vehicles.find(v=>v.id===id);
     const conflict=id&&assignments.filter(x=>x===id).length>1;
