@@ -1,5 +1,9 @@
 """Reusable, independently optional rule conditions; no device commands."""
 from math import isfinite
+try:
+    from .charging_limits import rated_power_limits_kw, nominal_power_limit_kw
+except ImportError:
+    from charging_limits import rated_power_limits_kw, nominal_power_limit_kw
 
 def modules(raw, conditions, number):
     def group(key):
@@ -114,10 +118,10 @@ def nominal_pv_options(point, vehicle, rule, budget_w, bounds, measured_phases=N
         supported&={int(s) for s in str(vehicle["phases"]).split(",") if s in ("1","3")}
     phases={fixed} & supported if fixed else ({measured_phases} & supported if measured_phases not in (None,0) else supported)
     minimum=max(bounds["min"],(vehicle or {}).get("min_current_a") or 0)
-    maximum=min(bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
+    maximum=min(bounds["max"],point.get("installation_max_current_a") or bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
     result=[]
     for phase in sorted(phases):
-        power=min([budget_w,*[x["max_power_kw"]*1000 for x in (point,vehicle or {}) if x.get("max_power_kw")]])
+        power=min([budget_w,*[nominal_power_limit_kw(p,phase)*1000 for p in rated_power_limits_kw(point,vehicle)]])
         upper=min(maximum,power/(230*phase))
         if bounds["choices"]:
             choices=[v for v in bounds["choices"] if minimum<=v<=upper+1e-9]

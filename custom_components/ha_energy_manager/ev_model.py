@@ -137,6 +137,8 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
             else:
                 device["location"] = _text(obj.get("location", ""), "Standort")
                 device["auto_phase"] = _boolean(obj.get("auto_phase", False), "Wallbox-Automatik")
+                device["installation_max_current_a"] = _optional_number(obj.get("installation_max_current_a"), "Installationsgrenze je Phase (A)", 0.1, 100)
+                device["installation_max_power_kw"] = _optional_number(obj.get("installation_max_power_kw"), "Installationsgrenze (kW)", 0.1, 100)
                 device["current_step_a"] = _optional_number(obj.get("current_step_a"), "Stromschrittweite (A)", 0.01, 100)
                 for name in ("default_vehicle_id", "selected_vehicle_id"):
                     device[name] = _text(obj.get(name, ""), "Fahrzeugzuordnung", limit=64)

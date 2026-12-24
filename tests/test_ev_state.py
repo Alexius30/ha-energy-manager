@@ -29,7 +29,7 @@ class EVArchitectureTests(unittest.TestCase):
         add("energy_total","total_energy_charged",71200,"Wh")
         add("energy_session","energy_charged",8500.5,"Wh")
         for i in range(1,4):add(f"current_l{i}",f"current_l{i}",0,"A")
-        self.point={"id":"p","name":"Gemini Flex","bindings":self.bindings,"enabled":True}
+        self.point={"id":"p","name":"Gemini Flex","bindings":self.bindings,"enabled":True,"phases":"1,3","auto_phase":True}
         self.config={"ev":{"charge_points":[self.point]}}
     def set(self,role,value):
         self.states[self.bindings[role]["entity_id"]].state=str(value)

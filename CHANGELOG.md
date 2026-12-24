@@ -1,3 +1,10 @@
+## 0.9.8b8
+
+- Central API authentication stop and explicit reconnect, reduced requests. EV state reads use the existing HA WebSocket connection instead of the former REST endpoint implicated in IP bans.
+- Shared hardware setpoint limits with installation limits, simulation and read-only action trace. The rounded 11 kW three-phase nameplate permits 16 A (11.04 kW at 230 V), while current limits and actual PV budgets remain strict.
+- Interactive tariff planning axes, energy/power flows and compact consumption charts.
+- Hardware control remains locked; no new HA sensors.
+
 ## 0.9.8b7
 
 - Frei kombinierbare Tarifzonen, Preisgrenze, Zeitgrenzen, PV-Hysterese und Folgeregel-Vorschau.

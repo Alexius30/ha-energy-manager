@@ -7,7 +7,8 @@
   "config_flow": true,
   "dependencies": [
     "frontend",
-    "http"
+    "http",
+    "websocket_api"
   ],
   "documentation": "https://github.com/Alexius30/ha-energy-manager",
   "integration_type": "hub",
@@ -15,5 +16,5 @@
   "issue_tracker": "https://github.com/Alexius30/ha-energy-manager/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.9.8b7"
+  "version": "0.9.8b8"
 }

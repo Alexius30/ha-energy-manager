@@ -14,19 +14,21 @@ from ev_model import validate_ev_config
 from configuration_checks import configuration_checks
 from charging_rules import update_rules, validate_rule, preview_rule, preview_all
 from ev_state import ev_snapshot
+from charging_limits import all_capabilities
 rule_records={"revision":0,"rules":[]}
 from types import SimpleNamespace
 today=datetime.date.today().isoformat()
 price={"source":"manual","import_price":.28,"feedin_price":.072,"tariff_profiles":[{"id":"night","name":"Reduzierter Stromtarif – Nacht und Wochenende","direction":"import","price_eur_kwh":.184,"weekdays":list(range(7)),"start_time":"20:00","end_time":"05:59","enabled":True}]}
 config={"display_name":"HA Energy Manager","plants":[{"id":"pv1","name":"Photovoltaikanlage Dach Ost und West","power_entity":"sensor.long_power_name_for_home_assistant_solar_inverter","energy_entity":"sensor.pv_energy"}],"grid":{"power_entity":"sensor.grid_power","import_energy_entity":"sensor.grid_import","export_energy_entity":"sensor.grid_export"},"battery":{"power_entity":"sensor.battery","soc_entity":"sensor.soc"},"price":price,"period":"day","theme":"default"}
 config["ev"]={"vehicles":[{"id":"car","name":"Renault R4","enabled":True,"capacity_kwh":52,"max_power_kw":11,"min_current_a":6,"max_current_a":16,"phases":"1,3","standard_target":80,"bindings":{"soc":{"entity_id":"sensor.soc","mapping":{}}}}],
-              "charge_points":[{"id":"point","name":"go-e","enabled":True,"max_power_kw":11,"min_current_a":6,"max_current_a":16,"current_step_a":1,"phases":"1,3","auto_phase":True,"default_vehicle_id":"car","bindings":{"power":{"entity_id":"sensor.wallbox_power","mapping":{}},"set_phase":{"entity_id":"select.phase","mapping":{"automatic":"Auto","single_phase":"Force_1","three_phase":"Force_3"}}}}]}
+              "charge_points":[{"id":"point","name":"go-e","enabled":True,"max_power_kw":11,"min_current_a":6,"max_current_a":16,"current_step_a":1,"phases":"1,3","auto_phase":True,"default_vehicle_id":"car","bindings":{"set_current":{"entity_id":"number.current","mapping":{}},"power":{"entity_id":"sensor.wallbox_power","mapping":{}},"set_phase":{"entity_id":"select.phase","mapping":{"automatic":"Auto","single_phase":"Force_1","three_phase":"Force_3"}}}}]}
 forecast=build_tariff_forecast(price,datetime.datetime.now(datetime.timezone.utc),"Europe/Vienna")
 payload={"data":{"daily_energy":{today:{"observed_flows":["pv_generation","home_consumption","grid_import","grid_export"],"pv_generation_kwh":15,"home_consumption_kwh":20,"grid_import_kwh":8,"grid_export_kwh":3}},"daily_financials":{today:{"observed_valuations":["cost","revenue"],"grid_import_cost_eur":2.24,"feed_in_revenue_eur":.21}},"invoices":[]}}
 registry={"devices":[{"id":"wallbox","name":"go-e Gemini","manufacturer":"go-e","model":"Gemini Flex"},{"id":"car2","name":"R4 Test","manufacturer":"Renault","model":"R4"},{"id":"solar","name":"Solar Test"}],
           "entries":[{"device_id":"wallbox","entity_id":"sensor.wallbox_energy","name":"Total energy"},{"device_id":"wallbox","entity_id":"sensor.wallbox_power","name":"Charging power"},{"device_id":"wallbox","entity_id":"select.phase","name":"Phase switch mode"},{"device_id":"car2","entity_id":"sensor.car_soc","name":"Battery level"},{"device_id":"car2","entity_id":"sensor.car_range","name":"Battery autonomy"},{"device_id":"solar","entity_id":"sensor.pv_extra","name":"Solar power"}]}
 fake_states={e:SimpleNamespace(state=v,attributes={"unit_of_measurement":u},last_updated=datetime.datetime.now(datetime.timezone.utc)) for e,v,u in [("sensor.soc","64","%"),("sensor.car_soc","74","%"),("sensor.car_range","250","km"),("sensor.wallbox_power","1800","W"),("sensor.wallbox_energy","7","kWh"),("sensor.pv_extra","900","W")]}
 fake_states["select.phase"]=SimpleNamespace(state="Auto",attributes={"options":["Auto","Force_1","Force_3"]},last_updated=datetime.datetime.now(datetime.timezone.utc))
+fake_states["number.current"]=SimpleNamespace(state="6",attributes={"min":6,"max":16,"step":1,"unit_of_measurement":"A"})
 fixture="""<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}ha-icon{display:inline-block;width:20px;height:20px;background:currentColor;opacity:.5;border-radius:4px}</style>
 <ha-energy-manager-panel></ha-energy-manager-panel><script type=module>
 import "/custom_components/ha_energy_manager/www/panel.js";
@@ -36,13 +38,15 @@ const states={}; for(const [id,value,unit] of [["long_power_name_for_home_assist
 states["sensor.car_soc"]={state:"74",attributes:{unit_of_measurement:"%"}};states["sensor.car_range"]={state:"250",attributes:{unit_of_measurement:"km"}};states["sensor.pv_extra"]={state:"900",attributes:{unit_of_measurement:"W"}};
 states["sensor.wallbox_power"]={state:"1800",attributes:{unit_of_measurement:"W"}};
 states["sensor.wallbox_energy"]={state:"7",attributes:{unit_of_measurement:"kWh",state_class:"total_increasing",friendly_name:"Total energy"}};
+states["number.current"]={state:"6",attributes:{min:6,max:16,step:1,unit_of_measurement:"A"}};
 states["select.phase"]={state:"Auto",attributes:{options:["Auto","Force_1","Force_3"]}};
-const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
-</script>"""
+const EV_SNAPSHOT=__EV_SNAPSHOT__;
+const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};panel.hass={states,user:{id:"test-user"},auth:{data:{access_token:"test"}},config:{time_zone:"Europe/Vienna"},themes:{darkMode:true,themes:{"Test Dark":{"primary-background-color":"#101d35","card-background-color":"#1d2e49","primary-text-color":"#fff","secondary-text-color":"#aab4c4","divider-color":"#314461","primary-color":"#589ded"}}},callWS:async(data)=>data.type==="ha_energy_manager/ev_state"?EV_SNAPSHOT:data.type==="config/device_registry/list"?[{id:"wallbox",name:"go-e Gemini"}]:data.type==="config/entity_registry/list"?[{device_id:"wallbox",entity_id:"sensor.wallbox_energy",name:"Total energy"},{device_id:"wallbox",entity_id:"sensor.wallbox_power",name:"Charging power"},{device_id:"wallbox",entity_id:"select.phase",name:"Phase switch mode"}]:Object.fromEntries(data.statistic_ids.map(id=>[id,Array.from({length:12},(_,i)=>({start:Date.now()-i*3600000,change:i*.1,mean:i*100}))]))};window.panel=panel;
+</script>""".replace("__EV_SNAPSHOT__",json.dumps(ev_snapshot(config["ev"],fake_states.get)))
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
-  data={"/api/ha_energy_manager/charging_rules":rule_records,"/api/ha_energy_manager/ev_state":ev_snapshot(config["ev"],fake_states.get),"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
+  data={"/api/ha_energy_manager/charging_rules":{**rule_records,"capabilities":all_capabilities(config,fake_states.get)},"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
   return super().do_GET()
  def do_POST(self):
@@ -51,10 +55,10 @@ class Handler(SimpleHTTPRequestHandler):
   if self.path=="/api/ha_energy_manager/charging_rules":
    if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")
    elif value.get("action")=="set_preview_enabled":
-    result=rule_records # Incomplete fixture must not be activated.
+    result={**rule_records,"capabilities":all_capabilities(config,fake_states.get)} # Incomplete fixture must not be activated.
    else:
     rule_records=update_rules(rule_records,value)
-    result=rule_records
+    result={**rule_records,"capabilities":all_capabilities(config,fake_states.get)}
   elif self.path=="/api/ha_energy_manager/charging_preview":
    result=preview_rule(validate_rule(value),config,fake_states.get,"Europe/Vienna")
   elif self.path=="/api/ha_energy_manager/configuration_checks":
@@ -71,6 +75,7 @@ with sync_playwright() as pw:
  browser=pw.chromium.launch(headless=True,args=["--no-sandbox"],executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None)
  page=browser.new_page(viewport={"width":1280,"height":900})
  page.on("pageerror",lambda e: errors.append(str(e)))
+ page.on("request",lambda r: errors.append("Unexpected legacy EV REST request") if "/api/ha_energy_manager/ev_state" in r.url else None)
  page.goto(f"http://127.0.0.1:{server.server_port}/")
  page.locator("ha-energy-manager-panel .metric").first.wait_for()
  page.locator("#forecast-content .metric").first.wait_for()
@@ -78,7 +83,7 @@ with sync_playwright() as pw:
   page.set_viewport_size({"width":width,"height":900})
   for name in ["overview","tariffs","analysis","costs","charging","settings"]:
    page.locator(f'#main-navigation [data-page="{name}"]').click()
-   if name=="tariffs": page.locator(".timeline-interval").first.wait_for()
+   if name=="tariffs": page.locator(".timeline-hit").first.wait_for(state="attached")
    if name in ["analysis","costs"]: page.locator("#period-select").wait_for()
    if name=="analysis": page.locator(".energy-chart").first.wait_for()
    page.wait_for_timeout(150)
@@ -149,7 +154,8 @@ with sync_playwright() as pw:
  assert len({r["priority"] for r in rule_records["rules"]})==2
  page.locator("[data-rule-new]").click()
  page.locator(".rule-editor input[name=name]").fill("Sofortladen")
- page.locator(".rule-editor input[name=current_a]").fill("6")
+ page.locator(".rule-editor select[name=charge_point_id]").select_option("point")
+ page.locator(".rule-editor select[name=current_a]").select_option("6")
  page.locator(".rule-editor button[type=submit]").click()
  page.get_by_text("Sofortladen · ohne Tarif-, Zeit- oder PV-Bedingung",exact=True).wait_for()
  assert page.locator(".rule-preview .timeline").count()==0
@@ -208,8 +214,8 @@ with sync_playwright() as pw:
  page.get_by_text("Einstellungen gespeichert.",exact=True).wait_for()
  assert page.locator("#dashboard-title").inner_text()=="Neuer Name"
  page.locator('#main-navigation [data-page="tariffs"]').click()
- page.locator(".timeline-interval").first.wait_for()
- page.locator(".timeline-interval").first.click()
+ page.locator(".timeline-hit").first.wait_for(state="attached")
+ page.locator(".timeline-hit").first.click()
  assert "€/kWh" in page.locator(".timeline-detail").inner_text()
  print("interaction OK, errors:",errors)
  assert not errors,errors
