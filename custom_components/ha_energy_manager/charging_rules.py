@@ -6,14 +6,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 try:
-    from .rule_conditions import modules, time_allowed, follow_up_check
+    from .rule_conditions import modules, time_allowed, follow_up_check, nominal_pv_options
     from .tariff_forecast import build_tariff_forecast
     from .storage_protection import preview_from_config
     from .ev_state import effective_limits, point_state
     from .configuration_checks import configuration_checks
     from .entity_bindings import FIELDS, read_binding, field, amp_options
 except ImportError:
-    from rule_conditions import modules, time_allowed, follow_up_check
+    from rule_conditions import modules, time_allowed, follow_up_check, nominal_pv_options
     from tariff_forecast import build_tariff_forecast
     from storage_protection import preview_from_config
     from ev_state import effective_limits, point_state
@@ -124,7 +124,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
         programs = point_report.get("functions",[])
         names = {"Schnellladen"}
         for k, label in (("price","Tarifoptimiertes Laden"),("pv","PV-Überschussladen"),("soc","Laden bis Ziel-SoC")):
-            if (k=="price" and uses_price) or (k=="pv" and uses_pv) or (k=="soc" and (k in rule["conditions"] or rule["follow_up"]["enabled"])): names.add(label)
+            if (k=="price" and uses_price and (config.get("price",{}).get("source") not in ("manual","ha_entity") or rule["tariff"]["max_price"] is not None and (rule["tariff"]["zone_ids"] is None or "base_import" in rule["tariff"]["zone_ids"]))) or (k=="pv" and uses_pv) or (k=="soc" and (k in rule["conditions"] or rule["follow_up"]["enabled"])): names.add(label)
         if rule["phase"]:
             checks.append(point_report.get("phase_modes",{}).get(rule["phase"],{"label":"Phasenmodus","status":"invalid","detail":"Gewählter Modus wird vom Ladepunkt nicht unterstützt","solution":"Technische Eigenschaften und Phasenmodus in E-Auto prüfen."}))
         seen = set()
@@ -213,10 +213,12 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
             left = right
     if uses_pv and budget["quality"] != "valid":
         checks.append({"label":"PV-Leistungsbudget","status":"offline","detail":"Vollständige aktuelle Messwerte fehlen","solution":"Netz-, PV-, Speicher- und Ladepunkt-Leistung in der Konfigurationsprüfung überprüfen."})
-    if uses_pv and power is not None and budget["available_w"] is not None and rule["pv"]["grid_kw"] is not None and budget["available_w"] + rule["pv"]["grid_kw"]*1000 < power*1000:
-        live = ("outside","PV- und Netzbudget reichen für den eingestellten Ladestrom nicht aus")
-    ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     physical = point_state(point,get_state) if point else {}
+    options=[]
+    if uses_pv and point and budget["available_w"] is not None and rule["pv"]["grid_kw"] is not None:
+        options=nominal_pv_options(point,vehicle,rule,budget["available_w"]+rule["pv"]["grid_kw"]*1000,physical.get("limits"),physical.get("active_phases"))
+        if not options and live[0]=="eligible": live=("outside","Kein zulässiger Ladestrom im PV- und Netzbudget")
+    ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     connection = physical.get("connected")
     # Keep condition and readiness semantics separate; a fulfilled condition
     # never implies that a disconnected vehicle is actually able to charge.
@@ -231,7 +233,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     # Upper bound, not a charging forecast; no assumption about connection/SoC.
     energy = round(power*hours,2) if (uses_time or uses_price) and power is not None and ready else None
     cost = round(sum(power*(datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600*w["price"] for w in eligible),2) if uses_price and energy is not None and all(w["price"] is not None for w in eligible) else None
-    return dict(follow_up=follow, uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"]),
+    return dict(follow_up=follow, uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"],pv_options=options,pv_observation=(runtime or {}).get(rule["id"])),
                 power_kw=power,energy_upper_kwh=energy,grid_cost_upper_eur=cost,activation_allowed=False,activation_reason=ACTIVATION_LOCK)
 
 

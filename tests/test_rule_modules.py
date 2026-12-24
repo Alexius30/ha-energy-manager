@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 sys.path.insert(0,str(Path(__file__).parents[1]/"custom_components"/"ha_energy_manager"))
 from charging_rules import validate_rule, evaluate, preview_all, update_rules, migrate_rule_modules, preview_rule
-from rule_conditions import pv_transition, follow_up_check
+from rule_conditions import pv_transition, follow_up_check, nominal_pv_options
 
 ZONE="Europe/Vienna"
 NOW=datetime(2026,12,24,20,tzinfo=timezone.utc)
@@ -79,3 +79,12 @@ class RuleModuleTests(unittest.TestCase):
         self.assertEqual(plan["rules"][2]["hours"]["conditional"],48)
         self.assertAlmostEqual(plan["rules"][1]["price_stats"]["average"],.15)
         self.assertEqual(plan["forecast"]["start"],plan["start"])
+
+    def test_pv_dynamic_current_and_nominal_phase_candidates(self):
+        point={"phases":"1,3","max_power_kw":11}
+        bounds={"min":6,"max":16,"step":1,"choices":[]}
+        r={"current_a":16,"phase":"automatic"}
+        self.assertEqual(nominal_pv_options(point,None,r,1500,bounds),[{"phases":1,"current_a":6,"power_kw":1.38}])
+        self.assertEqual(nominal_pv_options(point,None,r,1500,bounds,3),[])
+        self.assertEqual(nominal_pv_options(point,None,r,4000,bounds)[0]["current_a"],16)
+        self.assertEqual(nominal_pv_options(point,None,r,4800,bounds)[1]["current_a"],6)

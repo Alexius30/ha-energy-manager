@@ -101,3 +101,30 @@ def follow_up_check(rule, rules, soc=None, moment=None):
     eligible=moment is not None and moment.strftime("%H:%M")>=f["time"] and soc is not None and soc<f["minimum_soc"]
     return {"status":"ready","detail":"Folgeregel unter eigenen Bedingungen prüfen" if eligible else "Mindestladestand zum Prüfzeitpunkt kontrollieren",
             "would_follow":bool(eligible),"target":target["name"]}
+
+def nominal_pv_options(point, vehicle, rule, budget_w, bounds, measured_phases=None):
+    """Theoretical permissible setpoints; never infer active phases from mode.
+    A PV rule's configured current is the upper limit, not a fixed demand.
+    """
+    if not point or not bounds or budget_w is None or rule.get("current_a") is None:
+        return []
+    fixed={"single_phase":1,"three_phase":3}.get(rule.get("phase"))
+    supported={int(s) for s in str(point.get("phases") or "").split(",") if s in ("1","3")}
+    if vehicle and vehicle.get("phases"):
+        supported&={int(s) for s in str(vehicle["phases"]).split(",") if s in ("1","3")}
+    phases={fixed} & supported if fixed else ({measured_phases} & supported if measured_phases not in (None,0) else supported)
+    minimum=max(bounds["min"],(vehicle or {}).get("min_current_a") or 0)
+    maximum=min(bounds["max"],rule["current_a"],(vehicle or {}).get("max_current_a") or bounds["max"])
+    result=[]
+    for phase in sorted(phases):
+        power=min([budget_w,*[x["max_power_kw"]*1000 for x in (point,vehicle or {}) if x.get("max_power_kw")]])
+        upper=min(maximum,power/(230*phase))
+        if bounds["choices"]:
+            choices=[v for v in bounds["choices"] if minimum<=v<=upper+1e-9]
+            current=max(choices,default=None)
+        else:
+            from math import floor
+            current=round(bounds["min"]+floor((upper-bounds["min"])/bounds["step"]+1e-9)*bounds["step"],6)
+        if current is not None and minimum<=current<=maximum:
+            result.append({"phases":phase,"current_a":current,"power_kw":round(current*230*phase/1000,3)})
+    return result
