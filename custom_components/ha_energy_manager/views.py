@@ -297,6 +297,8 @@ class EnergyConfigView(HomeAssistantView):
             })
             try:
                 coordinator.configure_ev_tracking()
+                if tracker:=entry.get("rule_tracker"):
+                    tracker.configure()
                 await coordinator.async_request_refresh()
             except Exception:
                 _LOGGER.exception("Configuration saved; refreshing live readings failed")
@@ -616,7 +618,7 @@ class EnergyExportView(HomeAssistantView):
 
 
 class ChargingRulesView(HomeAssistantView):
-    """Read/write inactive rule drafts only. Never invokes a HA service."""
+    """Read/write rule drafts and preview state. Never invokes a HA service."""
     url = "/api/ha_energy_manager/charging_rules"
     name = "api:ha_energy_manager:charging_rules"
     requires_auth = True
@@ -639,19 +641,34 @@ class ChargingRulesView(HomeAssistantView):
         entry = _stored_entry(self.hass)
         if entry is None:
             raise web.HTTPServiceUnavailable()
-        async with entry["storage_lock"]:
-            data = entry["stored_data"]
-            try:
-                payload = await request.json()
-                records = update_rules(data.get("charging_rules", {"revision":0,"rules":[]}), payload)
-            except (ValueError, TypeError) as err:
-                raise web.HTTPBadRequest(text=str(err)) from err
-            candidate = {**data, "charging_rules": records}
-            try:
-                await entry["store"].async_save(candidate)
-            except Exception as err:
-                raise web.HTTPInternalServerError(text="Regel nicht gespeichert; bisheriger Stand bleibt erhalten.") from err
-            data["charging_rules"] = records
+        from .rule_controls import calculate, change_enabled, signal
+        from homeassistant.exceptions import HomeAssistantError
+        from homeassistant.helpers.dispatcher import async_dispatcher_send
+        try:
+            payload = await request.json()
+            if not isinstance(payload,dict):
+                raise ValueError("Ungültige Anfrage.")
+            if payload.get("action")=="plan":
+                result=await calculate(self.hass,entry["stored_data"],runtime=getattr(entry.get("rule_tracker"),"states",{}))
+                return self.json(result)
+            if payload.get("action")=="set_preview_enabled":
+                raw=payload.get("rule",{})
+                if not isinstance(raw,dict) or type(raw.get("enabled")) is not bool or type(payload.get("revision")) is not int or raw["enabled"] and payload.get("confirm") is not True:
+                    raise ValueError("Aktivierung der Vorschau ausdrücklich bestätigen.")
+                records=await change_enabled(self.hass,entry,raw.get("id"),raw["enabled"],revision=payload["revision"])
+                return self.json(records)
+            async with entry["storage_lock"]:
+                data=entry["stored_data"]
+                records=update_rules(data.get("charging_rules",{"revision":0,"rules":[]}),payload)
+                candidate={**data,"charging_rules":records}
+                try:
+                    await entry["store"].async_save(candidate)
+                except Exception as err:
+                    raise web.HTTPInternalServerError(text="Regel nicht gespeichert; bisheriger Stand bleibt erhalten.") from err
+                data["charging_rules"]=records
+            async_dispatcher_send(self.hass,signal(entry["coordinator"].entry.entry_id))
+        except (ValueError,TypeError,HomeAssistantError) as err:
+            raise web.HTTPBadRequest(text=str(err)) from err
         return self.json(records)
 
 
@@ -671,13 +688,12 @@ class ChargingPreviewView(HomeAssistantView):
         if entry is None:
             raise web.HTTPServiceUnavailable()
         try:
-            rule = validate_rule(await request.json())
-            config = json.loads(json.dumps(entry["stored_data"].get("app_config", {})))
-            # Snapshot only configured references; no HA state-machine access from worker.
-            ids = set(re.findall(r'"([a-z0-9_]+\.[a-z0-9_]+)"', json.dumps(config)))
-            states = {entity: self.hass.states.get(entity) for entity in ids}
-            services = {(domain, name) for domain, entries in self.hass.services.async_services().items() for name in entries}
-            result = await self.hass.async_add_executor_job(preview_rule, rule, config, states.get, self.hass.config.time_zone, None, lambda d,s: (d,s) in services)
+            from .rule_controls import calculate
+            raw=await request.json()
+            rule=validate_rule(raw)
+            if isinstance(raw.get("id"),str):
+                rule["id"]=raw["id"]
+            result=await calculate(self.hass,entry["stored_data"],rule)
         except (ValueError, TypeError, KeyError) as err:
             raise web.HTTPBadRequest(text=str(err)) from err
         return self.json(result)

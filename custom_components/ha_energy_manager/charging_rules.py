@@ -6,12 +6,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 try:
+    from .rule_conditions import modules, time_allowed, follow_up_check, nominal_pv_options
     from .tariff_forecast import build_tariff_forecast
     from .storage_protection import preview_from_config
     from .ev_state import effective_limits, point_state
     from .configuration_checks import configuration_checks
     from .entity_bindings import FIELDS, read_binding, field, amp_options
 except ImportError:
+    from rule_conditions import modules, time_allowed, follow_up_check, nominal_pv_options
     from tariff_forecast import build_tariff_forecast
     from storage_protection import preview_from_config
     from ev_state import effective_limits, point_state
@@ -57,48 +59,64 @@ def validate_rule(raw, previous=None):
     current = raw.get("current_a")
     if current is not None:
         current = number(current, "Ladestrom (A)", .1, 100)
+    tariff,pv,follow,control = modules(raw, clean, number)
     return dict(id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
-                version=1, name=name, charge_point_id=string("charge_point_id"), priority=int(priority) if priority is not None else None,
+                version=2, tariff=tariff, pv=pv, follow_up=follow, ha_control=control, name=name, charge_point_id=string("charge_point_id"), priority=int(priority) if priority is not None else None,
                 conditions=clean, start_time=start, end_time=end, phase=phase, current_a=current,
                 enabled=False, status="inactive")
 
 
-def evaluate(rule, local_time, *, price=None, pv=None, soc=None):
-    """Pure AND conditions; missing input never triggers a rule."""
-    t = local_time.strftime("%H:%M")
-    start, end = rule["start_time"], rule["end_time"]
-    if bool(start) != bool(end) or start and start == end:
-        return "conditional", "Zeitfenster unvollständig oder Beginn gleich Ende"
-    if start and not (start <= t < end if start < end else t >= start or t < end):
-        return "outside", "Außerhalb des Zeitfensters"
-    missing = []
-    for key, value in (("price", price), ("pv", pv), ("soc", soc)):
-        limit = rule["conditions"].get(key)
-        if limit is None:
-            continue
-        if value is None or not isfinite(value):
-            missing.append(CONDITIONS[key][0])
-        elif (key == "price" and value > limit) or (key == "pv" and value < limit) or (key == "soc" and value >= limit):
-            return "outside", CONDITIONS[key][0] + " nicht erfüllt"
-    return ("conditional", ", ".join(missing)+" unbekannt") if missing else ("eligible", "Bedingungen erfüllt")
+def evaluate(rule, local_time, *, price=None, pv=None, soc=None, tariff_id=None, profile=None, future=False,pv_observation=None):
+    """AND across enabled blocks; OR within the tariff allowlist."""
+    start,end=rule["start_time"],rule["end_time"]
+    if start and start==end:
+        return "conditional","Beginn gleich Ende"
+    tariff=rule["tariff"]
+    if not time_allowed(local_time,start,end,profile if tariff["enabled"] and tariff["zone_ids"] is not None else None):
+        return "outside","Außerhalb des Zeitfensters"
+    missing=[]
+    if tariff["enabled"]:
+        ids=tariff["zone_ids"]
+        if ids==[] or ids is None and tariff["max_price"] is None: missing.append("Tarifauswahl")
+        elif ids is not None and tariff_id not in ids: return "outside","Tarifzone nicht freigegeben"
+        cap=tariff["max_price"]
+        if cap is not None:
+            if price is None or not isfinite(price): missing.append("Strompreis")
+            elif price>cap: return "outside","Preisobergrenze überschritten"
+    settings=rule["pv"]
+    if settings["enabled"]:
+        if any(settings.get(k) is None for k in ("start_w","stop_w","start_min","stop_min","grid_kw")) or settings["stop_w"]>settings["start_w"]:
+            missing.append("PV-Konfiguration")
+        elif future or pv is None or not isfinite(pv): missing.append("PV-Überschuss")
+        elif pv_observation is not None:
+            if not pv_observation["active"]: return "conditional",pv_observation["reason"]
+        elif pv<settings["start_w"]: return "outside","PV-Startschwelle nicht erreicht"
+        elif settings["start_min"]>0: missing.append("PV-Startdauer (noch nicht nachgewiesen)")
+    target=rule["conditions"].get("soc")
+    if target is not None:
+        if soc is None or not isfinite(soc): missing.append("Fahrzeug-SoC")
+        elif soc>=target: return "outside","Ladeziel erreicht"
+    return ("conditional",", ".join(missing)+" · Prüfung erforderlich") if missing else ("eligible","Bedingungen erfüllt")
 
-
-def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
+def preview_rule(rule, config, get_state, zone, now=None, has_service=None, records=None, shared_forecast=None, runtime=None):
     now = now or datetime.now(timezone.utc)
+    rule = {**rule, **{k:v for k,v in validate_rule(rule).items() if k in ("tariff","pv","follow_up","ha_control")}}
+    uses_price=rule["tariff"]["enabled"]
+    uses_pv=rule["pv"]["enabled"]
     ev = config.get("ev", {})
     point = next((p for p in ev.get("charge_points", []) if p["id"] == rule["charge_point_id"] and p.get("enabled", True)), None)
     vehicle_id = (point.get("selected_vehicle_id") or point.get("default_vehicle_id")) if point else None
     vehicle = next((v for v in ev.get("vehicles", []) if v["id"] == vehicle_id and v.get("enabled", True)), None)
     # Unused economic/PV conditions must not cause reads or checks on those inputs.
     relevant = {**config}
-    if "price" not in rule["conditions"]: relevant["price"] = {}
-    if "pv" not in rule["conditions"]: relevant.update(grid={},battery={},plants=[])
+    if not uses_price: relevant["price"] = {}
+    if not uses_pv: relevant.update(grid={},battery={},plants=[])
     report = configuration_checks(relevant, get_state, has_service)
     checks = []
     if not rule["name"]:
         checks.append({"label":"Regelname","status":"missing","detail":"Name fehlt","solution":"Eindeutigen Namen im Regeleditor eintragen."})
-    if bool(rule["start_time"]) != bool(rule["end_time"]) or rule["start_time"] and rule["start_time"] == rule["end_time"]:
-        checks.append({"label":"Zeitfenster","status":"missing","detail":"Beginn und Ende müssen unterschiedlich und beide angegeben sein.","solution":"Zweite Uhrzeit ergänzen oder beide Felder leeren."})
+    if rule["start_time"] and rule["start_time"] == rule["end_time"]:
+        checks.append({"label":"Zeitfenster","status":"missing","detail":"Beginn und Ende dürfen nicht gleich sein.","solution":"Eine Grenze entfernen oder unterschiedliche Uhrzeiten wählen."})
     if not point:
         checks.append({"label":"Aktiver Ladepunkt", "status":"missing", "detail":"Kein aktiver Ladepunkt ausgewählt","solution":"Im Regeleditor einen aktivierten Ladepunkt auswählen."})
     else:
@@ -106,7 +124,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
         programs = point_report.get("functions",[])
         names = {"Schnellladen"}
         for k, label in (("price","Tarifoptimiertes Laden"),("pv","PV-Überschussladen"),("soc","Laden bis Ziel-SoC")):
-            if k in rule["conditions"]: names.add(label)
+            if (k=="price" and uses_price and (config.get("price",{}).get("source") not in ("manual","ha_entity") or rule["tariff"]["max_price"] is not None and (rule["tariff"]["zone_ids"] is None or "base_import" in rule["tariff"]["zone_ids"]))) or (k=="pv" and uses_pv) or (k=="soc" and (k in rule["conditions"] or rule["follow_up"]["enabled"])): names.add(label)
         if rule["phase"]:
             checks.append(point_report.get("phase_modes",{}).get(rule["phase"],{"label":"Phasenmodus","status":"invalid","detail":"Gewählter Modus wird vom Ladepunkt nicht unterstützt","solution":"Technische Eigenschaften und Phasenmodus in E-Auto prüfen."}))
         seen = set()
@@ -150,28 +168,35 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
         phase_mapping = point.get("bindings",{}).get("set_phase",{}).get("mapping",{})
         if rule["phase"] not in phase_mapping:
             checks.append({"label":"Gewählter Phasenmodus","status":"missing","detail":"Konkrete HA-Option fehlt","solution":"Phasenmodus einstellen und vorhandene Auswahl (z.B. Auto) zuordnen."})
-    uses_price = "price" in rule["conditions"]
-    uses_pv = "pv" in rule["conditions"]
     uses_time = bool(rule["start_time"] or rule["end_time"])
     price_config = config.get("price", {}) if uses_price else {}
     binding = read_binding({"entity_id":price_config.get("price_entity")},field("Preis",unit="€/kWh",minimum=0,maximum=100),get_state,now)
     live_price = binding["value"] if binding["quality"] == "valid" else None
-    forecast = build_tariff_forecast(price_config, now, zone, live_price) if uses_price else {
+    forecast = (shared_forecast or build_tariff_forecast(price_config, now, zone, live_price)) if uses_price else {
         "start":now.isoformat(), "end":(now+timedelta(hours=48)).isoformat(), "time_zone":zone,
         "current":{"import":{"price_eur_kwh":None,"source":"not_required"}},
         "lanes":{"import":[{"start":now.isoformat(),"end":(now+timedelta(hours=48)).isoformat(),
                             "tariff":{"price_eur_kwh":None,"source":"not_required"}}]}}
 
-    if price_config.get("source") not in ("manual","ha_entity"):
+    if uses_price and price_config.get("source") not in ("manual","ha_entity"):
         forecast["current"]["import"].update(price_eur_kwh=None,source="unknown")
         for segment in forecast["lanes"]["import"]:
             segment["tariff"].update(price_eur_kwh=None,source="unknown")
-    budget = preview_from_config(config, get_state, now) if uses_pv else {"quality":"not_required","available_w":None}
-    soc = read_binding(vehicle.get("bindings",{}).get("soc",{}),FIELDS["vehicles"]["soc"],get_state,now) if vehicle and "soc" in rule["conditions"] else {}
+    price_profiles={p["id"]:p for p in price_config.get("tariff_profiles",[]) if p.get("direction")=="import"}
+    selected=rule["tariff"]["zone_ids"]
+    if uses_price and (selected==[] or selected is None and rule["tariff"]["max_price"] is None or selected is not None and any(i!="base_import" and (i not in price_profiles or not price_profiles[i].get("enabled",True)) for i in selected)):
+        checks.append({"label":"Tarifauswahl","status":"missing","detail":"Tarifauswahl fehlt oder enthält nicht verfügbare Zonen.","solution":"Aktive Bezugstarife auswählen oder Preisobergrenze festlegen."})
+    if uses_pv and (any(rule["pv"][k] is None for k in ("start_w","stop_w","start_min","stop_min","grid_kw")) or rule["pv"]["stop_w"]>rule["pv"]["start_w"]):
+        checks.append({"label":"PV-Hysterese","status":"missing","detail":"PV-Grenzen unvollständig oder Stoppschwelle größer als Startschwelle.","solution":"Alle PV-Grenzen setzen; Stopp ≤ Start."})
+    budget_config=config if rule["pv"]["protection"]=="inherit" else {**config,"ev":{**ev,"storage_protection":{**ev.get("storage_protection",{}),"mode":"exclude"}}}
+    budget = preview_from_config(budget_config, get_state, now,rule["charge_point_id"]) if uses_pv else {"quality":"not_required","available_w":None}
+    soc = read_binding(vehicle.get("bindings",{}).get("soc",{}),FIELDS["vehicles"]["soc"],get_state,now) if vehicle and ("soc" in rule["conditions"] or rule["follow_up"]["enabled"]) else {}
     current_tariff = forecast["current"]["import"]
     current_price = current_tariff["price_eur_kwh"] if current_tariff["source"] != "fallback" else None
-    live = evaluate(rule, now.astimezone(ZoneInfo(zone)), price=current_price, pv=budget["available_w"],
+    live = evaluate(rule, now.astimezone(ZoneInfo(zone)), price=current_price, pv=budget.get("pv_w"), tariff_id=current_tariff.get("id"), profile=price_profiles.get(current_tariff.get("id")),pv_observation=(runtime or {}).get(rule["id"]),
                     soc=soc.get("value") if soc.get("quality") == "valid" else None)
+    follow=follow_up_check(rule,records or [],soc.get("value") if soc.get("quality")=="valid" else None,now.astimezone(ZoneInfo(zone)))
+    if follow and follow["status"]!="ready": checks.append({"label":"Folgeregel","status":follow["status"],"detail":follow["detail"],"solution":"Andere passende Laderegel und Mindest-SoC wählen."})
     # Forecast never extrapolates reactive inputs. Split at minute and exact tariff boundaries.
     windows = []
     z = ZoneInfo(zone)
@@ -180,18 +205,20 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
         price = segment["tariff"]["price_eur_kwh"]
         while left < end:
             right = min(end,left.replace(second=0,microsecond=0)+timedelta(minutes=1)) if uses_time else end
-            status, reason = evaluate(rule,left.astimezone(z),price=price)
+            status, reason = evaluate(rule,left.astimezone(z),price=price,tariff_id=segment["tariff"].get("id"),profile=price_profiles.get(segment["tariff"].get("id")),future=True)
             if windows and (windows[-1]["status"],windows[-1]["reason"],windows[-1]["price"]) == (status,reason,price):
                 windows[-1]["end"] = right.isoformat()
             else:
                 windows.append(dict(start=left.isoformat(),end=right.isoformat(),status=status,reason=reason,price=price))
             left = right
-    if "pv" in rule["conditions"] and budget["quality"] != "valid":
+    if uses_pv and budget["quality"] != "valid":
         checks.append({"label":"PV-Leistungsbudget","status":"offline","detail":"Vollständige aktuelle Messwerte fehlen","solution":"Netz-, PV-, Speicher- und Ladepunkt-Leistung in der Konfigurationsprüfung überprüfen."})
-    if "pv" in rule["conditions"] and power is not None and live[0] == "eligible" and budget["available_w"] < power*1000:
-        live = ("outside","PV-Überschuss reicht für den eingestellten Ladestrom nicht aus")
-    ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     physical = point_state(point,get_state) if point else {}
+    options=[]
+    if uses_pv and point and budget["available_w"] is not None and rule["pv"]["grid_kw"] is not None:
+        options=nominal_pv_options(point,vehicle,rule,budget["available_w"]+rule["pv"]["grid_kw"]*1000,physical.get("limits"),physical.get("active_phases"))
+        if not options and live[0]=="eligible": live=("outside","Kein zulässiger Ladestrom im PV- und Netzbudget")
+    ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     connection = physical.get("connected")
     # Keep condition and readiness semantics separate; a fulfilled condition
     # never implies that a disconnected vehicle is actually able to charge.
@@ -206,7 +233,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None):
     # Upper bound, not a charging forecast; no assumption about connection/SoC.
     energy = round(power*hours,2) if (uses_time or uses_price) and power is not None and ready else None
     cost = round(sum(power*(datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600*w["price"] for w in eligible),2) if uses_price and energy is not None and all(w["price"] is not None for w in eligible) else None
-    return dict(uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"]),
+    return dict(follow_up=follow, uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"],pv_options=options,pv_observation=(runtime or {}).get(rule["id"])),
                 power_kw=power,energy_upper_kwh=energy,grid_cost_upper_eur=cost,activation_allowed=False,activation_reason=ACTIVATION_LOCK)
 
 
@@ -222,6 +249,12 @@ def update_rules(records, payload):
     old = next((r for r in rules if r["id"] == raw.get("id")),None)
     if action == "activate":
         raise ValueError(ACTIVATION_LOCK)
+    if action == "set_preview_enabled" and old:
+        if type(raw.get("enabled")) is not bool:
+            raise ValueError("Ungültiger Regelstatus.")
+        new={**old,"enabled":raw["enabled"],"status":"preview" if raw["enabled"] else "inactive","revision":old["revision"]+1}
+        rules[rules.index(old)]=new
+        return {**records,"revision":records["revision"]+1,"rules":rules}
     if action == "delete" and old:
         rules.remove(old)
     elif action == "save":
@@ -259,3 +292,37 @@ def migrate_priorities(records):
     if not changes:
         return records
     return {**records,"rules":rules,"revision":records["revision"]+1,"priority_notice":"Doppelte bisherige Prioritäten bereinigt: "+ "; ".join(changes)}
+
+
+def migrate_rule_modules(records):
+    rules=[]
+    for rule in records["rules"]:
+        if rule.get("version")==1:
+            clean=validate_rule(rule,rule)
+            rules.append({**clean,"revision":rule["revision"]+1})
+        else: rules.append(rule)
+    return {**records,"rules":rules,"revision":records["revision"]+1} if rules!=records["rules"] else records
+
+
+def preview_all(records, config, get_state, zone, now=None, has_service=None,runtime=None):
+    """One clock, one tariff forecast; no per-rule future PV assumptions."""
+    now=now or datetime.now(timezone.utc)
+    price=config.get("price",{})
+    needs_price=any(validate_rule(r)["tariff"]["enabled"] for r in records)
+    f=build_tariff_forecast(price,now,zone) if needs_price else None
+    if f:
+        # Current live reading is not available in a future schedule; each rule
+        # calculates current price separately below.
+        binding=read_binding({"entity_id":price.get("price_entity")},field("Preis",unit="€/kWh",minimum=0,maximum=100),get_state,now)
+        if price.get("source")=="ha_entity" and f["current"]["import"]["source"]=="fallback" and binding["quality"]=="valid":
+            f["current"]["import"].update(price_eur_kwh=binding["value"],source="sensor")
+    rows=[]
+    for rule in sorted(records,key=lambda r:r["priority"]):
+        p=preview_rule(rule,config,get_state,zone,now,has_service,records,f,runtime)
+        durations={status:round(sum((datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600 for w in p["windows"] if w["status"]==status),2) for status in ("eligible","conditional","outside")}
+        known=[w for w in p["windows"] if w["status"]!="outside" and w["price"] is not None]
+        price_hours=[((datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600,w["price"]) for w in known]
+        duration=sum(h for h,_ in price_hours)
+        stats={"min":min((v for _,v in price_hours),default=None),"max":max((v for _,v in price_hours),default=None),"average":sum(h*v for h,v in price_hours)/duration if duration else None}
+        rows.append({"price_stats":stats,"id":rule["id"],"name":p["rule_name"],"point":p["point_name"],"priority":rule["priority"],"enabled":rule.get("enabled",False),"ready":p["ready"],"windows":p["windows"],"hours":durations,"live":p["live"],"energy_upper_kwh":p["energy_upper_kwh"],"grid_cost_upper_eur":p["grid_cost_upper_eur"]})
+    return {"start":now.isoformat(),"end":(now+timedelta(hours=48)).isoformat(),"time_zone":zone,"forecast":f,"rules":rows}

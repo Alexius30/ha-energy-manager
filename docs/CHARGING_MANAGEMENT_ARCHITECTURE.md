@@ -147,3 +147,38 @@ Tariff rules can preview exact known tariff windows. PV-surplus rules are reacti
 - go-e API v2: `car` defines Idle, Charging, WaitCar, Complete, Error. Idle is the disconnected state, WaitCar is waiting for the connected car. The `frc` force state is Neutral/Off/On, and `alw` is read-only status, not the command. The device's exposed number or explicit ampere select is used for current, and actual HA options for `psm` are used for phase selection. See [go-e API keys](https://github.com/goecharger/go-eCharger-API-v2/blob/main/API_KEYS_FIRMWARE/apikeys-en.md) and [MQTT HA integration](https://github.com/syssi/homeassistant-goecharger-mqtt). Names depend on firmware and integration.
 - Renault's [HA integration](https://www.home-assistant.io/integrations/renault/) exposes model-dependent battery percentage, plug/charging state, range, remaining charge time and available battery energy. Available energy is not nominal capacity. The [HA sensor implementation](https://github.com/home-assistant/core/blob/dev/homeassistant/components/renault/sensor.py) distinguishes actual charging power (W, may be displayed in kW) from admissible charging power (kW). Optional fields remain optional; select measured wallbox power for control. No duplicate HA entities are created.
 - A fault enum can map its explicitly known no-fault value; other reported values are treated conservatively as faults. Existing mappings remain user-controlled; known go-e polarity mistakes are flagged with specific corrections. Activation continues to be blocked until execution and hardware safety checks are implemented.
+
+### b7 — Freie Bausteine und gemeinsame Planung
+
+Keine fest vorgegebenen Lademodi: Jede Regel besteht aus frei kombinierbaren
+Zeitgrenzen, optionaler Tarif-Whitelist (ODER innerhalb der Auswahl), optionalem
+Preislimit, PV-Hysterese und Ladeziel (UND zwischen aktiven Bedingungen).
+Nur Beginn oder Ende ist zulässig; die andere Grenze folgt bei ausgewählten
+Tarifen der tatsächlichen Tarifperiode, sonst Mitternacht. Historische
+Tarif-Endminuten bleiben wie im zentralen Tarifmodell inklusive.
+Bei unvollständigen Regeln ist das Speichern erlaubt, die Vorschau-Aktivierung
+setzt eine bestandene Konfigurationsprüfung voraus. Version 1 wird auf Version 2
+migriert; gespeicherte Regeln behalten IDs und Prioritäten.
+
+Die gemeinsame 48-Stunden-Planung zeigt die eigenen Zeitfenster aller Regeln
+mit Preisdiagramm, bedingten Zeitstreifen und Kennzahlen; sie ist kein
+Optimierungsergebnis und addiert konkurrierende Regeln nicht. PV- und SoC-Werte
+werden nicht in die Zukunft fortgeschrieben. Ein HA-Button bzw. HA-Schalter
+kann je Regel ausdrücklich gewählt werden (oder beide). Die stabilen Entitäten
+aktivieren/deaktivieren ausschließlich die interne **Vorschau**, nie eine
+Wallbox. Neue oder bearbeitete Regeln bleiben inaktiv. Eine frühere
+Vorschau-Aktivierung darf später niemals als Freigabe zur Hardwaresteuerung
+migriert werden. EVCC wird nach erfolgreicher Hardwareabnahme separat entfernt.
+
+PV-Beobachtung nutzt ausschließlich konfigurierte Originalentitäten, mit
+eventbasierten Start-/Stopptimern ohne Verfallszeit für unveränderte Messwerte.
+Bei Neustart oder Konfigurationsänderung werden Zeitqualifikationen vorsichtshalber
+neu begonnen. Speicher kann pro Regel vollständig ausgeschlossen werden; die
+globale Schutzrichtlinie kann nicht abgeschwächt werden. Das Leistungsbudget
+berücksichtigt bereits gemessene Leistung anderer Ladepunkte. Buffer-Freigabe
+bleibt ohne nachgewiesene rollierende Energiezuordnung ausgeschlossen.
+Folgeregel ist in b7 konfigurierbar und auf einen anderen Ladepunkt nicht
+übertragbar; sie wird nur als bedingte Möglichkeit angezeigt, keine automatische
+Umschaltung. Endgültige Prioritätsarbitration, persistentes Sitzungs-Latching,
+dynamische Strom-/Phasenregelung und rollierende Speicherbilanz folgen vor
+Freigabe einer tatsächlichen Ladesteuerung. Keine neuen Sensoren.

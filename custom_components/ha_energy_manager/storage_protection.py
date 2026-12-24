@@ -51,7 +51,7 @@ def available_ev_power(policy, *, pv_w, total_load_w, ev_load_w, battery_signed_
     # Household has priority; only surplus *measured* discharge could reach EVs.
     battery = max(0, battery_signed_w - max(0, household - pv_w))
     allowance = 0
-    if p["mode"] == "use":
+    if p["mode"] == "use" and _finite(battery_soc) and p["minimum_soc"] < battery_soc <= 100:
         allowance = battery
     elif p["mode"] == "buffer" and all(_finite(v) for v in (battery_soc, elapsed_s, rolling_energy_kwh, horizon_s)):
         if (p["minimum_soc"] < battery_soc <= 100 and 0 <= elapsed_s
@@ -62,7 +62,7 @@ def available_ev_power(policy, *, pv_w, total_load_w, ev_load_w, battery_signed_
     return {"quality": "valid", "pv_w": pv, "battery_w": allowance, "available_w": pv + allowance}
 
 
-def preview_from_config(config, get_state, now=None):
+def preview_from_config(config, get_state, now=None, point_id=None):
     """Read current site inputs directly; no stored samples or new entities."""
     from datetime import datetime, timezone
     try:
@@ -96,6 +96,12 @@ def preview_from_config(config, get_state, now=None):
         grid_w = -grid_w
     if battery.get("power_sign") == "charge_positive":
         battery_w = -battery_w
+    soc = read_binding({"entity_id":battery.get("soc_entity")},field("SoC", unit="%",minimum=0,maximum=100),get_state,now) if battery.get("soc_entity") else {}
     pv_w = sum(pv_values)
-    return available_ev_power(policy, pv_w=pv_w, total_load_w=pv_w + grid_w + battery_w,
-                              ev_load_w=sum(ev_values), battery_signed_w=battery_w)
+    result=available_ev_power(policy, pv_w=pv_w, total_load_w=pv_w + grid_w + battery_w,
+                              ev_load_w=sum(ev_values), battery_signed_w=battery_w,battery_soc=soc.get("value") if soc.get("quality")=="valid" else None)
+    if point_id and result["quality"]=="valid":
+        other=sum(v for p,v in zip(points,ev_values) if p["id"]!=point_id)
+        result["available_w"]=max(0,result["available_w"]-other)
+        result["pv_w"]=max(0,result["pv_w"]-other)
+    return result

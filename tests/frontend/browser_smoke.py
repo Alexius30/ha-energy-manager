@@ -12,7 +12,7 @@ from entity_bindings import FIELDS
 from device_profiles import PROFILES
 from ev_model import validate_ev_config
 from configuration_checks import configuration_checks
-from charging_rules import update_rules, validate_rule, preview_rule
+from charging_rules import update_rules, validate_rule, preview_rule, preview_all
 from ev_state import ev_snapshot
 rule_records={"revision":0,"rules":[]}
 from types import SimpleNamespace
@@ -49,8 +49,12 @@ class Handler(SimpleHTTPRequestHandler):
   global config, rule_records
   value=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
   if self.path=="/api/ha_energy_manager/charging_rules":
-   rule_records=update_rules(rule_records,value)
-   result=rule_records
+   if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")
+   elif value.get("action")=="set_preview_enabled":
+    result=rule_records # Incomplete fixture must not be activated.
+   else:
+    rule_records=update_rules(rule_records,value)
+    result=rule_records
   elif self.path=="/api/ha_energy_manager/charging_preview":
    result=preview_rule(validate_rule(value),config,fake_states.get,"Europe/Vienna")
   elif self.path=="/api/ha_energy_manager/configuration_checks":
@@ -95,6 +99,8 @@ with sync_playwright() as pw:
  page.locator("[data-rule-new]").click()
  page.locator(".rule-editor input[name=name]").fill("Test Nacht")
  page.locator(".rule-editor select[name=charge_point_id]").select_option("point")
+ page.locator(".rule-editor input[name=tariff_enabled]").check()
+ page.locator(".rule-editor select[name=tariff_scope]").select_option("all")
  page.locator(".rule-editor input[name=price]").fill("0.2")
  # ScopedCustomElementRegistry in actual HA throws for form.elements.
  page.evaluate("""Object.defineProperty(HTMLFormElement.prototype,'elements',{configurable:true,get(){throw new Error('Method not implemented')}})""")
@@ -111,16 +117,26 @@ with sync_playwright() as pw:
  page.locator("[data-rule-new]").click()
  page.locator(".rule-editor input[name=name]").fill("Test Nacht")
  page.locator(".rule-editor select[name=charge_point_id]").select_option("point")
+ page.locator(".rule-editor input[name=tariff_enabled]").check()
+ page.locator(".rule-editor select[name=tariff_scope]").select_option("all")
  page.locator(".rule-editor input[name=price]").fill("0.2")
+ page.locator(".rule-editor select[name=tariff_scope]").select_option("selected")
+ page.locator(".rule-editor input[name=tariff_zone][value=night]").check()
+ page.locator(".rule-editor input[name=start_time]").fill("22:00")
+ page.locator(".rule-editor select[name=ha_control]").select_option("both")
  page.locator(".rule-editor button[type=submit]").click()
  page.get_by_text("Regel dauerhaft inaktiv gespeichert.",exact=True).wait_for()
  page.locator(".rule-preview .timeline").wait_for()
  assert rule_records["rules"][0]["enabled"] is False
+ assert rule_records["rules"][0]["tariff"]["zone_ids"]==["night"]
+ assert rule_records["rules"][0]["ha_control"]=="both"
+ page.locator("[data-rule-plan] .timeline").wait_for()
  page.reload()
  page.locator('#main-navigation [data-page="charging"]').click()
  page.locator(".rule-card").get_by_text("Test Nacht",exact=True).wait_for()
+ page.once("dialog",lambda dialog:dialog.dismiss())
  page.locator("[data-rule-arm]").click()
- page.get_by_text("Sicherheitsstufe:",exact=False).wait_for()
+ page.get_by_text("Aktivierung abgebrochen.",exact=True).wait_for()
  assert rule_records["rules"][0]["enabled"] is False
  page.locator("[data-rule-new]").click()
  page.locator(".rule-editor input[name=name]").fill("")
@@ -128,7 +144,7 @@ with sync_playwright() as pw:
  assert page.locator('.rule-editor select[name=priority] option[value="1"]').count()==0
  page.locator(".rule-editor button[type=submit]").click()
  page.get_by_text("Regel dauerhaft inaktiv gespeichert.",exact=True).wait_for()
- page.get_by_text("Zeitfenster unvollständig oder Beginn gleich Ende",exact=False).first.wait_for()
+ page.locator(".rule-preview .rule-timebar").wait_for()
  page.locator(".rule-priorities summary").click()
  assert len({r["priority"] for r in rule_records["rules"]})==2
  page.locator("[data-rule-new]").click()

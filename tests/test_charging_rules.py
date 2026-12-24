@@ -81,7 +81,7 @@ class ChargingRulesTests(unittest.TestCase):
         self.assertEqual(draft["end_time"],"")
         self.assertFalse(draft["enabled"])
         p=preview_rule(draft,{},lambda _:None,"Europe/Vienna",NOW)
-        self.assertTrue(any(c["label"]=="Zeitfenster" and c["status"]=="missing" for c in p["checks"]))
+        self.assertFalse(any(c["label"]=="Zeitfenster" and c["status"]=="missing" for c in p["checks"]))
         second=update_rules(first,{"revision":1,"action":"save","rule":{"name":"Sofort"}})
         self.assertNotEqual(second["rules"][0]["priority"],second["rules"][1]["priority"])
         with self.assertRaisesRegex(ValueError,"bereits vergeben"):
