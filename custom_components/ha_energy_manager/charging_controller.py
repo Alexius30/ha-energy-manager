@@ -65,7 +65,13 @@ class ChargingController:
                        amps=[readings[f"current_l{i}"]["value"] for i in range(1,4)],
                        soc=getattr(soc,"state",None),target=self.rule["conditions"].get("soc"),
                        current=self.rule["current_a"],currents=modes.get(self.rule["phase"],{}).get("currents",[]))
-        return dict(**extra,owner=self.owner,running=self.running,testing=self.testing,
+        approved=[]
+        for rid,snapshot in self.approvals.items():
+            try:
+                if self.inputs(rid)==snapshot:approved.append(rid)
+            except ValueError:
+                continue
+        return dict(**extra,approved=approved,owner=self.owner,running=self.running,testing=self.testing,
                     message=self.message,log=self.log[-20:],overrides=self.overrides)
 
     def inputs(self,rid):
@@ -167,7 +173,7 @@ class ChargingController:
             # Keep the existing mode for small gains. Never exceed the budget.
             if self.running:
                 for option in options:
-                    if self.phase==f"Force_{option['phases']}" and best["power_kw"]-option["power_kw"]<0.46:
+                    if self.phase==f"Force_{option['phases']}" and best["power_kw"]-option["power_kw"]<0.46-1e-8:
                         best=option
             return best["current_a"],f"Force_{best['phases']}"
         return best["current_a"],self.phase

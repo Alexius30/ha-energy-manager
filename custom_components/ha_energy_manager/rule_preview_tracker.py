@@ -11,6 +11,7 @@ class RulePreviewTracker:
         self.hass=hass
         self.data=data
         self.ledger=BufferLedger()
+        self._source=None
         self.states={}
         self._unsub=None
         self._timer=None
@@ -20,11 +21,17 @@ class RulePreviewTracker:
         if self._unsub: self._unsub(); self._unsub=None
         if self._timer: self._timer.cancel(); self._timer=None
         self.states={}
+        self._source=None
 
     @callback
     def configure(self):
-        self.stop()
         config=self.data.get("app_config",{})
+        records=self.data.get("charging_rules")
+        if self._source and self._source[0] is config and self._source[1] is records:
+            self.refresh()
+            return
+        self.stop()
+        self._source=(config,records)
         if not self.rules(): return
         ids={p.get("power_entity") for p in config.get("plants",[])}
         ids.update(config.get("grid",{}).get(k) for k in ("power_entity",))

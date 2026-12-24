@@ -214,3 +214,23 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ledger.observe(74,400)["elapsed_s"],0)
         self.assertEqual(ledger.observe(164,0)["rolling_energy_kwh"],.02)
         self.assertEqual(ledger.observe(3766,0)["rolling_energy_kwh"],0)
+
+    def test_auto_reserves_three_phases_and_dynamic_holds_small_gains(self):
+        from rule_conditions import nominal_pv_options
+        rule={**self.rule,"phase":"automatic","pv":{"enabled":True}}
+        bounds={"min":6,"max":16,"step":1,"choices":[]}
+        self.assertEqual(nominal_pv_options(self.f.point,None,rule,2000,bounds,1),[])
+        rule["pv"]["dynamic_phase"]=True
+        self.c.rule=rule
+        self.c.running=True
+        self.c.phase="Force_1"
+        self.assertEqual(self.c.pv_setting(nominal_pv_options(self.f.point,None,rule,2000,bounds,3)),(8,"Force_1"))
+        self.assertEqual(self.c.pv_setting([dict(phases=1,power_kw=3.68,current_a=16),
+                                             dict(phases=3,power_kw=3.9,current_a=6)]),(16,"Force_1"))
+
+    async def test_unavailable_dynamic_option_blocks_before_test(self):
+        self.rule.update(phase="automatic")
+        self.rule["pv"].update(enabled=True,dynamic_phase=True)
+        self.f.states[self.f.bindings["set_phase"]["entity_id"]].attributes["options"].remove("Force_3")
+        with self.assertRaisesRegex(ValueError,"Force_3"):await self.run_op("check")
+        self.assertFalse(self.calls)

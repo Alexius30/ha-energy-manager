@@ -51,6 +51,12 @@ export function monitor(root,json){
     if(!root.isConnected)return;
     try{
       const s=await json(route,{op:"status"});
+      for(const badge of root.parentNode?.querySelectorAll("[data-approval]")||[]){
+        const id=badge.dataset.approval;
+        badge.dataset.initial??=badge.textContent;
+        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?"Geprüft und freigegeben":badge.dataset.initial;
+        if(badge.textContent!==text)badge.textContent=text;
+      }
       const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(s.running?"Freigabe erteilt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
       if(last!==html){root.innerHTML=html;last=html;}
       const stop=root.querySelector("[data-stop]");

@@ -3,7 +3,7 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {nicePriceAxis,quarterTicks} from "./charts.mjs?v=0.9.8b9";
+import {nicePriceAxis} from "./charts.mjs?v=0.9.8b9";
 import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b9";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
@@ -74,6 +74,19 @@ export function wireTimelines(root){
       const observer=new ResizeObserver(()=>{cleanup();if(el.isConnected)chart.resize();});
       mounted.set(el,{observer,chart});observer.observe(el);
       chart.setOption(chartOptions(model,node));
+      const spans=[...node.querySelectorAll(".extra-track span")].map(span=>[span,parseFloat(span.style.left),parseFloat(span.style.width)]);
+      if(spans.length)chart.on("datazoom",()=>{
+        const {start,end}=chart.getOption().dataZoom[0];
+        if(!(end>start))return;
+        for(const [span,x,w] of spans){
+          const left=Math.max(start,x),right=Math.min(end,x+w);
+          span.hidden=right<=left;
+          if(!span.hidden){
+            span.style.left=(left-start)*100/(end-start)+"%";
+            span.style.width=(right-left)*100/(end-start)+"%";
+          }
+        }
+      });
       el.dataset.engine="echarts";
       let cursor=0;
       el.onkeydown=e=>{
@@ -98,7 +111,15 @@ export function chartOptions({start,end,timeZone,series,unit,decisions,kind},nod
     const data=[];
     for(const seg of s.segments){
       const x=Date.parse(seg.start),v=Number.isFinite(seg.value)?seg.value:null;
-      if(step){data.push([x,v],[Date.parse(seg.end)-1,v]);continue;}
+      if(step){
+        const end=Date.parse(seg.end);
+        data.push([x,v]);
+        for(const d of decisions){
+          const change=Date.parse(d.start);
+          if(x<change&&change<end)data.push([change-1,v],[change,v]);
+        }
+        data.push([end-1,v]);continue;
+      }
       if(kind==="line"&&data.length&&data.at(-1)[2]<x)data.push([x-1,null,x]);
       data.push([kind==="bar"?(x+Date.parse(seg.end))/2:x,v,Date.parse(seg.end)]);
     }
