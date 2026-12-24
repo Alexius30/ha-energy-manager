@@ -70,14 +70,15 @@ export function mountRules(root, api, points) {
   };
   root.addEventListener("input",e=>{if(e.target.closest(".rule-editor")){request++;const result=root.querySelector("[data-rule-result]");if(result)result.textContent="Einstellungen geändert – Vorschau neu berechnen."; }});
   root.addEventListener("submit",async e=>{
-    if(!e.target.matches(".rule-editor"))return;e.preventDefault();if(busy)return;
+    const form=e.target;
+    if(!form.matches(".rule-editor"))return;e.preventDefault();if(busy)return;
     let savedId,controls=[];
     busy=true;request++;
     try{
-      draft=readRule(e.target,draft);savedId=draft.id;
-      controls=[...e.target.querySelectorAll("input,select,textarea,button")];
+      draft=readRule(form,draft);savedId=draft.id;
+      controls=[...form.querySelectorAll("input,select,textarea,button")];
       controls.forEach(c=>c.disabled=true);
-      e.target.setAttribute("aria-busy","true");
+      form.setAttribute("aria-busy","true");
       records=await json(route,{revision:records.revision,action:"save",rule:draft});
       draft=null;display("Regel dauerhaft inaktiv gespeichert.");
     }catch(err){
@@ -86,7 +87,7 @@ export function mountRules(root, api, points) {
     }finally{
       busy=false;
       for(const c of controls)try{c.disabled=false;}catch(_){}
-      e.target.removeAttribute("aria-busy");
+      try{form.removeAttribute("aria-busy");}catch(_){}
     }
     // Preview the exact saved revision, not the pre-save form.
     const saved=savedId?records.rules.find(r=>r.id===savedId):records.rules.at(-1);
