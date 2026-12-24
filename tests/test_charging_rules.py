@@ -110,13 +110,13 @@ class ChargingRulesTests(unittest.TestCase):
         opts=["Idle","WaitCar","Charging","Complete","Error"]
         states={
             "sensor.go_echarger_car_state":SimpleNamespace(state="WaitCar",attributes={"options":opts},last_updated=now),
-            "select.force":SimpleNamespace(state="Off",attributes={"options":["Neutral","Off","On"]},last_updated=now),
+            "select.force":SimpleNamespace(state="Neutral",attributes={"options":["Neutral","Off","On"]},last_updated=now),
             "sensor.power":SimpleNamespace(state="0",attributes={"unit_of_measurement":"W"},last_updated=now),
             "select.amps":SimpleNamespace(state="6 A",attributes={"options":["6 A","7 A","8 A"]},last_updated=now),
             "sensor.error":SimpleNamespace(state="None",attributes={"options":["None","Overtemp","Phase"]},last_updated=now),
         }
         point={"id":"p","name":"go-e","enabled":True,"min_current_a":6,"max_current_a":8,"current_step_a":1,"max_power_kw":11,"phases":"1",
-        "bindings":{"power":{"entity_id":"sensor.power"},"status":{"entity_id":"sensor.go_echarger_car_state","mapping":{"disconnected":"Idle","waiting":"WaitCar","charging":"Charging","completed":"Complete","error":"Error"}},"enable":{"entity_id":"select.force","mapping":{"yes":"On","no":"Off"}},"set_current":{"entity_id":"select.amps"},"error":{"entity_id":"sensor.error","mapping":{"no":"None"}}}}
+        "bindings":{"power":{"entity_id":"sensor.power"},"status":{"entity_id":"sensor.go_echarger_car_state","mapping":{"disconnected":"Idle","waiting":"WaitCar","charging":"Charging","completed":"Complete","error":"Error"}},"enable":{"entity_id":"select.force","mapping":{"yes":"On","no":"Off","neutral":"Neutral"}},"set_current":{"entity_id":"select.amps"},"error":{"entity_id":"sensor.error","mapping":{"no":"None"}}}}
         config={"ev":{"charge_points":[point]}}
         rule=validate_rule({"name":"Sofort","charge_point_id":"p","current_a":6})
         result=preview_rule(rule,config,states.get,"Europe/Vienna",now,lambda *_:True)

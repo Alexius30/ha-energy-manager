@@ -59,8 +59,8 @@ function suggestedMapping(role,spec,state,id,device) {
   if(role==="status"&&(["Idle","WaitCar","Charging"].every(v=>opts.includes(v))||(!opts.length&&id.includes("go_echarger")&&["Idle","WaitCar","Charging","Complete","Error"].includes(state.state)))){
     return Object.fromEntries(Object.entries({disconnected:"Idle",waiting:"WaitCar",charging:"Charging",completed:"Complete",error:"Error"}).filter(([,v])=>!opts.length||opts.includes(v)));
   }
-  if(role==="enable"&&opts.includes("On")&&opts.includes("Off"))return {yes:"On",no:"Off"};
-  if(role==="enable"&&opts.includes("ForceOn")&&opts.includes("ForceOff"))return {yes:"ForceOn",no:"ForceOff"};
+  if(role==="enable"&&opts.includes("On")&&opts.includes("Off"))return {yes:"On",no:"Off",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
+  if(role==="enable"&&opts.includes("ForceOn")&&opts.includes("ForceOff"))return {yes:"ForceOn",no:"ForceOff",...(opts.includes("Neutral")?{neutral:"Neutral"}:{})};
   if(role==="error"&&spec.fault_enum){const no=opts.find(v=>["none","no error","noerror","0"].includes(words(v)));if(no!==undefined)return {no};if(!opts.length&&id.includes("go_echarger")&&["none","no error","noerror","0"].includes(words(state.state)))return {no:state.state};}
 
   if(spec.modes.includes("yes")&&opts.includes("on")&&opts.includes("off"))return {yes:"on",no:"off"};

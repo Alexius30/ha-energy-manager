@@ -24,9 +24,9 @@ def configuration_checks(config, get_state, has_service=None):
             return item(label, "offline", "Entität nicht verfügbar: " + entity)
         if spec["unit"] and not unit_matches(state,spec,entity):
             return item(label, "invalid", f"{entity}: {state.attributes.get('unit_of_measurement','keine Einheit')} statt {spec['unit']}","Einheit in HA auf "+spec["unit"]+" einstellen oder passende Entität auswählen.")
-        if spec["modes"] and not mapping and not (set(spec["modes"]) == {"yes", "no"} and entity.split(".")[0] in ("switch", "binary_sensor")):
+        if spec["modes"] and not mapping and not ({"yes", "no"}.issubset(spec["modes"]) and entity.split(".")[0] in ("switch", "binary_sensor")):
             return item(label, "missing", "Statuswerte fehlen · aktuell: "+state.state,"In der Entitätszuordnung die HA-Optionen den Zuständen zuordnen: "+", ".join(map(str,state_options(state,entity.split(".")[0]))) )
-        if spec["modes"] and set(spec["modes"]) == {"yes", "no"} and mapping and set(mapping) != {"yes", "no"} and not (spec.get("fault_enum") and mapping.get("no")):
+        if spec["modes"] and {"yes", "no"}.issubset(spec["modes"]) and mapping and not {"yes", "no"}.issubset(mapping) and not (spec.get("fault_enum") and mapping.get("no")):
             return item(label, "missing", "Ja- und Nein-Zustand zuordnen")
         try:
             validate_binding({"entity_id":entity,"mapping":mapping or {}},spec,get_state,allow_incomplete=True)

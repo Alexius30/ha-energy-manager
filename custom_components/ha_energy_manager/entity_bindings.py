@@ -49,7 +49,7 @@ POINT_FIELDS = {
     "phase_mode": field("Eingestellter Phasenmodus", ("sensor", "select", "number", "switch"), modes=PHASE_MODES),
     "temperature": field("Temperatur", unit="°C"),
     "rfid": field("RFID / Fahrzeugkennung"),
-    "enable": field("Laden freigeben / sperren", ("switch", "select"), modes=BOOL, control=True),
+    "enable": field("Laden freigeben / sperren", ("switch", "select"), modes=(*BOOL,"neutral"), control=True),
     "set_current": field("Ladestrom einstellen", ("number","select"), "A", control=True, minimum=0),
     "set_phase": field("Phasenmodus einstellen", ("select", "number", "switch"), modes=PHASE_MODES, control=True),
     "set_power": field("Ladeleistung begrenzen", ("number",), "W", control=True, minimum=0),
@@ -153,7 +153,7 @@ def validate_binding(binding, spec, get_state, *, previous=None, forbidden=froze
                 if lo is not None and step and abs((number-float(lo))/float(step)-round((number-float(lo))/float(step))) > 1e-6:
                     raise ValueError(f"{spec['label']}: Ungültige Schrittweite.")
     if spec["control"] and spec["modes"] and domain == "switch" and not mapping:
-        if spec["modes"] == list(BOOL):
+        if set(BOOL).issubset(spec["modes"]):
             mapping = {"yes": "on", "no": "off"}
     if spec["control"] and spec["modes"] and not mapping and not allow_incomplete:
         raise ValueError(f"{spec['label']}: Betriebsmodi zuordnen.")
@@ -182,7 +182,7 @@ def read_binding(binding, spec, get_state, now=None):
             return {**result, "quality": "invalid_value"}
     elif spec["modes"]:
         mapping = binding.get("mapping", {})
-        if spec["modes"] == list(BOOL) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
+        if set(BOOL).issubset(spec["modes"]) and not mapping and entity.split(".")[0] in ("switch", "binary_sensor"):
             mapping = {"yes": "on", "no": "off"}
         try:
             value = next((mode for mode, option in mapping.items() if option == raw or (entity.startswith("number.") and numeric_value(option) == numeric_value(raw))), None)

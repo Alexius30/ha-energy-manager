@@ -4,7 +4,7 @@ import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b5";
 import {deviceButton} from "./device-picker.mjs?v=0.9.8b5";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
-  yes:"Ja / aktiv",no:"Nein / inaktiv",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
+  yes:"Ja / aktiv",no:"Nein / inaktiv",neutral:"Neutral / Wallbox-Logik",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
 const qualityNames = {valid:"Verfügbar",stale:"Veraltet (letzte HA-Meldung)",unavailable:"Nicht verfügbar",invalid:"Ungültiger Wert",unit:"Falsche Einheit",unmapped:"Nicht zugeordnet",empty:"Nicht konfiguriert"};
 const bindingHelp = {
   soc:"Aktueller Batterie-Ladezustand des Fahrzeugs. Erwartet: 0–100 %.",
@@ -39,7 +39,7 @@ const bindingHelp = {
   active_phases:"Anzahl tatsächlich aktiver Ladephasen. Erwartet: 0, 1, 2 oder 3.",
   phase_mode:"Von der Wallbox gemeldeter Phasenmodus. Originalwerte explizit zuordnen.",
   rfid:"RFID- oder Fahrzeugkennung der Wallbox. Originalwert; nur Zusatzinformation.",
-  enable:"Steueraktion: Laden freigeben oder sperren. Erwartet: switch Ein/Aus oder eindeutig zugeordnete Auswahl.",
+  enable:"Steueraktion: Freigeben/Sperren (switch oder select). go-e Force state: On/Off, Neutral = eigene Wallbox-Logik.",
   set_current:"Steueraktion: maximalen Ladestrom vorgeben. Erwartet: number in A oder select mit eindeutig angegebenen Ampere-Optionen.",
   set_phase:"Steueraktion: Automatik, 1 oder 3 Phasen wählen. Nur für unterstützte Wallboxen.",
   set_power:"Steueraktion: Ladeleistung begrenzen. Erwartet: number-Entität in W; nicht gleichzeitig mit einer konkurrierenden Stromvorgabe.",
@@ -112,7 +112,7 @@ const details=(label,content,open=false)=>'<details class="tariff-card" '+(open?
 function bindingEditor(path,spec,binding,states,device) {
   const id=binding?.entity_id||"", state=states?.[id], opts=optionsOf(state,id);
   const reading=readEV(states,binding,spec);
-  const modes=spec.modes||[];
+  const modes=(spec.modes||[]).filter(mode=>mode!=="neutral"||!id.startsWith("switch."));
   const mapping=id&&modes.length?'<details class="mapping-card"><summary>'+Object.values(binding?.mapping||{}).filter(Boolean).length+' / '+modes.length+' Zustände zugeordnet · Bearbeiten</summary><div class="mapping-fields">'+modes.map(mode=>{
     const v=binding?.mapping?.[mode]||"";
     const field=path+".mapping."+mode;
