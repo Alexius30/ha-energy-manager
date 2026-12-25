@@ -3,8 +3,8 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {nicePriceAxis} from "./charts.mjs?v=0.9.8b10";
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b10";
+import {nicePriceAxis} from "./charts.mjs?v=0.9.8b11";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b11";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {
@@ -74,6 +74,37 @@ export function wireTimelines(root){
       const observer=new ResizeObserver(()=>{cleanup();if(el.isConnected)chart.resize();});
       mounted.set(el,{observer,chart});observer.observe(el);
       chart.setOption(chartOptions(model,node));
+      if(model.series.length){
+        const bar=document.createElement("div");
+        bar.className="rule-actions";
+        const a=Date.parse(model.start),b=Date.parse(model.end);
+        const zoom=(lo,hi)=>chart.dispatchAction({type:"dataZoom",start:100*(lo-a)/(b-a),end:100*(hi-a)/(b-a)});
+        for(const [label,h] of [["Gesamt",0],["1 h",1],["6 h",6],["24 h",24],["7 Tage",168]]){
+          if(h*3600000>=b-a)continue;
+          const btn=document.createElement("button");
+          btn.type="button";btn.className="secondary";btn.textContent=label;
+          btn.onclick=()=>zoom(h?b-h*3600000:a,b);bar.append(btn);
+        }
+        for(const dir of [-1,1]){
+          const btn=document.createElement("button");
+          btn.type="button";btn.className="secondary";btn.textContent=dir<0?"‹":"›";
+          btn.ariaLabel=dir<0?"Zurück":"Weiter";
+          btn.onclick=()=>{
+            const {start,end}=chart.getOption().dataZoom[0],w=end-start;
+            const x=Math.max(0,Math.min(100-w,start+dir*w));
+            chart.dispatchAction({type:"dataZoom",start:x,end:x+w});
+          };bar.append(btn);
+        }
+        const custom=document.createElement("details");
+        custom.innerHTML='<summary>Eigener Zeitraum</summary><input aria-label="Von (Ortszeit)" type="datetime-local"><input aria-label="Bis (Ortszeit)" type="datetime-local"><button type="button">Anzeigen</button><output></output>';
+        custom.querySelector("button").onclick=()=>{
+          const [l,r]=[...custom.querySelectorAll("input")].map(x=>Date.parse(x.value));
+          const valid=l>=a&&l<r&&r<=b;
+          custom.querySelector("output").textContent=valid?"":"Zeitraum innerhalb der Grafik wählen";
+          if(valid)zoom(l,r);
+        };
+        bar.append(custom);el.before(bar);
+      }
       const spans=[...node.querySelectorAll(".extra-track span")].map(span=>[span,parseFloat(span.style.left),parseFloat(span.style.width)]);
       if(spans.length)chart.on("datazoom",()=>{
         const {start,end}=chart.getOption().dataZoom[0];
@@ -131,11 +162,11 @@ export function chartOptions({start,end,timeZone,series,unit,decisions,kind},nod
     return {name:s.label,type:kind==="bar"?"bar":"line",stack:kind==="bar"?"energy":undefined,showSymbol:false,step:step?"end":false,data,color:color(s.color),lineStyle:{width:2.5},markArea:{silent:true,data:areas},encode:{x:0,y:1}};
   });
   const locate=(segments,t)=>segments.find(v=>Date.parse(v.start)<=t&&t<Date.parse(v.end));
-  return {animation:false,grid:{left:"8.75%",right:"2.75%",top:series.length?54:8,bottom:series.length?64:34},
+  return {animation:false,grid:{left:"8.75%",right:"2.75%",top:series.length?54:8,bottom:35},
     legend:{type:"scroll",textStyle:{color:muted},pageTextStyle:{color:muted}},
-    xAxis:{type:"time",min:from,max:to,splitNumber:node.clientWidth<520?5:12,minInterval:900000,axisLabel:{color:muted,hideOverlap:true,formatter:t=>time.format(t)},splitLine:{show:true,lineStyle:{color:grid,type:"dashed"}}},
-    yAxis:{type:"value",show:!!series.length,name:unit,nameTextStyle:{color:muted,align:"left"},axisLabel:{color:muted,formatter:number},splitLine:{lineStyle:{color:grid}},...(axis?{min:axis.min,max:axis.max,interval:axis.step}:{})},
-    dataZoom:series.length?[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl"},{type:"slider",filterMode:"none",height:17,bottom:8,showDetail:false}]:[],
+    xAxis:{type:"time",min:from,max:to,splitNumber:node.clientWidth<520?5:12,minInterval:Math.min(900000,(to-from)/12),axisLabel:{color:muted,hideOverlap:true,formatter:t=>time.format(t)},splitLine:{show:true,lineStyle:{color:grid,type:"dashed"}}},
+    yAxis:{type:"value",show:!!series.length,name:unit,...(unit==="W"&&series.every(s=>s.segments.every(v=>!v.value))?{min:0,max:1000}:{}),nameTextStyle:{color:muted,align:"left"},axisLabel:{color:muted,formatter:number},splitLine:{lineStyle:{color:grid}},...(axis?{min:axis.min,max:axis.max,interval:axis.step}:{})},
+    dataZoom:series.length?[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl"}]:[],
     tooltip:{trigger:"axis",confine:true,transitionDuration:0,backgroundColor:"#242930",borderColor:"#505961",textStyle:{color:"#f1f5f9",fontSize:12},className:"timeline-detail",axisPointer:{type:"line",snap:!step,lineStyle:{type:"dashed",color:"#80c9f3"}},
       formatter:params=>{
         const t=+params[0]?.axisValue;

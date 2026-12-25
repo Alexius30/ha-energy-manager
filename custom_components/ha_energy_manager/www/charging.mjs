@@ -1,7 +1,7 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b10";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b11";
 
-import {deviceButton} from "./device-picker.mjs?v=0.9.8b10";
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b11";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",neutral:"Neutral / Wallbox-Logik",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};
@@ -144,10 +144,10 @@ export function evSettingsMarkup(ev,schema,states) {
       const p="ev."+kind+"."+i+".", fields=schema[kind]||{};
       const general=input("Name",p+"name",d.name,"text",'maxlength="64"')+input("Hersteller",p+"manufacturer",d.manufacturer)+input("Modell",p+"model",d.model)+check("Aktiv",p+"enabled",d.enabled)+
         (isVehicle?num("Baujahr",p+"year",d.year,1900,2200,1)+input("Optionales Bild unter /local/",p+"image",d.image):input("Standort",p+"location",d.location));
-      const technical=num("Maximale AC-Leistung (kW)",p+"max_power_kw",d.max_power_kw,.1,100)+num("Minimaler Ladestrom (A)",p+"min_current_a",d.min_current_a,.1,100)+num("Maximaler Ladestrom (A)",p+"max_current_a",d.max_current_a,.1,100)+
+      const technical=(isVehicle?check("Gleiche Werte wie bei der Wallbox verwenden",p+"inherit_limits",d.inherit_limits).replace("data-field","data-ev-refresh data-field"):"")+(isVehicle&&d.inherit_limits?"":num("Maximale AC-Leistung (kW)",p+"max_power_kw",d.max_power_kw,.1,100)+num("Minimaler Ladestrom (A)",p+"min_current_a",d.min_current_a,.1,100)+num("Maximaler Ladestrom (A)",p+"max_current_a",d.max_current_a,.1,100)+
         select("Unterstützte Ladephasen",p+"phases",d.phases,[["","Bitte wählen"],["1","1-phasig"],["3","3-phasig"],["1,3","1- und 3-phasig"]],"data-ev-refresh")+
-        (isVehicle?num("Ladeeffizienz (%)",p+"efficiency",d.efficiency,1,100):
-          num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100)+num("Installationsgrenze je Phase (A)",p+"installation_max_current_a",d.installation_max_current_a,.1,100)+num("Installationsgrenze (kW)",p+"installation_max_power_kw",d.installation_max_power_kw,.1,100));
+        (isVehicle?"":
+          num("Stromschrittweite (A)",p+"current_step_a",d.current_step_a,.01,100)+num("Installationsgrenze je Phase (A)",p+"installation_max_current_a",d.installation_max_current_a,.1,100)+num("Installationsgrenze (kW)",p+"installation_max_power_kw",d.installation_max_power_kw,.1,100)))+(isVehicle?num("Geschätzter Ladewirkungsgrad (%)",p+"efficiency",d.efficiency||90,1,100)+'<small>Nur für Prognosen. Anteil der Energie, der die Batterie erreicht.</small>':"");
       const fieldsMarkup=control=>{
         const entries=Object.entries(fields).filter(([,spec])=>spec.control===control);
         if(control)return '<div class="binding-group"><h4>Steueraktionen für Laderegeln</h4>'+entries.filter(([,s])=>s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div><div class="binding-group"><h4>Weitere Aktionen · optional</h4>'+entries.filter(([,s])=>!s.required_for).map(([key,spec])=>bindingEditor(p+"bindings."+key,spec,d.bindings?.[key],states,d)).join("")+'</div>';

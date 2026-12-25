@@ -50,7 +50,7 @@ input:not([type=checkbox]),select,textarea,ha-entity-picker{display:block;width:
 
 .charge-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;margin:12px 0}
 .charge-metrics>div{background:var(--em-sub);border:1px solid var(--em-border);border-radius:12px;padding:12px;display:grid;gap:6px;min-width:0}
-.charge-metrics strong{font-size:clamp(17px,2vw,24px);font-variant-numeric:tabular-nums}
+.charge-metrics strong{overflow-wrap:anywhere;font-size:clamp(17px,2vw,24px);font-variant-numeric:tabular-nums}
 .charge-metrics small{color:var(--em-muted)}
 .charge-timeline{list-style:none;padding:0 0 0 12px;margin:16px 0}
 .charge-timeline li{position:relative;padding:0 0 18px 22px;border-left:2px solid var(--em-border);display:flex;gap:8px;align-items:flex-start}

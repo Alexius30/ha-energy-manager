@@ -1,5 +1,6 @@
 """Supervised commissioning. An approval belongs to one exact configuration."""
 import asyncio
+import math
 from copy import deepcopy
 from time import monotonic, time
 import json
@@ -39,13 +40,15 @@ class ChargingController:
 
         self.heartbeat=monotonic()
         self.db=entry.get("journal")
-        self.opts=self.db.settings if self.db else dict(start=300,command=60,phase=300,missing=60,interval=300)
+        self.opts=self.db.settings if self.db else dict(release=60,cloud=600,start=300,command=60,phase=300,missing=60,interval=300)
         self.record=None
         self.confirmed=False
         self.last_phase=None
         self.pause=""
         self.resume=None
         self.saved_session={}
+        self.button=None
+        self.reset_attempt()
         self.fingerprints={}
         self.source="Erstfreigabe"
         self.last_error=""
@@ -89,7 +92,7 @@ class ChargingController:
         except Exception:
             r["incomplete"]=True
         if energy is not None:r["meter"]=energy
-        if r["samples"] and r["samples"][-1][1] and r["samples"][-1][1]>=100 and now-r["samples"][-1][0]<=130:
+        if r["samples"] and r["samples"][-1][1] and r["samples"][-1][1]>=self.opts.get("watts",300) and now-r["samples"][-1][0]<=130:
             r["active_seconds"]=r.get("active_seconds",0)+now-r["samples"][-1][0]
         r["samples"].append([now,values["power"]["value"],self.state()["soc"]])
         self.db.save(r)
@@ -198,6 +201,7 @@ class ChargingController:
                             await self.write("enable","Off")
                         elif self.read("set_current")==self.record.get("applied") and (not self.phase or self.read("set_phase")==self.record.get("mode")):
                             self.running=True
+                            self.attempt=self.record.get("attempt",2)
                             self.phase=self.record.get("mode")
                             self.applied=self.read("set_current")
                             self.started=monotonic()
@@ -248,6 +252,23 @@ class ChargingController:
             label="Zuordnung geändert"
         self.message=f"Unterbrochen · {label}. Wallbox direkt prüfen und ggf. stoppen. Vor Neustart erneut freigeben."
 
+    def remaining(self,car,soc,power):
+        if not self.running or not power or power<=0:return None
+        try:
+            target=self.rule["conditions"].get("soc") or car.get("standard_target")
+            eta=(target-float(soc.state))*car["capacity_kwh"]*60000/(car.get("efficiency") or 90)/power
+            if not math.isfinite(eta) or eta<=0:return None
+        except (AttributeError,KeyError,ValueError,TypeError):return None
+        eid=car["bindings"].get("remaining",{}).get("entity_id")
+        if eid and self.confirmed and self.record:
+            sensor=self.hass.states.get(eid)
+            try:
+                minutes=float(sensor.state)
+                if sensor.attributes.get("unit_of_measurement")=="min" and sensor.last_changed.timestamp()>=self.record["start"] and eta*.5<=minutes<=eta*2:
+                    return f"{round(minutes)} min · Fahrzeug"
+            except (ValueError,AttributeError,TypeError):pass
+        return f"{math.ceil(eta)} min · berechnet"
+
     def state(self):
         extra={}
         if self.owner:
@@ -258,7 +279,7 @@ class ChargingController:
             phase_options={k:v["currents"] for k,v in modes.items() if k and v["currents"]
                            and "set_phase" in self.ids 
                            and self.point["bindings"]["set_phase"]["mapping"].get(k)=={"automatic":"Auto","three_phase":"Force_3","single_phase":"Force_1"}.get(k)}
-            extra=dict(phase=self.rule["phase"],phase_options=phase_options,name=self.rule["name"],power=readings["power"]["value"],
+            extra=dict(remaining=self.remaining(car,soc,readings["power"]["value"]),attempt=getattr(self,"attempt",0),phase=self.rule["phase"],phase_options=phase_options,name=self.rule["name"],power=readings["power"]["value"],
                        amps=[readings[f"current_l{i}"]["value"] for i in range(1,4)],
                        soc=getattr(soc,"state",None),target=self.rule["conditions"].get("soc"),
                        current=self.rule["current_a"],currents=modes.get(self.rule["phase"],{}).get("currents",[]))
@@ -269,7 +290,7 @@ class ChargingController:
             except ValueError:
                 continue
         return dict(**extra,approved=approved,owner=self.owner,running=self.running,testing=self.testing,
-                    pause=self.pause,confirmed=self.confirmed,elapsed=int(monotonic()-self.started) if self.running else 0,timeout=self.opts["start"],message=self.message,log=self.log[-20:],overrides=self.overrides)
+                    pause=self.pause,confirmed=self.confirmed,elapsed=int(monotonic()-self.started) if self.running else 0,timeout=self.opts["start" if self.release_at is not None else "release"],message=self.message,log=self.log[-20:],overrides=self.overrides)
 
     def inputs(self,rid):
         data=self.entry["stored_data"]
@@ -308,7 +329,12 @@ class ChargingController:
         self.saved=deepcopy(self.inputs(rid))
         self.rid=rid
         self.phase=None
-        self.rule,_,self.point,_=deepcopy(self.saved)
+        self.rule,_,self.point,car=deepcopy(self.saved)
+        self.button=None
+        self.reset_attempt()
+        if "renault" in car.get("manufacturer","").lower():
+            self.button=car["bindings"].get("start_charge",{}).get("entity_id","")
+            self.validate_button()
         self.cancelled=False
         self.confirmed=False
         self.missing_since=None
@@ -418,8 +444,8 @@ class ChargingController:
             observed=getattr(self.hass.states.get(entity),"state","unbekannt")
             raise TimeoutError(f"{entity} · Soll {value} · Ist {observed}. Keine Bestätigung. Wallbox direkt prüfen.") from exc
         label=self.hass.states.get(entity).attributes.get("friendly_name") or {"enable":"Ladefreigabe","set_phase":"Phasenmodus","set_current":"Stromvorgabe"}[key]
-        self.event(f"{label} · Soll {value} · Ist {self.read(key)}")
-        if self.db:self.db.event(f"{entity} · Soll {value} · Ist {self.read(key)}",sid=(self.record or {}).get("id",""))
+        self.event(f"{label} ({entity}) · Soll {value} · Ist {self.read(key)}")
+
         self.log=self.log[-19:]
         self.log.append(f"{entity} · Soll {value} · Ist {self.read(key)}")
 
@@ -463,7 +489,7 @@ class ChargingController:
             require(rows,"Eintrag fehlt")
             item=json.loads(rows[0][0])
             require(item.get("end"),"Vorgang läuft noch")
-            item.update(note=str(payload["note"])[:1000],car=str(payload["car"])[:100])
+            item["note"]=str(payload["note"])[:1000]
             self.db.save(item)
             self.db.event("Historie ergänzt",sid=item["id"])
             await self.db.flush()
@@ -655,7 +681,7 @@ class ChargingController:
         candidate.check()
         self.finish("Gestoppt")
         candidate.original={k:candidate.read(k) for k in ("set_phase","set_current") if k in candidate.ids}
-        for key in ("saved","rid","rule","point","device","ids","phase"):
+        for key in ("saved","rid","rule","point","device","ids","phase","button"):
             setattr(self,key,getattr(candidate,key))
         self.original=candidate.original
         self.overrides={}
@@ -665,6 +691,41 @@ class ChargingController:
         self.owner=rid
         self.log.append("Regelwechsel · "+self.rule["name"])
         self.notify()
+
+    def validate_button(self):
+        car=self.saved[3]
+        require(self.button.startswith("button.") and getattr(self.hass.states.get(self.button),"state","unavailable")!="unavailable",
+                "Renault: verfügbaren Startbutton zuordnen.")
+        entry=er.async_get(self.hass).async_get(self.button)
+        require(entry and entry.device_id and entry.device_id in (car.get("ha_device_ids") or [car.get("ha_device_id")])
+                and entry.platform=="renault" and str(getattr(entry,"translation_key",None) or "").lower() in ("start_charge","start_charging","charge_start")
+                or entry and entry.device_id and entry.device_id in car.get("ha_device_ids",[]) and entry.platform=="renault"
+                and self.button.endswith(("_ladevorgang_starten","_start_charge","_start_charging")),
+                "Renault-Startaktion und Fahrzeugzuordnung prüfen.")
+
+    def reset_attempt(self):
+        self.attempt=0
+        self.good_since=self.bad_since=None
+        self.retry_event=""
+        self.cloud_warned=False
+        self.release_at=None
+
+    async def request_start(self):
+        self.validate_button()
+        self.attempt+=1
+        self.started=monotonic()
+        if self.record:
+            self.record["attempt"]=self.attempt
+            await self.checkpoint(self.rid)
+        require(not self.cancelled and self.owner and self.running and not self.testing and self.read("allowed")=="on"
+                and self.read("enable")=="On" and self.check()["connected"],"Startfreigabe verloren")
+        self.event(f"Renault-Startversuch {self.attempt}/2 · {self.button}")
+        try:
+            async with asyncio.timeout(self.opts["command"]):
+                await self.hass.services.async_call("button","press",{"entity_id":self.button},blocking=False)
+        except Exception as exc:
+            self.event(f"Renault-Start nicht quittiert · {exc}","WARNING")
+        self.started=monotonic()
 
     async def monitor(self):
         await asyncio.sleep(0)
@@ -732,7 +793,7 @@ class ChargingController:
                                 await asyncio.sleep(.2)
                                 continue
                             if self.db and not self.record:
-                                self.record=dict(id=uuid4().hex,name=self.rule["name"],car=self.saved[3]["name"],point=self.point["name"],
+                                self.record=dict(id=uuid4().hex,name=self.rule["name"],vehicle_id=self.saved[3]["id"],car=self.saved[3]["name"],point=self.point["name"],
                                     start=time(),status="Startet",events=[],samples=[],source=self.source,current=current,target=self.rule["conditions"].get("soc"))
                                 self.event(self.source+" · "+live["reason"])
                                 if self.rule["tariff"]["enabled"]:
@@ -754,6 +815,7 @@ class ChargingController:
                                 self.record.update(applied=current,mode=phase)
                                 await self.checkpoint(self.rid)
                             self.confirmed=False
+                            self.reset_attempt()
                             await self.write("enable","On")
                             self.running=True
                             self.applied=current
@@ -762,25 +824,54 @@ class ChargingController:
                         for i in range(1,4):
                             require(state["readings"][f"current_l{i}"]["value"]<=current,"Phasenstrom über Vorgabe.")
                         expected={"Force_1":1,"Force_3":3}.get(self.phase)
-                        ok=state["charging"] and state["readings"]["allowed"]["value"]=="yes" and state["active_phases"] in ([expected] if expected else [1,3])
-                        if ok and not self.confirmed:
-                            self.confirmed=True
-                            if self.record:
-                                self.record.setdefault("began",time())
-                                self.record["status"]="Lädt"
-                                self.event("Ladebeginn bestätigt")
+                        now=monotonic()
+                        values=state["readings"]
+                        allowed=values["allowed"]["value"]=="yes"
+                        power=values["power"]["value"]
+                        amps=[values[f"current_l{i}"]["value"] for i in range(1,4)]
+                        active=sum(a*1000>=self.opts.get("milliamps",500) for a in amps)
+                        ok=allowed and power>=self.opts.get("watts",300) and active in ([expected] if expected else [1,3])
                         self.sample()
-                        if not ok and self.confirmed and state["active_phases"]==0 and state["readings"]["power"]["value"]==0:
-                            self.pause="plug"
-                            self.event("Ladung am Fahrzeug beendet","WARNING")
-                            await self.stop("Abgebrochen")
-                            await self.persist()
-                            return
-                        if not ok and (self.confirmed or monotonic()-self.started>=self.opts["start"]):
+                        if not self.confirmed and self.release_at is None:
+                            if not allowed:
+                                require(now-self.started<self.opts.get("release",60),"Wallboxfreigabe nicht bestätigt")
+                                await asyncio.sleep(.2)
+                                continue
+                            self.release_at=self.started=now
+                            self.event("Wallboxfreigabe bestätigt")
+                        require(allowed,"Wallboxfreigabe verloren")
+                        if self.button and not self.attempt and not self.confirmed:
+                            await self.request_start()
+                            continue
+                        if ok:
+                            self.bad_since=None
+                            self.good_since=self.good_since or now
+                            if not self.confirmed and now-self.good_since>=self.opts.get("stable",30):
+                                self.confirmed=True
+                                if self.record:
+                                    self.record.setdefault("began",time())
+                                    self.record["status"]="Lädt"
+                                self.event("Ladebeginn bestätigt · "+str(power)+" W · "+str(amps)+" A",cause=self.retry_event)
+                            if self.confirmed and self.button and not self.cloud_warned and now-self.release_at>=self.opts["cloud"]:
+                                self.cloud_warned=True
+                                sensor=self.saved[3]["bindings"].get("charging",{}).get("entity_id")
+                                if sensor and getattr(self.hass.states.get(sensor),"state",None)!="on":
+                                    self.event("Fahrzeugmeldung weicht vom Energiefluss ab","WARNING")
+                        else:
+                            self.good_since=None
+                            self.bad_since=self.bad_since or now
+                        if not self.confirmed and now-self.started>=self.opts["start"]:
+                            if self.button and self.attempt==1 and not any(amps) and power==0:
+                                self.retry_event=self.event("Erster Ladeversuch ohne Energiefluss","WARNING")
+                                await self.request_start()
+                                continue
+                            if not ok:
+                                raise ValueError(f"Ladestart nicht bestätigt · Versuch {self.attempt} · {power} W · {amps} A")
+                        if self.confirmed and not ok and now-self.bad_since>=self.opts.get("drop",30):
                             raise ValueError("Ladung nicht bestätigt · "+", ".join(f"{self.ids[k]}={self.read(k)}" for k in ("allowed","status","power","current_l1","current_l2","current_l3")))
                 except Exception as exc:
                     if self.cancelled and not self.owner:return
-                    self.cause=self.event(str(exc),"ERROR")
+                    self.cause=self.event(str(exc),"ERROR",getattr(self,"retry_event",""))
                     self.approvals.pop(self.rid,None)
                     self.fingerprints.pop(self.rid,None)
                     try:

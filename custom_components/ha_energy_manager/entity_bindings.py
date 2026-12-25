@@ -14,6 +14,7 @@ PHASE_MODES = ("automatic", "single_phase", "three_phase")
 CHARGE_STATES = ("disconnected", "connected", "waiting", "charging", "paused", "completed", "error", "unavailable")
 BOOL = ("yes", "no")
 VEHICLE_FIELDS = {
+    "start_charge": field("Renault · Ladevorgang starten (Pflicht bei Renault)", ("button",), control=True),
     "soc": field("Batterie-Ladezustand", unit="%", required=True, minimum=0, maximum=100, max_age=3600),
     "available_energy": field("Verfügbare Batterieenergie", unit="kWh", minimum=0, max_age=3600),
     "admissible_power": field("Zulässige Fahrzeug-Ladeleistung", unit="kW", minimum=0, max_age=3600),
@@ -70,6 +71,7 @@ for kind, specs in FIELDS.items():
             "set_phase":"Phasenwahl", "allowed":"Freigabe-Rückmeldung",
             "current_l1":"Phasenerkennung", "current_l2":"Phasenerkennung", "current_l3":"Phasenerkennung"
         }).get(role)
+        if role=="start_charge": required_for="Renault"
         spec["required_for"] = required_for
         spec["category"] = ("control" if spec["control"] else "measurement" if required_for else "optional")
 
