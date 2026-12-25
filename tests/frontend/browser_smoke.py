@@ -7,6 +7,7 @@ import tempfile
 root=Path(__file__).resolve().parents[2]
 os.chdir(root)
 sys.path.insert(0,str(root/"custom_components/ha_energy_manager"))
+from journal import DEFAULTS
 from tariff_forecast import build_tariff_forecast
 from entity_bindings import FIELDS
 from device_profiles import PROFILES
@@ -57,7 +58,7 @@ class Handler(SimpleHTTPRequestHandler):
    if op=="history":
     result=[dict(id=str(i),name="Testladung "+str(i),status=status,car="R4",point="Gemini",current=10,start=1766611200,end=1766611260,source="Test",events=[],samples=[[1766611200,0,70],[1766611260,1000,71]]) for i,status in enumerate(["Fehler","Gestoppt","Erfolgreich","Abgebrochen"])]
    elif op=="logs":result=[[1766611200,"a","ERROR","1","","Startfehler"],[1766611210,"b","WARNING","1","a","Folgefehler"]]
-   elif op=="preferences":result=dict(start=300,command=60,phase=300,missing=60,interval=300,days=7)
+   elif op=="preferences":result=DEFAULTS.copy()
    else:result={"owner":None,"message":""}
   elif self.path=="/api/ha_energy_manager/charging_rules":
    if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")

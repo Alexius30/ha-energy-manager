@@ -667,6 +667,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       view.innerHTML=this._settingsMarkup();
       if(["ev","data","logs"].includes(this._settingsPage)){
         const box=document.createElement("div");
+        box.dataset.journalSettings="";
         view.querySelector(".settings-content").append(box);
         journal(box,this._api.bind(this),this._settingsPage);
       }
@@ -1173,7 +1174,7 @@ class HaEnergyManagerPanel extends HTMLElement {
 
   async _saveConfig() {
     if(this._busy || !this._draft) return;
-    const invalid=[...this.shadowRoot.querySelectorAll("input,select")].find(el=>!el.checkValidity());
+    const invalid=[...this.shadowRoot.querySelectorAll("input,select")].find(el=>!el.closest("[data-journal-settings]")&&!el.checkValidity());
     const p=this._draft.price;
     if(invalid || [p.import_price,p.feedin_price,...p.tariff_profiles.map(t=>t.price_eur_kwh)].some(v=>v===""||!Number.isFinite(Number(v))||v<0||v>100)){
       invalid?.reportValidity();this._showSaveStatus("Bitte gültige Preise und Eingaben prüfen.");return;
