@@ -63,8 +63,12 @@ def validate_rule(raw, previous=None):
     current = raw.get("current_a")
     if current is not None:
         current = number(current, "Ladestrom (A)", .1, 100)
+    manual=raw.get("manual_program") is True
+    if manual:
+        clean={k:v for k,v in clean.items() if k=="soc"}
+        raw={**raw,"automatic":False,"tariff":{},"pv":{},"follow_up":{}}
     tariff,pv,follow,control = modules(raw, clean, number)
-    return dict(automatic=raw.get("automatic") is True,id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
+    return dict(manual_program=manual,automatic=raw.get("automatic") is True,id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
                 version=2, tariff=tariff, pv=pv, follow_up=follow, ha_control=control, name=name, charge_point_id=string("charge_point_id"), priority=int(priority) if priority is not None else None,
                 conditions=clean, start_time=start, end_time=end, phase=phase, current_a=current,
                 enabled=False, status="inactive")
@@ -72,6 +76,9 @@ def validate_rule(raw, previous=None):
 
 def evaluate(rule, local_time, *, price=None, pv=None, soc=None, tariff_id=None, profile=None, future=False,pv_observation=None):
     """AND across enabled blocks; OR within the tariff allowlist."""
+    target=rule["conditions"].get("soc")
+    if target is not None and soc is not None and isfinite(soc) and soc>=target:
+        return "outside","Ladeziel erreicht"
     start,end=rule["start_time"],rule["end_time"]
     if start and start==end:
         return "conditional","Beginn gleich Ende"

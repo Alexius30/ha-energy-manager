@@ -51,3 +51,11 @@ export function dateTime(value, timeZone, options = {}) {
     timeZone, day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit", ...options
   }) : "–";
 }
+
+export function editorSection(title,body,hint=""){
+  return '<section class="editor-section"><h4>'+escape(title)+'</h4>'+body+
+    (hint?'<small>'+escape(hint)+'</small>':"")+'</section>';
+}
+export function choiceList(options){
+  return options.map(([key,label],i)=>`<label class="rule-toggle"><input type="radio" name="decision" value="${escape(key)}" ${i?"":"checked"}>${escape(label)}</label>`).join("");
+}
