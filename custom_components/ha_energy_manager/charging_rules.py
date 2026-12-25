@@ -211,7 +211,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
             if windows and (windows[-1]["status"],windows[-1]["reason"],windows[-1]["price"]) == (status,reason,price):
                 windows[-1]["end"] = right.isoformat()
             else:
-                windows.append(dict(start=left.isoformat(),end=right.isoformat(),status=status,reason=reason,price=price))
+                windows.append(dict(start=left.isoformat(),end=right.isoformat(),status=status,reason=reason,tariff=segment["tariff"].get("name"),price=price))
             left = right
     if uses_pv and rule["pv"]["dynamic_phase"] and rule["phase"]!="automatic":
         checks.append(dict(label="PV-Phasenwahl",status="invalid",detail="Automatik auswählen oder dynamischen Wechsel deaktivieren.",solution="Phasenmodus ändern."))
@@ -222,6 +222,10 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     if uses_pv and point and budget["available_w"] is not None and rule["pv"]["grid_kw"] is not None:
         options=nominal_pv_options(point,vehicle,rule,budget["available_w"]+rule["pv"]["grid_kw"]*1000,physical.get("limits"),physical.get("active_phases"))
         if not options and live[0]=="eligible": live=("outside","Kein zulässiger Ladestrom im PV- und Netzbudget")
+    if vehicle and "renault" in vehicle.get("manufacturer","").lower():
+        button=vehicle.get("bindings",{}).get("start_charge",{}).get("entity_id","")
+        if not button.startswith("button.") or (not live_only and getattr(get_state(button),"state","unavailable")=="unavailable"):
+            checks.append(dict(label="Renault-Startbutton",status="missing",detail="Startaktion fehlt",solution="Ladevorgang starten zuordnen"))
     ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     connection = physical.get("connected")
     # Keep condition and readiness semantics separate; a fulfilled condition
@@ -238,7 +242,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     energy = round(power*hours,2) if (uses_time or uses_price) and power is not None and ready else None
     cost = round(sum(power*(datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600*w["price"] for w in eligible),2) if uses_price and energy is not None and all(w["price"] is not None for w in eligible) else None
     simulation=simulate(rule,point,vehicle,physical,checks,live,windows,power,soc)
-    return dict(simulation=simulation,follow_up=follow, uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"],pv_options=options,pv_observation=(runtime or {}).get(rule["id"])),
+    return dict(car=(vehicle or {}).get("name"),simulation=simulation,follow_up=follow, uses_price=uses_price,uses_pv=uses_pv,uses_time=uses_time,uses_soc="soc" in rule["conditions"],rule_name=rule["name"] or "Unbenannte Regel",point_name=point["name"] if point else None,action=dict(current_a=current,phase=rule["phase"]),forecast=forecast,windows=windows,checks=checks,ready=ready,live=dict(status=live[0],reason=live[1],effect=live_effect,pv_w=budget["available_w"],pv_options=options,pv_observation=(runtime or {}).get(rule["id"])),
                 power_kw=power,energy_upper_kwh=energy,grid_cost_upper_eur=cost,activation_allowed=False,activation_reason=ACTIVATION_LOCK)
 
 
@@ -329,5 +333,5 @@ def preview_all(records, config, get_state, zone, now=None, has_service=None,run
         price_hours=[((datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600,w["price"]) for w in known]
         duration=sum(h for h,_ in price_hours)
         stats={"min":min((v for _,v in price_hours),default=None),"max":max((v for _,v in price_hours),default=None),"average":sum(h*v for h,v in price_hours)/duration if duration else None}
-        rows.append({"simulation":p["simulation"],"uses_price":p["uses_price"],"uses_time":p["uses_time"],"uses_pv":p["uses_pv"],"price_stats":stats,"id":rule["id"],"name":p["rule_name"],"point":p["point_name"],"priority":rule["priority"],"enabled":rule.get("enabled",False),"ready":p["ready"],"windows":p["windows"],"hours":durations,"live":p["live"],"energy_upper_kwh":p["energy_upper_kwh"],"grid_cost_upper_eur":p["grid_cost_upper_eur"]})
+        rows.append({"automatic":rule.get("automatic",False),"action":p["action"],"power_kw":p["power_kw"],"car":p.get("car"),"simulation":p["simulation"],"uses_price":p["uses_price"],"uses_time":p["uses_time"],"uses_pv":p["uses_pv"],"price_stats":stats,"id":rule["id"],"name":p["rule_name"],"point":p["point_name"],"priority":rule["priority"],"enabled":rule.get("enabled",False),"ready":p["ready"],"windows":p["windows"],"hours":durations,"live":p["live"],"energy_upper_kwh":p["energy_upper_kwh"],"grid_cost_upper_eur":p["grid_cost_upper_eur"]})
     return {"start":now.isoformat(),"end":(now+timedelta(hours=48)).isoformat(),"time_zone":zone,"forecast":f,"rules":rows}

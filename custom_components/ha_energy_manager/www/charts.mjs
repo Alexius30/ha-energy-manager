@@ -1,5 +1,5 @@
 /** Reusable chart scaling and energy primitives. Data values are never invented. */
-import {escape} from "./ui.mjs?v=0.9.8b10";
+import {escape} from "./ui.mjs?v=0.9.8b11";
 export function nicePriceAxis(values){
   const valid=values.filter(Number.isFinite);
   if(!valid.length)return {min:0,max:.3,step:.05};
@@ -65,4 +65,14 @@ export function balanceMarkup(imported,exported,unit="kWh"){
   const known=[imported,exported].every(v=>Number.isFinite(v)&&v>=0);
   const sum=known?imported+exported:0;
   return '<article class="mini-chart"><span>Netzenergiebilanz</span><strong>'+escape(known?fmt(imported-exported,unit):"–")+'</strong><div class="balance-bar"><span style="width:'+(sum?imported/sum*100:0)+'%" class="balance-in"></span><span style="width:'+(sum?exported/sum*100:0)+'%" class="balance-out"></span></div><small>'+escape(fmt(imported,unit))+' Bezug · '+escape(fmt(exported,unit))+' Einspeisung</small></article>';
+}
+
+export function sourceBar(data){
+ const rows=[["PV",data?.pv,"solar"],["Netz",data?.grid,"grid"],["Speicher",data?.battery,"battery"]];
+ const total=rows.reduce((n,[,v])=>n+v,0);
+ if(!Number.isFinite(total)||total<=0)return "";
+ return '<div style="display:flex;height:8px;border-radius:6px;overflow:hidden">'+rows.map(([,v,c])=>'<span style="background:var(--em-'+c+');width:'+100*v/total+'%"></span>').join("")+'</div><small>Zuordnung (ca.) · '+rows.map(([k,v])=>k+' '+Math.round(100*v/total)+' %').join(' · ')+'</small>';
+}
+export function metricGrid(rows){
+ return '<div class="charge-metrics">'+rows.map(([icon,k,v])=>'<div><ha-icon icon="mdi:'+escape(icon)+'"></ha-icon><small>'+escape(k)+'</small><strong>'+escape(v)+'</strong></div>').join("")+'</div>';
 }

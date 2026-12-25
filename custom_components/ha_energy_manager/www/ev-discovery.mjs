@@ -1,8 +1,9 @@
 /** Device-scoped suggestions only; manual confirmation is mandatory. */
-import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b10";
+import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b11";
 
 const words = text => String(text||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 const terms = {
+  start_charge:["ladevorgang starten","start charging","start charge"],
   pv_power_entity:["pv power","solar power","pv leistung","photovoltaik leistung","generation power","ac power","erzeugungsleistung"],
   pv_energy_entity:["pv energy","solar energy","total yield","pv ertrag","erzeugung","yield total","erzeugungszahler"],
   grid_power_entity:["grid power","net power","netzleistung","grid active power","meter power","netz wirk leistung"],

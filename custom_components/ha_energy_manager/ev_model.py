@@ -126,6 +126,9 @@ def validate_ev_config(config, get_state, *, previous=None, forbidden=frozenset(
                 for role, spec in fields.items()
             }
             if kind == "vehicles":
+                device["inherit_limits"] = _boolean(obj.get("inherit_limits",False),"Wallboxgrenzen")
+                if device["inherit_limits"]:
+                    device.update(max_power_kw=None,min_current_a=None,max_current_a=None,phases="")
                 cap = obj.get("capacity_kwh")
                 device["capacity_kwh"] = None if cap in (None, "") else _number(cap, "Batteriekapazität (kWh)", 0.1, 300)
                 device["standard_target"] = _optional_number(obj.get("standard_target", 80), "Standard-Ladeziel (%)", 0, 100)

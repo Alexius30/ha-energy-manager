@@ -85,7 +85,14 @@ def configuration_checks(config, get_state, has_service=None):
     points = [p for p in ev.get("charge_points",[]) if p.get("enabled",True)]
     for v in ev.get("vehicles",[]):
         capacity = technical(v,"capacity_kwh","Nutzbare Batteriekapazität (kWh)")
-        groups.append(combine(v["name"],[ev_ref(v,"vehicles","soc"),capacity],"ev"))
+        checks=[ev_ref(v,"vehicles","soc"),capacity]
+        if "renault" in v.get("manufacturer","").lower():
+            eid=v.get("bindings",{}).get("start_charge",{}).get("entity_id","")
+            if not eid.startswith("button.") or getattr(get_state(eid),"state","unavailable")=="unavailable":
+                checks.append(item("Renault-Startbutton","missing","Startaktion fehlt","Ladevorgang starten zuordnen"))
+        if (v.get("efficiency") or 90)<50:
+            checks.append(item("Ladewirkungsgrad","invalid","Unplausibel niedrig","Prozentwert prüfen"))
+        groups.append(combine(v["name"],checks,"ev"))
     # A physical actuator may not be shared by independent charge points.
     ownership = {}
     for p in points:

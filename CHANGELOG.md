@@ -1,3 +1,9 @@
+## 0.9.8b11
+
+- Renault-Startaktion am zugeordneten Fahrzeug, zwei überwachte Versuche nach Wallboxfreigabe. Renault-Regeln vor Betrieb neu prüfen.
+- Einstellbare Messschwellen und Zeitlimits, Restzeitprognose, dynamische Wallboxgrenzen.
+- Gemeinsame Ladevorschau, kompakte Diagrammfilter und feste Fahrzeugzuordnung in der Historie.
+
 ## 0.9.8b9
 
 - Panel communication via HA WebSocket, shared interactive tariff and history charts.

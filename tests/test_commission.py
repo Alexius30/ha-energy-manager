@@ -19,7 +19,7 @@ def load():
     path=Path(__file__).parents[1]/"custom_components/ha_energy_manager/charging_controller.py"
     spec=importlib.util.spec_from_file_location("mock_em.controller",path)
     module=importlib.util.module_from_spec(spec)
-    registry=NS(async_get=lambda hass:NS(async_get=lambda entity:NS(device_id="go-e")))
+    registry=NS(async_get=lambda hass:NS(async_get=lambda entity:NS(device_id="car",platform="renault",translation_key="start_charge") if entity.startswith("button.") else NS(device_id="go-e")))
     with patch.dict(sys.modules,{"mock_em":package,"mock_em.charging_limits":charging_limits,
           "mock_em.ev_state":ev_state,"mock_em.rule_controls":NS(calculate=calculate,signal=None),
           "homeassistant":ModuleType("homeassistant"),"homeassistant.helpers":NS(entity_registry=registry),
@@ -235,14 +235,47 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,"Force_3"):await self.run_op("check")
         self.assertFalse(self.calls)
 
+    async def test_two_renault_attempts(self):
+        from time import monotonic
+        button="button.r4_ladevorgang_starten"
+        self.f.config["ev"]["vehicles"][0].update(manufacturer="Renault",ha_device_ids=["car"],bindings={"start_charge":{"entity_id":button}})
+        self.f.states[button]=NS(state="unknown",attributes={})
+        original=self.hass.services.async_call
+        presses=[]
+        async def service(domain,action,payload,blocking):
+            if domain=="button":
+                presses.append(payload["entity_id"])
+                return
+            if payload.get("option")=="Off":self.f.set("allowed","off")
+            await original(domain,action,payload,blocking)
+        self.hass.services.async_call=service
+        await self.commission()
+        self.assertEqual(presses,[])
+        self.f.set("allowed","on")
+        for count in (1,2,2):
+            self.c.changed.set()
+            await asyncio.sleep(.35)
+            self.assertEqual(presses,[button]*count,self.c.message)
+            self.c.started=monotonic()-301
+        self.assertFalse(self.c.running)
+        self.assertEqual(self.c.read("enable"),"Off")
+
     async def test_delayed_confirmation(self):
         from time import monotonic
         await self.commission()
+        self.f.set("allowed","on")
+        self.c.changed.set()
+        await asyncio.sleep(.3)
         self.c.started=monotonic()-240
         self.c.changed.set()
         await asyncio.sleep(.3)
         self.assertTrue(self.c.running)
         self.c.started=monotonic()-301
+        original=self.hass.services.async_call
+        async def service(domain,action,payload,blocking):
+            if payload.get("option")=="Off":self.f.set("allowed","off")
+            await original(domain,action,payload,blocking)
+        self.hass.services.async_call=service
         self.c.changed.set()
         await asyncio.sleep(.3)
         self.assertFalse(self.c.running)
