@@ -37,6 +37,7 @@ class ChargingController:
         self.running=False
         self.phase=None
 
+        self.heartbeat=monotonic()
         self.db=entry.get("journal")
         self.opts=self.db.settings if self.db else dict(start=300,command=60,phase=300,missing=60,interval=300)
         self.record=None
@@ -65,20 +66,31 @@ class ChargingController:
         if not finish and r["samples"] and now-r["samples"][-1][0]<60:return
         values=point_state(self.point,self.hass.states.get)["readings"]
         energy=values.get("energy_total",{}).get("value")
-        if "base" not in r:r["base"]=energy
-        if energy is not None and r["base"] is not None and energy>=r["base"]:
-            r["kwh"]=round(energy-r["base"],4)
-        else:r["kwh"]=None
-        if r["samples"] and r["kwh"] is not None:
-            delta=r["kwh"]-r.get("previous",0)
-            if delta<0 or now-r["samples"][-1][0]>130:r["incomplete"]=True
+        previous=r.get("meter",r.get("base"))
+        r.setdefault("kwh",0 if energy is not None else None)
+        if previous is not None and energy is not None:
+            delta=energy-previous
+            if delta<0:
+                r["incomplete"]=True
+                self.event("Energiezähler zurückgesetzt","WARNING")
             elif delta:
-                try:
-                    from .journal import allocate
-                    allocate(r,delta,self.saved[1],self.hass.states.get,self.hass.config.time_zone)
-                except Exception:
-                    r["incomplete"]=True
-        r["previous"]=r.get("kwh") or 0
+                r["kwh"]=round((r["kwh"] or 0)+delta,4)
+        else:
+            delta=0
+            if r["samples"]:r["incomplete"]=True
+        try:
+            from .journal import snapshot_sources,allocate_interval
+            current=snapshot_sources(self.saved[1],self.hass.states.get,self.hass.config.time_zone,values["power"]["value"])
+            if previous is not None and energy is not None and delta>0:
+                if not r["samples"] or now-r["samples"][-1][0]>130:current_interval=None
+                else:current_interval=current
+                allocate_interval(r,delta,r.get("source_sample"),current_interval)
+            r["source_sample"]=current
+        except Exception:
+            r["incomplete"]=True
+        if energy is not None:r["meter"]=energy
+        if r["samples"] and r["samples"][-1][1] and r["samples"][-1][1]>=100 and now-r["samples"][-1][0]<=130:
+            r["active_seconds"]=r.get("active_seconds",0)+now-r["samples"][-1][0]
         r["samples"].append([now,values["power"]["value"],self.state()["soc"]])
         self.db.save(r)
 
@@ -400,6 +412,7 @@ class ChargingController:
                 while self.read(key)!=value or (key=="enable" and value=="Off" and not self.idle()):
                     if key=="enable" and value=="On" and self.cancelled:
                         raise ValueError("Freigabe abgebrochen.")
+                    self.heartbeat=monotonic()
                     await asyncio.sleep(.25)
         except TimeoutError as exc:
             observed=getattr(self.hass.states.get(entity),"state","unbekannt")
@@ -440,6 +453,11 @@ class ChargingController:
 
     async def action(self,payload,user):
         op=payload["op"]
+        if op=="frontend_error":
+            route=payload.get("route","")
+            require(isinstance(route,str) and route.startswith("/api/ha_energy_manager/") and len(route)<100,"Ungültige Route")
+            self.db.incident("Frontend "+route,"Frontend · Anfrage fehlgeschlagen · "+route,"ERROR")
+            return True
         if op=="note":
             rows=await self.db.flush("SELECT data FROM charges WHERE id=?",(payload["id"],))
             require(rows,"Eintrag fehlt")
@@ -652,6 +670,7 @@ class ChargingController:
         await asyncio.sleep(0)
         task=asyncio.current_task()
         while self.task is task and self.owner:
+            self.heartbeat=monotonic()
             self.changed.clear()
             async with self.lock:
                 if self.task is not task or not self.owner:return

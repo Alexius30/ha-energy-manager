@@ -299,3 +299,18 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.calls,[])
             await self.run_op("stop")
             await db.worker
+
+    def test_energy_source_priority_and_unknown(self):
+        from journal import source_mix,allocate_interval
+        # PV first covers household, then vehicle. Battery discharge stays separate.
+        self.assertEqual(source_mix(2000,3000,1000,0),dict(pv=.5,battery=0,grid=.5))
+        self.assertEqual(source_mix(2000,1000,1000,2000),dict(pv=0,battery=.5,grid=.5))
+        self.assertIsNone(source_mix(2000,0,500,0))
+        r={}
+        a={"mix":dict(pv=1,battery=0,grid=0),"pv":.1,"import":.3}
+        b={"mix":dict(pv=0,battery=0,grid=1),"pv":.1,"import":.2}
+        allocate_interval(r,2,a,b)
+        self.assertEqual(r["energy"],dict(pv=1,battery=0,grid=1))
+        self.assertAlmostEqual(r["cost"],.3)
+        allocate_interval(r,1,None,b)
+        self.assertEqual(r["unknown_kwh"],1)

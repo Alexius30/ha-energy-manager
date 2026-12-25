@@ -1,5 +1,6 @@
 import {escape as e,icon} from "./ui.mjs?v=0.9.8b10";
 import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b10";
+const fmt=(v,d=2)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:d}):"–";
 const date=t=>new Date(t*1000).toLocaleString("de-AT");
 const colors={Erfolgreich:"var(--success-color,green)",Fehler:"var(--error-color)",Abgebrochen:"var(--warning-color)",Gestoppt:"var(--secondary-text-color)"};
 const labels={start:"Ladebeginn",phase:"Phasenumschaltung",interval:"Abstand Phasenwechsel",missing:"Messwertausfall",command:"Steuerbefehl",days:"Protokolle aufbewahren"};
@@ -30,17 +31,20 @@ export async function journal(root,api,mode,zone){
  }
  const line='<div class="rule-card"><div><strong>'+e(r.name)+'</strong><small>'+date(r.start)+' · '+e(r.car)+'</small></div><strong style="color:'+(colors[r.status]||"var(--primary-color)")+'">'+icon(r.status==="Erfolgreich"?"mdi:check-circle":r.status==="Fehler"?"mdi:alert-circle":"mdi:clock-outline")+e(r.status)+'</strong><b>'+e(r.kwh??"–")+' kWh</b></div>';
  if(mini)return line;
- const stats=[["Geladene Energie",(r.kwh??"–")+" kWh"],["Kosten ohne Speicher",r.incomplete||r.unpriced||r.cost==null?"–":r.cost.toFixed(2)+" €"],["Dauer ab Ladebeginn",r.began&&r.end?Math.round((r.end-r.began)/60)+" min":"–"],["Stromstärke",r.current+" A"]];
- const metrics='<div class="form-grid">'+stats.map(([k,v])=>'<div class="rule-card"><small>'+k+'</small><strong>'+e(v)+'</strong></div>').join("")+'</div>';
+ const stats=[["Geladene Energie",(r.kwh??"–")+" kWh"],["Kosten ohne Speicher",r.incomplete||r.unpriced||r.cost==null?"–":r.cost.toFixed(2)+" €"],["Aktive Ladezeit",r.active_seconds!=null?Math.round(r.active_seconds/60)+" min":"–"],["Stromstärke",r.current+" A"]];
+ const metrics='<div class="charge-metrics">'+stats.map(([k,v])=>'<div><small>'+k+'</small><strong>'+e(v)+'</strong></div>').join("")+'</div>';
  const origin=r.energy?'<h4>Energieherkunft · Näherung'+(r.incomplete?" (unvollständig)":"")+'</h4>'+[["Netz",r.energy.grid],["PV",r.energy.pv],["Speicher",r.energy.battery]].map(([k,v])=>'<p>'+k+' · '+v.toFixed(2)+' kWh</p>').join(""):"";
  const note=r.end?'<label class="field">Fahrzeug<input data-car value="'+e(r.car)+'"></label><label class="field">Notiz<textarea>'+e(r.note||"")+'</textarea></label><button data-note>Speichern</button>':"";
- return '<details><summary>'+line+'</summary>'+metrics+'<p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p><div data-chart></div>'+origin+'<h4>Verlauf</h4><ol>'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol>'+note+'</details>';
+ const samples=r.samples||[],first=Number(samples[0]?.[2]),last=Number(samples.at(-1)?.[2]);
+ const validSoc=samples[0]?.[2]!=null&&samples.at(-1)?.[2]!=null&&Number.isFinite(first)&&Number.isFinite(last);
+ const soc=validSoc?'<h4>Batterieladestand</h4><div class="charge-soc"><span>'+fmt(first,0)+' %</span><span>'+fmt(last,0)+' %</span></div><progress max="100" value="'+Math.max(0,Math.min(100,last))+'"></progress>':"";
+ return '<details class="charge-detail"><summary>'+line+'</summary>'+metrics+'<p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p>'+soc+'<div data-chart></div>'+origin+'<h4>Verlauf</h4><ol class="charge-timeline">'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol>'+note+'</details>';
  }).join("")||"<p>Noch keine Einträge</p>";
  if(mini)return;
  if(!logs&&rows.length){
  const summary=document.createElement("div");
- summary.className="rule-card";
- summary.textContent=rows.length+" Vorgänge auf dieser Seite · "+rows.filter(r=>r.status==="Erfolgreich").length+" erfolgreich · "+rows.filter(r=>r.status==="Fehler").length+" Fehler · "+rows.reduce((v,r)=>v+(r.kwh||0),0).toFixed(2)+" kWh erfasst";
+ summary.className="charge-metrics";
+ summary.innerHTML=[["Energie",fmt(rows.reduce((v,r)=>v+(r.kwh||0),0))+" kWh"],["Vorgänge",rows.length],["Erfolgreich",rows.filter(r=>r.status==="Erfolgreich").length],["Fehler",rows.filter(r=>r.status==="Fehler").length]].map(([k,v])=>'<div><small>'+k+' · diese Seite</small><strong>'+v+'</strong></div>').join("");
  body.before(summary);root.querySelector("[data-summary]")?.remove();summary.dataset.summary="1";
  }
  root.querySelector("[data-prev]").disabled=!offset;

@@ -758,7 +758,33 @@ async def websocket_panel(hass, connection, msg):
         else:
             result = json.loads(response.body)
     except web.HTTPException as err:
-        _stored_entry(hass)["journal"].event(cls.__name__+" · "+str(err.reason),"ERROR")
+        entry=_stored_entry(hass)
+        if entry and entry.get("journal"):
+            entry["journal"].incident("API "+cls.__name__,cls.__name__+" · "+str(err.reason),"FATAL" if err.status in (401,403) and connection.user.is_admin else "ERROR")
         connection.send_error(msg["id"], "unauthorized" if err.status==403 else "request_failed", err.text or err.reason)
         return
+    except Exception:
+        entry=_stored_entry(hass)
+        if entry and entry.get("journal"):entry["journal"].incident("API "+cls.__name__,cls.__name__+" · Unerwarteter Fehler","ERROR")
+        connection.send_error(msg["id"],"request_failed","Interner Fehler. Systemprotokoll prüfen.")
+        return
+    entry=_stored_entry(hass)
+    if entry and entry.get("journal"):entry["journal"].resolved("API "+cls.__name__)
     connection.send_result(msg["id"], result)
+
+
+class WatchdogView(HomeAssistantView):
+    url="/api/ha_energy_manager/watchdog"
+    name="api:ha_energy_manager:watchdog"
+    requires_auth=True
+
+    def __init__(self,hass):
+        self.hass=hass
+
+    async def get(self,request):
+        from time import monotonic
+        if not request["hass_user"].is_admin:raise web.HTTPForbidden()
+        entry=_stored_entry(self.hass)
+        controller=entry.get("controller") if entry else None
+        healthy=bool(controller and not entry.get("shutting_down") and monotonic()-getattr(controller,"heartbeat",0)<90 and not controller.message.startswith("STOPP NICHT"))
+        return self.json({"healthy":healthy})
