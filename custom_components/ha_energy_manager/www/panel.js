@@ -1,13 +1,14 @@
+import {journal} from "./journal.mjs?v=0.9.8b10";
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b9";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b9";
-import {historyChart,tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b9";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b9";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b9";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b9";
-import {requestAPI} from "./api-client.mjs?v=0.9.8b9";
-import {sparkline,flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b9";
-import {mountRules} from "./rules.mjs?v=0.9.8b9";
+import {styles} from "./styles.mjs?v=0.9.8b10";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b10";
+import {historyChart,tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b10";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b10";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b10";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b10";
+import {requestAPI} from "./api-client.mjs?v=0.9.8b10";
+import {sparkline,flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b10";
+import {mountRules} from "./rules.mjs?v=0.9.8b10";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -476,7 +477,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Nur Monitoring: keine Geräte werden geschaltet. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b9</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Ladesteuerung nach Sicherheitsfreigabe. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b10</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -489,11 +490,12 @@ class HaEnergyManagerPanel extends HTMLElement {
           (c.price.source==="ha_entity"?deviceButton("price","price",c.price)+this._field("Preis-Sensor (€/kWh)","price.price_entity","€/kWh",c.price.price_entity):"")+'</div>',"Vollständiger Bezugspreis inklusive Netzentgelten, Steuern und Abgaben.")+
           section("Tarifzonen & Zeitfenster",'<div class="tariff-list">'+(c.price.tariff_profiles.map((p,i)=>this._tariffEditor(p,i)).join("")||'<p class="empty">Keine Tarifzone angelegt.</p>')+'</div><p class="hint">Die zuletzt konfigurierte passende Tarifzone hat Vorrang und ersetzt den Grundtarif vollständig. Änderungen werden erst beim Speichern wirksam. Historische Kosten werden nicht rückwirkend neu berechnet.</p>',"",'<button id="add-tariff" class="secondary" type="button">Tarifzone hinzufügen</button>'); break;
       case "ev":
-        body=evSettingsMarkup(c.ev,this._evFields,this._hass?.states)+'<p class="hint">Steuerungsentitäten werden nur zugeordnet. Es werden keine Geräte geschaltet.</p>'; break;
+        body=evSettingsMarkup(c.ev,this._evFields,this._hass?.states)+'<p class="hint">Steuerung nur nach Hardwaretest und Freigabe.</p>'; break;
       case "checks":
         body=section("Konfigurationsstatus",'<div id="config-checks" role="status"><p class="hint">Prüfung wird geladen …</p></div>',"Prüft auch ungespeicherte Eingaben. Keine Ladeprogramme werden aktiviert.",'<button type="button" class="secondary" data-check-config>Aktualisieren</button>'); break;
       case "design":
         body=section("Darstellung",this._themeSelectorMarkup(),"Das ausgewählte Theme gilt nur für den Energy Manager."); break;
+      case "logs": body="";break;
       case "data":
         body=section("Datensicherung",'<button id="backup-button" class="secondary" type="button">'+icon("mdi:download")+' Excel-Backup herunterladen</button><p class="hint">Export der gespeicherten Energie-, Tarif- und Abrechnungsdaten.</p>')+
           section("Datenspeicherung",'<p>Home Assistant Store</p><p class="hint">Bestehende Daten werden nicht verändert. Eine externe Datenbank wird separat angebunden.</p>'); break;
@@ -644,16 +646,24 @@ class HaEnergyManagerPanel extends HTMLElement {
       view.innerHTML='<div class="stack" id="live-metrics"></div>'+section("Stromtarife",'<div class="stack" id="forecast-content">'+this._forecastMarkup()+'</div>',"",'<button class="secondary" data-page="tariffs">Zum 48-h-Vorausblick</button>')+
         '<div id="plant-metrics"></div>';
       this._updateLiveOverview();
+      const recent=document.createElement("div");
+      view.querySelector("#live-metrics")?.after(recent);
+      journal(recent,this._api.bind(this),"overview");
     } else if(this._page==="tariffs"){
       view.innerHTML=heading("Stromtarife","Aktuelle Preise, Tarifvorschau und Preisänderungen.",'<button class="secondary" data-refresh-forecast>Aktualisieren</button>')+
         '<div class="stack" id="forecast-content">'+this._forecastMarkup()+'</div>'+section("Preisänderungen",'<div class="filters"><label class="field"><span>Zeitraum</span><select id="price-history-filter">'+[["all","Alle"],["30","Letzte 30 Tage"],["90","Letzte 90 Tage"],["365","Letztes Jahr"]].map(([v,n])=>'<option value="'+v+'" '+(v===this._priceHistoryFilter?"selected":"")+'>'+n+'</option>').join("")+'</select></label><button class="secondary" id="refresh-price-history">Aktualisieren</button></div><div id="price-history">'+this._priceHistoryMarkup()+'</div>');
       wireTimelines(view);
       view.querySelector("#price-history-filter").addEventListener("change",e=>{this._priceHistoryFilter=e.target.value;this._priceHistoryPage=1;this._updatePriceHistory();});
     } else if(this._page==="charging"){
-      view.innerHTML='<div id="session"></div><div id="charging-rules"></div><div id="charging-live"></div>';mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,{...this._config.price,live_price:this._sensor(this._config.price.price_entity,"","€/kWh").value});this._evSignature=null;this._evSnapshot=null;this._updateCharging();
+      view.innerHTML='<div id="history"></div><div id="session"></div><div id="charging-rules"></div><div id="charging-live"></div>';journal(view.querySelector("#history"),this._api.bind(this),"history",this._hass.config.time_zone);if(this._openHistory){view.querySelector("#history details").open=true;this._openHistory=false;}mountRules(view.querySelector('#charging-rules'),this._api.bind(this),this._config.ev.charge_points,{...this._config.price,live_price:this._sensor(this._config.price.price_entity,"","€/kWh").value});this._evSignature=null;this._evSnapshot=null;this._updateCharging();
     } else if(this._page==="settings"){
       this._draft ||= structuredClone(this._config);
       view.innerHTML=this._settingsMarkup();
+      if(["ev","data","logs"].includes(this._settingsPage)){
+        const box=document.createElement("div");
+        view.querySelector(".settings-content").append(box);
+        journal(box,this._api.bind(this),this._settingsPage);
+      }
       this._wireSettings();
       if(this._settingsPage==="checks")this._loadChecks();
       else if(["sensors","pv","ev","price"].includes(this._settingsPage))this._loadRegistry().then(()=>this._updatePickerScopes()).catch(()=>this._updatePickerScopes());
@@ -719,6 +729,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     if(!button) return;
 
     if(button.hasAttribute("data-ev-preview")){this._previewEV(button);return;}
+    if(button.hasAttribute("data-history"))this._openHistory=true;
     if(button.dataset.page) {this._navigate(button.dataset.page,button.dataset.targetSettings);return;}
     if(button.dataset.settingsPage && !this._busy){this._settingsPage=button.dataset.settingsPage;this._render();return;}
     if(button.hasAttribute("data-refresh-forecast")){this._loadForecast(true);return;}

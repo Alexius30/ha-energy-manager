@@ -1,4 +1,4 @@
-import {escape, icon} from "./ui.mjs?v=0.9.8b9";
+import {escape, icon} from "./ui.mjs?v=0.9.8b10";
 const route="/api/ha_energy_manager/commission";
 const step=(name,value,glyph="check-circle-outline")=>'<li>'+icon("mdi:"+glyph)+'<div><strong>'+escape(name)+'</strong><small>'+escape(value)+'</small></div></li>';
 export async function wizard(root,json,rule,done){
@@ -54,13 +54,22 @@ export function monitor(root,json){
       for(const badge of root.parentNode?.querySelectorAll("[data-approval]")||[]){
         const id=badge.dataset.approval;
         badge.dataset.initial??=badge.textContent;
-        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?"Geprüft und freigegeben":badge.dataset.initial;
+        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?(badge.dataset.auto==="true"?"Automatisch · bereit":"Manueller Start"):badge.dataset.initial;
         if(badge.textContent!==text)badge.textContent=text;
       }
-      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(s.running?"Freigabe erteilt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
+      const waiting=s.running&&!s.confirmed;
+      const progress=waiting?'<div class="charge-start"><h3>Ladevorgang wird gestartet</h3><div class="charge-metrics"><div><small>Ladestrom</small><strong>'+escape(s.current)+' A</strong></div><div><small>Phasenmodus</small><strong>'+escape(({automatic:"Auto",single_phase:"1",three_phase:"3"})[s.phase]||"–")+'</strong></div><div><small>Sollleistung</small><strong>'+escape(s.phase==="automatic"?"–":(s.current*230*(s.phase==="three_phase"?3:1)/1000).toFixed(2))+' kW</strong></div></div><ol class="charge-timeline">'+["Konfiguration geprüft","Stromvorgabe bestätigt","Phasenmodus geprüft","Ladefreigabe übertragen"].map(label=>step(label,"")).join("")+step("Fahrzeug und Wallbox initialisieren",s.elapsed+" von "+s.timeout+" Sekunden","clock-outline")+step("Tatsächlichen Ladebeginn bestätigen","Wartet","circle-outline")+'</ol><progress style="width:100%" value="'+s.elapsed+'" max="'+s.timeout+'"></progress></div>':"";
+      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(waiting?"Initialisierung":s.running?"Lädt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div>'+progress+'<p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>' :escape(s.message)+(s.pause?'<p>Automatik pausiert · '+escape(({plug:"bis zum nächsten Anstecken",unplugged:"Fahrzeug getrennt",window:"bis zum nächsten Zeitfenster",disabled:"dauerhaft"})[s.pause])+'</p><button data-unpause>Automatik wieder zulassen</button>':"");
       if(last!==html){root.innerHTML=html;last=html;}
+      const resume=root.querySelector("[data-unpause]");
+      if(resume)resume.onclick=async()=>{try{await json(route,{op:"unpause"});}catch(err){window.alert(err.message);}};
       const stop=root.querySelector("[data-stop]");
-      if(stop)stop.onclick=async()=>{try{await json(route,{op:"stop"});}catch(e){window.alert(e.message);}};
+      if(stop)stop.onclick=()=>{
+        const d=document.createElement("dialog");d.className="commission";
+        d.innerHTML='<h3>Laden beenden</h3><div class="stack"><button value="plug">Bis zum nächsten Anstecken stoppen</button><button value="window">Bis zum nächsten Zeitfenster pausieren</button><button value="disabled">Automatik dauerhaft sperren</button><button value="">Abbrechen</button></div>';
+        root.parentNode.append(d);d.showModal();
+        d.onclick=async e=>{if(!e.target.matches("button"))return;d.close();d.remove();if(e.target.value)try{await json(route,{op:"stop",pause:e.target.value});}catch(err){window.alert(err.message);}};
+      };
       const edit=root.querySelector("[data-adjust]");
       if(edit)edit.onclick=()=>{
         const d=document.createElement("dialog");d.className="commission";
@@ -80,7 +89,7 @@ export function monitor(root,json){
         root.parentNode.append(d);d.showModal();
         d.onclose=async()=>{try{if(d.returnValue==="apply")await json(route,{op:"adjust",id:s.owner,phase:d.querySelector("[name=phase]")?.value||s.phase,current:+d.querySelector("[name=amp]").value,target:+d.querySelector("input").value||null});}catch(e){window.alert(e.message);}finally{d.remove();}};
       };
-    }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";}
+    }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";if(e.message.includes("HA-Rechte"))return;}
     if(root.isConnected)setTimeout(update,3000);
   }
   update();

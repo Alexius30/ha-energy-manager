@@ -17,6 +17,7 @@ export const settingsPages = [
   ["ev", "E-Auto", "mdi:car-electric"],
   ["checks", "Konfigurationsstatus", "mdi:clipboard-check-outline"],
   ["design", "Darstellung", "mdi:palette-outline"],
+  ["logs", "Logs", "mdi:text-box-search-outline"],
   ["data", "Daten & Backup", "mdi:database-outline"],
 ];
 export const icon = name => '<ha-icon icon="' + escape(name) + '" aria-hidden="true"></ha-icon>';

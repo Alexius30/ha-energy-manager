@@ -64,7 +64,7 @@ def validate_rule(raw, previous=None):
     if current is not None:
         current = number(current, "Ladestrom (A)", .1, 100)
     tariff,pv,follow,control = modules(raw, clean, number)
-    return dict(id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
+    return dict(automatic=raw.get("automatic") is True,id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
                 version=2, tariff=tariff, pv=pv, follow_up=follow, ha_control=control, name=name, charge_point_id=string("charge_point_id"), priority=int(priority) if priority is not None else None,
                 conditions=clean, start_time=start, end_time=end, phase=phase, current_a=current,
                 enabled=False, status="inactive")

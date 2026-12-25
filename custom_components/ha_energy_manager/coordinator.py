@@ -356,9 +356,19 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                     await self.store.async_save(candidate)
                 except Exception:
                     _LOGGER.exception("Unable to persist energy accounting data; keeping the previous durable state")
+                    if getattr(self,"journal",None):self.journal.incident("Energiespeicherung","Energiedaten nicht gespeichert","ERROR")
                 else:
+                    if getattr(self,"journal",None):self.journal.resolved("Energiespeicherung")
                     self.stored_data.clear()
                     self.stored_data.update(candidate)
+        journal=getattr(self,"journal",None)
+        if journal:
+            for role,reading in result.items():
+                if not isinstance(reading,dict) or not reading.get("entity_id"):continue
+                key="Messwert "+str(reading["entity_id"])
+                if reading.get("quality")!="valid":
+                    journal.incident(key,key+" · "+str(reading.get("quality")))
+                else:journal.resolved(key)
         return result
 
     @callback

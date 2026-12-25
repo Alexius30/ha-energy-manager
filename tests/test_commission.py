@@ -234,3 +234,83 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.f.states[self.f.bindings["set_phase"]["entity_id"]].attributes["options"].remove("Force_3")
         with self.assertRaisesRegex(ValueError,"Force_3"):await self.run_op("check")
         self.assertFalse(self.calls)
+
+    async def test_delayed_confirmation(self):
+        from time import monotonic
+        await self.commission()
+        self.c.started=monotonic()-240
+        self.c.changed.set()
+        await asyncio.sleep(.3)
+        self.assertTrue(self.c.running)
+        self.c.started=monotonic()-301
+        self.c.changed.set()
+        await asyncio.sleep(.3)
+        self.assertFalse(self.c.running)
+        self.assertIn("nicht bestätigt",self.c.message)
+
+    async def test_journal_and_plug(self):
+        import tempfile
+        from journal import Journal
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as d:
+            self.hass.async_add_executor_job=asyncio.to_thread
+            db=Journal(self.hass,d+"/test.db")
+            self.c.entry.update(journal=db,approval_store=NS(async_save=AsyncMock(),async_load=AsyncMock()))
+            self.c=load()(self.hass,self.c.entry)
+            self.rule["automatic"]=True
+            await self.commission()
+            await self.run_op("stop")
+            await self.c.reconcile()
+            self.assertIsNone(self.c.owner)
+            self.f.set("status","Idle")
+            await self.c.reconcile()
+            self.f.set("status","WaitCar")
+            await self.c.reconcile()
+            await asyncio.sleep(.05)
+            self.assertTrue(self.c.running,self.c.message)
+            await self.run_op("stop")
+            rows=await db.page({"op":"history"})
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[0]["status"],"Gestoppt")
+            await db.worker
+
+    async def test_persistent_session_adopt_no_duplicate(self):
+        import tempfile
+        from journal import Journal
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as d:
+            self.hass.async_add_executor_job=asyncio.to_thread
+            db=Journal(self.hass,d+"/test.db")
+            store=NS(async_save=AsyncMock(),async_load=AsyncMock())
+            approvals=NS(async_save=AsyncMock(),async_load=AsyncMock())
+            self.c.entry.update(journal=db,approval_store=approvals,session_store=store)
+            self.c=load()(self.hass,self.c.entry)
+            await self.commission()
+            self.c.task.cancel()
+            await asyncio.gather(self.c.task,return_exceptions=True)
+            store.async_load.return_value=store.async_save.call_args.args[0]
+            approvals.async_load.return_value=approvals.async_save.call_args.args[0]
+            self.c=load()(self.hass,self.c.entry)
+            self.calls.clear()
+            await self.c.recover()
+            await self.c.reconcile()
+            await asyncio.sleep(.05)
+            self.assertTrue(self.c.running,self.c.message)
+            self.assertEqual(self.calls,[])
+            await self.run_op("stop")
+            await db.worker
+
+    def test_energy_source_priority_and_unknown(self):
+        from journal import source_mix,allocate_interval
+        # PV first covers household, then vehicle. Battery discharge stays separate.
+        self.assertEqual(source_mix(2000,3000,1000,0),dict(pv=.5,battery=0,grid=.5))
+        self.assertEqual(source_mix(2000,1000,1000,2000),dict(pv=0,battery=.5,grid=.5))
+        self.assertIsNone(source_mix(2000,0,500,0))
+        r={}
+        a={"mix":dict(pv=1,battery=0,grid=0),"pv":.1,"import":.3}
+        b={"mix":dict(pv=0,battery=0,grid=1),"pv":.1,"import":.2}
+        allocate_interval(r,2,a,b)
+        self.assertEqual(r["energy"],dict(pv=1,battery=0,grid=1))
+        self.assertAlmostEqual(r["cost"],.3)
+        allocate_interval(r,1,None,b)
+        self.assertEqual(r["unknown_kwh"],1)

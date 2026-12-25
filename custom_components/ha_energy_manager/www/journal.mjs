@@ -1,0 +1,67 @@
+import {escape as e,icon} from "./ui.mjs?v=0.9.8b10";
+import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b10";
+const fmt=(v,d=2)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:d}):"–";
+const date=t=>new Date(t*1000).toLocaleString("de-AT");
+const colors={Erfolgreich:"var(--success-color,green)",Fehler:"var(--error-color)",Abgebrochen:"var(--warning-color)",Gestoppt:"var(--secondary-text-color)"};
+const labels={start:"Ladebeginn",phase:"Phasenumschaltung",interval:"Abstand Phasenwechsel",missing:"Messwertausfall",command:"Steuerbefehl",days:"Protokolle aufbewahren"};
+export async function journal(root,api,mode,zone){
+ if(!root)return;
+ const call=async payload=>(await api("/api/ha_energy_manager/commission",{method:"POST",body:JSON.stringify(payload)})).json();
+ let offset=0;
+ const error=x=>root.textContent="Daten nicht verfügbar · "+x.message;
+ try{
+ if(["data","ev"].includes(mode)){
+  const opts=await call({op:"preferences"});
+  root.innerHTML='<section class="panel"><h3>'+ (mode==="data"?"Systemprotokoll":"Steuerung und Überwachung")+'</h3><div class="form-grid">'+Object.keys(labels).filter(k=>(k==="days")===(mode==="data")).map(k=>'<label class="field">'+labels[k]+(k==="days"?" (Tage)":" (Sekunden)")+'<input type="number" data-time="'+k+'" value="'+opts[k]+'"></label>').join("")+'</div><button type="button">Zeitwerte speichern</button> <output></output></section>';
+  root.querySelector("button").onclick=async()=>{const out=root.querySelector("output");try{await call({op:"preferences",values:Object.fromEntries([...root.querySelectorAll("[data-time]")].map(x=>[x.dataset.time,+x.value]))});out.textContent="Gespeichert";}catch(x){out.textContent=x.message;}};
+  return;
+ }
+ root.style.overflowWrap="anywhere";
+ const logs=mode==="logs",mini=mode==="overview";
+ root.innerHTML='<section class="panel">'+(logs?'<h3>Systemprotokoll</h3><div class="rule-actions"><input style="max-width:100%;min-width:0" placeholder="Vorgang oder Meldung suchen"><select><option value="">Alle</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>FATAL</option></select><button type="button" data-search>Suchen</button><button type="button" data-export>JSON</button><button type="button" data-text>TXT</button></div>':mini?'<h3>Letzte Ladevorgänge</h3>':'<details class="plain-details"><summary>Ladehistorie</summary>')+'<div data-rows></div>'+(mini?'<button data-page="charging" data-history>Zur Ladehistorie</button>':'<div class="rule-actions"><button type="button" data-prev>Zurück</button><button type="button" data-next>Weiter</button></div>')+(!logs&&!mini?'</details>':'')+'</section>';
+ const size=logs?100:20;
+ const load=async()=>{
+ const rows=await call({op:logs?"logs":"history",level:root.querySelector("select")?.value,search:root.querySelector("input")?.value,offset});
+ const body=root.querySelector("[data-rows]");
+ body.innerHTML=(mini?rows.slice(0,3):rows).map(r=>{
+ if(logs){
+ const parent=rows.find(x=>x[1]===r[4]);
+ const color=({INFO:"var(--primary-color)",WARNING:"var(--warning-color)",ERROR:"var(--error-color)",FATAL:"var(--error-color)"})[r[2]];
+ return '<details class="plain-details"><summary>'+date(r[0])+' · <b style="color:'+color+'">'+e(r[2])+'</b> '+e(r[5])+(r[4]?' · Folgefehler von '+e(parent?.[5]||r[4]):rows.some(x=>x[4]===r[1])?' · Ursache':'')+'</summary><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
+ }
+ const line='<div class="rule-card"><div><strong>'+e(r.name)+'</strong><small>'+date(r.start)+' · '+e(r.car)+'</small></div><strong style="color:'+(colors[r.status]||"var(--primary-color)")+'">'+icon(r.status==="Erfolgreich"?"mdi:check-circle":r.status==="Fehler"?"mdi:alert-circle":"mdi:clock-outline")+e(r.status)+'</strong><b>'+e(r.kwh??"–")+' kWh</b></div>';
+ if(mini)return line;
+ const stats=[["Geladene Energie",(r.kwh??"–")+" kWh"],["Kosten ohne Speicher",r.incomplete||r.unpriced||r.cost==null?"–":r.cost.toFixed(2)+" €"],["Aktive Ladezeit",r.active_seconds!=null?Math.round(r.active_seconds/60)+" min":"–"],["Stromstärke",r.current+" A"]];
+ const metrics='<div class="charge-metrics">'+stats.map(([k,v])=>'<div><small>'+k+'</small><strong>'+e(v)+'</strong></div>').join("")+'</div>';
+ const origin=r.energy?'<h4>Energieherkunft · Näherung'+(r.incomplete?" (unvollständig)":"")+'</h4>'+[["Netz",r.energy.grid],["PV",r.energy.pv],["Speicher",r.energy.battery]].map(([k,v])=>'<p>'+k+' · '+v.toFixed(2)+' kWh</p>').join(""):"";
+ const note=r.end?'<label class="field">Fahrzeug<input data-car value="'+e(r.car)+'"></label><label class="field">Notiz<textarea>'+e(r.note||"")+'</textarea></label><button data-note>Speichern</button>':"";
+ const samples=r.samples||[],first=Number(samples[0]?.[2]),last=Number(samples.at(-1)?.[2]);
+ const validSoc=samples[0]?.[2]!=null&&samples.at(-1)?.[2]!=null&&Number.isFinite(first)&&Number.isFinite(last);
+ const soc=validSoc?'<h4>Batterieladestand</h4><div class="charge-soc"><span>'+fmt(first,0)+' %</span><span>'+fmt(last,0)+' %</span></div><progress max="100" value="'+Math.max(0,Math.min(100,last))+'"></progress>':"";
+ return '<details class="charge-detail"><summary>'+line+'</summary>'+metrics+'<p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p>'+soc+'<div data-chart></div>'+origin+'<h4>Verlauf</h4><ol class="charge-timeline">'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol>'+note+'</details>';
+ }).join("")||"<p>Noch keine Einträge</p>";
+ if(mini)return;
+ if(!logs&&rows.length){
+ const summary=document.createElement("div");
+ summary.className="charge-metrics";
+ summary.innerHTML=[["Energie",fmt(rows.reduce((v,r)=>v+(r.kwh||0),0))+" kWh"],["Vorgänge",rows.length],["Erfolgreich",rows.filter(r=>r.status==="Erfolgreich").length],["Fehler",rows.filter(r=>r.status==="Fehler").length]].map(([k,v])=>'<div><small>'+k+' · diese Seite</small><strong>'+v+'</strong></div>').join("");
+ body.before(summary);root.querySelector("[data-summary]")?.remove();summary.dataset.summary="1";
+ }
+ root.querySelector("[data-prev]").disabled=!offset;
+ root.querySelector("[data-next]").disabled=rows.length<size;
+ if(logs){
+ for(const type of ["export","text"])root.querySelector("[data-"+type+"]").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([type==="export"?JSON.stringify(rows):rows.map(r=>r.join(" · ")).join("\n")]));a.download="Protokoll."+(type==="export"?"json":"txt");a.click();URL.revokeObjectURL(a.href);};
+ }else [...body.children].forEach((el,i)=>el.ontoggle=()=>{
+ const save=el.querySelector("[data-note]");
+ if(save)save.onclick=async()=>{try{await call({op:"note",id:rows[i].id,car:el.querySelector("[data-car]").value,note:el.querySelector("textarea").value});save.textContent="Gespeichert";}catch(x){save.textContent=x.message;}};
+ const target=el.querySelector("[data-chart]"),s=rows[i].samples;
+ if(!el.open||target.childNodes.length||s.length<2)return;
+ const iso=t=>new Date(t*1000).toISOString();
+ target.innerHTML=timelineMarkup({start:iso(s[0][0]),end:iso(s.at(-1)[0]),timeZone:zone,unit:"W",kind:"line",series:[{label:"Ladeleistung",color:"var(--em-grid)",segments:s.slice(0,-1).map(([t,value],j)=>({start:iso(t),end:iso(s[j+1][0]),value}))}]});wireTimelines(target);
+ });
+ };
+ for(const [k,d] of [["prev",-size],["next",size],["search",0]]){const b=root.querySelector("[data-"+k+"]");if(b)b.onclick=()=>{offset=d?Math.max(0,offset+d):0;load().catch(error);};}
+ await load();
+ }catch(x){error(x);}
+}

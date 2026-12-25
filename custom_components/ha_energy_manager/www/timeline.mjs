@@ -3,8 +3,8 @@
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {nicePriceAxis} from "./charts.mjs?v=0.9.8b9";
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b9";
+import {nicePriceAxis} from "./charts.mjs?v=0.9.8b10";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b10";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {

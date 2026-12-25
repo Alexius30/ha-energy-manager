@@ -52,7 +52,13 @@ class Handler(SimpleHTTPRequestHandler):
  def do_POST(self):
   global config, rule_records
   value=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  if self.path=="/api/ha_energy_manager/commission": result={"owner":None,"message":""}
+  if self.path=="/api/ha_energy_manager/commission":
+   op=value.get("op")
+   if op=="history":
+    result=[dict(id=str(i),name="Testladung "+str(i),status=status,car="R4",point="Gemini",current=10,start=1766611200,end=1766611260,source="Test",events=[],samples=[[1766611200,0,70],[1766611260,1000,71]]) for i,status in enumerate(["Fehler","Gestoppt","Erfolgreich","Abgebrochen"])]
+   elif op=="logs":result=[[1766611200,"a","ERROR","1","","Startfehler"],[1766611210,"b","WARNING","1","a","Folgefehler"]]
+   elif op=="preferences":result=dict(start=300,command=60,phase=300,missing=60,interval=300,days=7)
+   else:result={"owner":None,"message":""}
   elif self.path=="/api/ha_energy_manager/charging_rules":
    if value.get("action")=="plan": result=preview_all(rule_records["rules"],config,fake_states.get,"Europe/Vienna")
    elif value.get("action")=="set_preview_enabled":
@@ -80,6 +86,12 @@ with sync_playwright() as pw:
  page.goto(f"http://127.0.0.1:{server.server_port}/")
  page.locator("ha-energy-manager-panel .metric").first.wait_for()
  page.locator("#forecast-content .metric").first.wait_for()
+ page.locator("[data-history]").wait_for()
+ page.locator("[data-rows] .rule-card").first.wait_for()
+ assert page.locator("[data-rows] .rule-card").count()==3
+ page.locator("[data-history]").click()
+ page.locator("#history details[open] [data-rows] summary").first.click()
+ page.locator("#history [data-engine=echarts]").first.wait_for()
  for width in [1280,768,390,320]:
   page.set_viewport_size({"width":width,"height":900})
   for name in ["overview","tariffs","analysis","costs","charging","settings"]:
@@ -89,7 +101,7 @@ with sync_playwright() as pw:
    if name=="analysis": page.locator(".energy-chart").first.wait_for()
    page.wait_for_timeout(150)
    if name=="settings":
-    for sub in ["general","sensors","pv","price","ev","checks","design","data"]:
+    for sub in ["general","sensors","pv","price","ev","checks","design","data","logs"]:
      page.locator(f'.settings-nav [data-settings-page="{sub}"]').click()
      if sub=="price": page.locator(".tariff-summary").first.click()
      if sub=="ev": page.locator(".plant-edit details").first.wait_for()

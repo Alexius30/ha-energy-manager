@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers import entity_registry as er
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .views import EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, websocket_ev_state, websocket_panel
+from .views import WatchdogView, EnergyConfigView, EnergyDataView, EnergyExportView, EnergyInvoiceView, EnergyPriceHistoryView, EnergyReportView, EnergyTariffForecastView, EVAssignmentView, EVProtectionView, DeviceRegistryView, ConfigurationChecksView, ChargingRulesView, ChargingPreviewView, websocket_ev_state, websocket_panel
 from .const import DOMAIN, PLATFORMS, STORAGE_VERSION, CONF_HOME_POWER
 from .coordinator import EnergyDataCoordinator, SENSOR_DEFINITIONS
 from .energy_model import migrate_legacy_energy_data, sync_energy_sources, sync_tariff_versions
@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b9"
+PANEL_VERSION = "0.9.8b10"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -227,7 +227,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Versionsstand konnte nicht sicher gespeichert werden: {err}") from err
 
     if not hass.data[DOMAIN].get("_views_registered"):
-        for view in (EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass), ChargingRulesView(hass), ChargingPreviewView(hass)):
+        for view in (WatchdogView(hass), EnergyExportView(hass), EnergyDataView(hass), EnergyConfigView(hass), EnergyInvoiceView(hass), EnergyPriceHistoryView(hass), EnergyReportView(hass), EnergyTariffForecastView(hass), EVAssignmentView(hass), EVProtectionView(hass), DeviceRegistryView(hass), ConfigurationChecksView(hass), ChargingRulesView(hass), ChargingPreviewView(hass)):
             hass.http.register_view(view)
         hass.data[DOMAIN]["_views_registered"] = True
 
@@ -282,6 +282,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .charging_controller import ChargingController
     current=hass.data[DOMAIN][entry.entry_id]
     current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
+    from .journal import Journal
+    from homeassistant.helpers.event import async_track_time_interval
+    from datetime import timedelta
+    current["journal"]=Journal(hass,hass.config.path(".storage",f"{DOMAIN}_{entry.entry_id}.sqlite"))
+    current["coordinator"].journal=current["journal"]
+    current["approval_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_approvals",atomic_writes=True)
     current["controller"]=ChargingController(hass,current)
     await current["controller"].recover()
     from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -300,6 +306,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sources=list(referenced_entities(app_config.get("ev",{})))
     if sources:
         entry.async_on_unload(async_track_state_change_event(hass,sources,changed))
+    async def reconcile(_now):
+        if not current.get("shutting_down"):
+            try:
+                await current["controller"].reconcile()
+                current["journal"].resolved("Automatikprüfung")
+                from time import monotonic
+                controller=current["controller"]
+                if not controller.owner:controller.heartbeat=monotonic()
+            except Exception:
+                current["journal"].incident("Automatikprüfung","Automatikprüfung fehlgeschlagen","ERROR")
+                _LOGGER.exception("Automatic reconciliation failed")
+    entry.async_on_unload(async_track_time_interval(hass,reconcile,timedelta(seconds=10)))
+    current["journal"].event("Energiemanagement gestartet")
     tracker.configure()
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -328,7 +347,10 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    await hass.data[DOMAIN][entry.entry_id]["controller"].action({"op":"stop"},None)
+    current=hass.data[DOMAIN][entry.entry_id]
+    current["shutting_down"]=True
+    await current["controller"].action({"op":"stop"},None)
+    await current["journal"].flush()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
