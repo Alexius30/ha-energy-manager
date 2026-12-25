@@ -1,4 +1,5 @@
-import {escape, icon} from "./ui.mjs?v=0.9.8b11";
+import {escape, icon} from "./ui.mjs?v=0.9.8b12";
+const sequence=data=>data.sequence.map(c=>step(c.label,c.detail,"chevron-right")).join("");
 const route="/api/ha_energy_manager/commission";
 const step=(name,value,glyph="check-circle-outline")=>'<li>'+icon("mdi:"+glyph)+'<div><strong>'+escape(name)+'</strong><small>'+escape(value)+'</small></div></li>';
 export async function wizard(root,json,rule,done){
@@ -31,12 +32,12 @@ export async function wizard(root,json,rule,done){
       if(stage==="release"){dialog.close();dialog.remove();done();return;}
       if(stage==="check"){
         stage="test";
-        report.innerHTML='<ol>'+data.checks.map(c=>step(c.label,c.detail)).join("")+step("Aktuelle Bedingung",data.live.reason,"clock-outline")+'</ol><label><input type="checkbox"> EVCC und andere Steuerungen sind deaktiviert. Ich überwache den Test. Die Wallbox bleibt danach gesperrt.</label>';
+        report.innerHTML='<ol>'+data.checks.map(c=>step(c.label,c.detail)).join("")+step("Aktuelle Bedingung",data.live.reason,"clock-outline")+'</ol><h3>Geplanter Ablauf</h3><ol>'+sequence(data)+'</ol><label><input type="checkbox"> EVCC und andere Steuerungen sind deaktiviert. Ich überwache den Test. Die Wallbox bleibt danach gesperrt.</label>';
         next.textContent="Jetzt produktiven Test starten";next.disabled=true;
         report.querySelector("input").onchange=e=>next.disabled=!e.target.checked;
       }else{
         stage="release";
-        report.innerHTML='<h3>Hardwaretest bestanden · Laden gesperrt</h3><ol>'+data.log.map(v=>step("Rückmeldung",v)).join("")+'</ol><h3>Vorgesehener Ablauf</h3><ol>'+step("Auslöser",rule.name,"gesture-tap")+step("Bedingungen","Verbindung, Tarif, Zeit, PV und Ladeziel gemäß Regel","shield-check")+step("Ladesperre","Off · 0 W · L1–L3 stromlos","lock")+step("Sollwerte",rule.current_a+" A · "+(rule.pv?.enabled&&rule.pv.dynamic_phase?"PV-gesteuert · 1 oder 3 Phasen":({automatic:"Wallbox-Automatik",single_phase:"Einphasig",three_phase:"Dreiphasig"}[rule.phase]||"Phasenmodus unverändert")),"flash")+step("Freigabe","On bei erfüllten Bedingungen · Start kann sofort erfolgen","play-circle")+step("Überwachung","Strom, Leistung, Phasen und Ladeziel","pulse")+(rule.follow_up?.enabled?step("Folgeregel",rule.follow_up.time+" · unter "+rule.follow_up.minimum_soc+" % erst sperren, dann Folgeregel prüfen","arrow-right"): "")+'</ol><p>Nur unter Aufsicht. Bei HA- oder Netzausfall kann die Wallbox weiterladen.</p>';
+        report.innerHTML='<h3>Wallbox-Sperrtest bestanden · Laden gesperrt</h3><ol>'+data.log.map(v=>step("Rückmeldung",v)).join("")+'</ol><h3>Vorgesehener Ablauf</h3><ol>'+sequence(data)+'</ol><p>Nur unter Aufsicht. Bei HA- oder Netzausfall kann die Wallbox weiterladen.</p>';
         next.textContent="Laderegel erstmalig freigeben";
       }
       next.hidden=false;

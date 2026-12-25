@@ -2,6 +2,29 @@
 from datetime import datetime, timedelta
 from math import isfinite
 
+def start_button(car):
+    if car and "renault" in car.get("manufacturer","").lower():
+        return car.get("bindings",{}).get("start_charge",{}).get("entity_id") or ""
+    return None
+
+def sequence(rule,button):
+    conditions=["Verbindung"]
+    if rule.get("start_time") or rule.get("end_time"):conditions.append("Zeitfenster")
+    if rule.get("tariff",{}).get("enabled"):conditions.append("Tarif")
+    if rule["pv"]["enabled"]:conditions.append("PV")
+    if "soc" in rule["conditions"]:conditions.append("Ladeziel")
+    phase={"single_phase":"Einphasig","three_phase":"Dreiphasig","automatic":"Automatik"}.get(rule["phase"],"unverändert")
+    steps=[("Auslöser",rule["name"]),("Bedingungen"," · ".join(conditions)),
+           ("Ladesperre","Off · 0 W · L1–L3 stromlos"),
+           ("Sollwerte","PV-gesteuert · 1 oder 3 Phasen" if rule["pv"]["enabled"] and rule["pv"].get("dynamic_phase") else f'{rule.get("current_a")} A · {phase}'),
+           ("Freigabe","On bei erfüllten Bedingungen · Rückmeldung abwarten")]
+    if button:
+        steps.append(("Renault-Startsequenz",f"{button} · nach Freigabe · zweiter Versuch nur ohne Energiefluss · im Sperrtest nicht betätigt"))
+    steps.extend([("Überwachung","Phasenströme · Leistung · Ladebestätigung"),("Ladeende","Sperren und Rückmeldung prüfen")])
+    follow=rule.get("follow_up",{})
+    if follow.get("enabled"):steps.append(("Folgeregel",f'{follow["time"]} · unter {follow["minimum_soc"]} %'))
+    return [dict(label=k,detail=v) for k,v in steps]
+
 def simulate(rule, point, vehicle, physical, checks, live, windows, power_kw, soc_reading):
     soc=soc_reading.get("value") if soc_reading.get("quality")=="valid" else None
     target=rule["conditions"].get("soc")
@@ -20,10 +43,7 @@ def simulate(rule, point, vehicle, physical, checks, live, windows, power_kw, so
     trace.append({"label":"Regelbedingungen","status":"ready" if live[0]=="eligible" else "waiting","detail":live[1]})
     permitted=not bad and connected and live[0]=="eligible"
     if permitted:
-        if rule["phase"]:trace.append({"label":"Phasenmodus anfordern","status":"planned","detail":rule["phase"]+" · Rückmeldung erforderlich","entity_id":(point or {}).get("bindings",{}).get("set_phase",{}).get("entity_id")})
-        trace.append({"label":"Ladestrom einstellen","status":"planned","detail":f'{rule["current_a"]:g} A · Rückmeldung erforderlich',"entity_id":(point or {}).get("bindings",{}).get("set_current",{}).get("entity_id")})
-        trace.append({"label":"Laden freigeben","status":"planned","detail":"Erst nach bestätigten Sollwerten und Sicherheitsprüfung.","entity_id":(point or {}).get("bindings",{}).get("enable",{}).get("entity_id")})
-        trace.append({"label":"Laden beenden","status":"planned","detail":f"Bei {target:g} % oder manueller Stopp" if target is not None else "Bei Regelende, Fahrzeugende oder manuellem Stopp"})
+        trace.extend(dict(step,status="planned") for step in sequence(rule,start_button(vehicle))[2:])
     else:trace.append({"label":"Keine sofortige Ladefreigabe","status":"blocked","detail":"Fehler beheben bzw. auf erfüllte Bedingungen warten."})
     estimate=None
     modeled=[]

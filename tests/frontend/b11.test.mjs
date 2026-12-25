@@ -15,3 +15,15 @@ test("Keine erfundene Energieherkunft",()=>{
  assert.equal(sourceBar({grid:0,pv:0,battery:0}),"");
  assert.match(sourceBar({grid:1,pv:2,battery:1}),/PV 50 %/);
 });
+test("Überwachter Test erscheint ohne Automatik",()=>{
+ const start="2026-12-25T12:00:00Z",end="2026-12-25T13:00:00Z";
+ const html=nextCharge({start,end,time_zone:"Europe/Vienna",session:{owner:"test"},rules:[{id:"test",enabled:true,name:"R4",action:{current_a:6,phase:"single_phase"},power_kw:1.38,windows:[{start:"2026-12-25T12:15:00Z",end,status:"eligible"}]}]});
+ assert.match(html,/Wartet auf Beginn/);
+ assert.match(html,/1,38/);
+});
+import {toleranceChart} from "../../custom_components/ha_energy_manager/www/charts.mjs";
+test("Asymmetrische Grenzen, Protokoll und Haltezeit",()=>{
+ const html=toleranceChart(6,.4,.5,90,50);
+ assert.match(html,/5,8 A oder über 6,25 A/);
+ assert.match(html,/90 s/);
+});

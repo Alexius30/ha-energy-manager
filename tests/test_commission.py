@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS, ModuleType
 from pathlib import Path
 import test_ev_state
 from charging_rules import validate_rule,preview_rule
-import charging_limits,ev_state
+import charging_limits,ev_state,charging_simulation
 
 async def calculate(hass,data,rule,runtime,live_only=False):
     return preview_rule(rule,data["app_config"],hass.states.get,"Europe/Vienna",has_service=lambda *_:True,records=data["charging_rules"]["rules"],runtime=runtime,live_only=live_only)
@@ -21,7 +21,7 @@ def load():
     module=importlib.util.module_from_spec(spec)
     registry=NS(async_get=lambda hass:NS(async_get=lambda entity:NS(device_id="car",platform="renault",translation_key="start_charge") if entity.startswith("button.") else NS(device_id="go-e")))
     with patch.dict(sys.modules,{"mock_em":package,"mock_em.charging_limits":charging_limits,
-          "mock_em.ev_state":ev_state,"mock_em.rule_controls":NS(calculate=calculate,signal=None),
+          "mock_em.charging_simulation":charging_simulation,"mock_em.ev_state":ev_state,"mock_em.rule_controls":NS(calculate=calculate,signal=None),
           "homeassistant":ModuleType("homeassistant"),"homeassistant.helpers":NS(entity_registry=registry),
           "homeassistant.helpers.dispatcher":NS(async_dispatcher_send=None)}):
         spec.loader.exec_module(module)
@@ -46,6 +46,25 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.c=load()(self.hass,{"stored_data":data,"rule_tracker":NS(states={})})
     async def run_op(self,op,token=None):
         return await self.c.action(dict(op=op,id=self.rule["id"],token=token,exclusive=True,confirm=True),"admin")
+    def test_tolerance(self):
+        c=self.c
+        c.ids={f"current_l{i}":str(i) for i in range(1,4)}
+        events=[]
+        c.event=lambda *args,**kw:events.append(args) or str(len(events))
+        def measure(t,a,b=0):
+            c.monitor_current({k:dict(value=v,quality="valid") for k,v in zip(c.ids,[a,b,0])},16,t)
+        measure(0,16.25)
+        self.assertFalse(events)
+        measure(1,16.3)
+        measure(2,16.5)
+        self.assertEqual(len(events),1)
+        measure(3,16.6)
+        measure(60,16.6,16.7)
+        measure(62,16,16.7)
+        measure(119,15,16.7)
+        with self.assertRaisesRegex(ValueError,"L2") as caught:measure(120,15,16.7)
+        self.assertEqual(caught.exception.cause,"3")
+
     async def test_real_sequence(self):
         a=await self.run_op("check")
         self.assertEqual(self.calls,[])
@@ -249,6 +268,9 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             if payload.get("option")=="Off":self.f.set("allowed","off")
             await original(domain,action,payload,blocking)
         self.hass.services.async_call=service
+        check=await self.run_op("check")
+        self.assertIn(button,str(check["sequence"]))
+        self.assertEqual(sum(c["label"]=="Ladestrom · Gerätegrenzen" for c in check["checks"]),1)
         await self.commission()
         self.assertEqual(presses,[])
         self.f.set("allowed","on")
