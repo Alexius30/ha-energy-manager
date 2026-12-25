@@ -81,6 +81,7 @@ export function readEV(states,binding,spec,now=Date.now()) {
   const id=binding?.entity_id,state=states?.[id];
   const base={value:null,quality:id?"unavailable":"empty",id,unit:spec.unit};
   if(!state)return base;
+  if(id.startsWith("button.")&&state.state==="unknown")return {...base,quality:"valid",value:"Bereit"};
   if(["unknown","unavailable"].includes(state.state))return {...base,quality:state.state,raw:state.state};
   let value=state.state;
   if(spec.unit!=null){

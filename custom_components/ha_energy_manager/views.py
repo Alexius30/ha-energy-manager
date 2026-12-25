@@ -655,6 +655,9 @@ class ChargingRulesView(HomeAssistantView):
                 raise ValueError("Ungültige Anfrage.")
             if payload.get("action")=="plan":
                 result=await calculate(self.hass,entry["stored_data"],runtime=getattr(entry.get("rule_tracker"),"states",{}))
+                approved=entry["controller"].state()["approved"]
+                for row in result["rules"]:
+                    row["approved"]=row["id"] in approved
                 return self.json(result)
             if payload.get("action")=="set_preview_enabled":
                 raw=payload.get("rule",{})

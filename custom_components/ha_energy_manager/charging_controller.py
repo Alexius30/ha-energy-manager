@@ -264,7 +264,7 @@ class ChargingController:
             sensor=self.hass.states.get(eid)
             try:
                 minutes=float(sensor.state)
-                if sensor.attributes.get("unit_of_measurement")=="min" and sensor.last_changed.timestamp()>=self.record["start"] and eta*.5<=minutes<=eta*2:
+                if sensor.attributes.get("unit_of_measurement")=="min" and sensor.last_changed.timestamp()>=self.record.get("attempt_at",self.record["start"]) and eta*.5<=minutes<=eta*2:
                     return f"{round(minutes)} min · Fahrzeug"
             except (ValueError,AttributeError,TypeError):pass
         return f"{math.ceil(eta)} min · berechnet"
@@ -421,7 +421,12 @@ class ChargingController:
                 and not state["charging"])
 
     async def write(self,key,value):
-        if key!="enable":
+        live_adjustment=key=="set_current" and self.running and self.confirmed and value>self.applied and self.read("enable")=="On"
+        if live_adjustment:
+            require(self.owner and not self.cancelled and self.read("allowed")=="on" and self.read("enable")=="On","Keine Freigabe zur Stromanpassung")
+            self.check()
+            require_setpoint({**self.rule,"current_a":value},{self.point["id"]:point_capabilities(self.point,self.saved[3],self.hass.states.get)})
+        elif key!="enable":
             require(self.idle(),"Wallbox nicht sicher gesperrt oder Stromfluss erkannt.")
         if key=="enable" and value=="On":
             require(self.owner and not self.testing and not self.cancelled,"Freigabe gesperrt.")
@@ -716,6 +721,7 @@ class ChargingController:
         self.started=monotonic()
         if self.record:
             self.record["attempt"]=self.attempt
+            self.record["attempt_at"]=time()
             await self.checkpoint(self.rid)
         require(not self.cancelled and self.owner and self.running and not self.testing and self.read("allowed")=="on"
                 and self.read("enable")=="On" and self.check()["connected"],"Startfreigabe verloren")
@@ -785,7 +791,13 @@ class ChargingController:
                                 await self.write("enable","Off")
                                 self.running=False
                                 continue
-                            if current!=self.applied or phase!=self.phase:
+                            if self.confirmed and phase==self.phase and current>self.applied:
+                                await self.write("set_current",current)
+                                self.applied=current
+                                if self.record:
+                                    self.record["applied"]=current
+                                    await self.checkpoint(self.rid)
+                            elif current!=self.applied or phase!=self.phase:
                                 await self.write("enable","Off")
                                 self.running=False
                         if not self.running:
@@ -816,6 +828,7 @@ class ChargingController:
                                 await self.checkpoint(self.rid)
                             self.confirmed=False
                             self.reset_attempt()
+                            if self.record:self.record["attempt"]=0
                             await self.write("enable","On")
                             self.running=True
                             self.applied=current
@@ -851,7 +864,7 @@ class ChargingController:
                                 if self.record:
                                     self.record.setdefault("began",time())
                                     self.record["status"]="Lädt"
-                                self.event("Ladebeginn bestätigt · "+str(power)+" W · "+str(amps)+" A",cause=self.retry_event)
+                                self.event(("Behoben · " if self.retry_event else "")+"Ladebeginn bestätigt · "+str(power)+" W · "+str(amps)+" A",cause=self.retry_event)
                             if self.confirmed and self.button and not self.cloud_warned and now-self.release_at>=self.opts["cloud"]:
                                 self.cloud_warned=True
                                 sensor=self.saved[3]["bindings"].get("charging",{}).get("entity_id")
@@ -861,7 +874,7 @@ class ChargingController:
                             self.good_since=None
                             self.bad_since=self.bad_since or now
                         if not self.confirmed and now-self.started>=self.opts["start"]:
-                            if self.button and self.attempt==1 and not any(amps) and power==0:
+                            if self.button and self.attempt==1 and not ok and active==0 and power<self.opts.get("watts",300):
                                 self.retry_event=self.event("Erster Ladeversuch ohne Energiefluss","WARNING")
                                 await self.request_start()
                                 continue

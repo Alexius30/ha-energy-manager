@@ -224,7 +224,7 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
         if not options and live[0]=="eligible": live=("outside","Kein zulässiger Ladestrom im PV- und Netzbudget")
     if vehicle and "renault" in vehicle.get("manufacturer","").lower():
         button=vehicle.get("bindings",{}).get("start_charge",{}).get("entity_id","")
-        if not button.startswith("button.") or getattr(get_state(button),"state","unavailable")=="unavailable":
+        if not button.startswith("button.") or (not live_only and getattr(get_state(button),"state","unavailable")=="unavailable"):
             checks.append(dict(label="Renault-Startbutton",status="missing",detail="Startaktion fehlt",solution="Ladevorgang starten zuordnen"))
     ready = bool(checks) and all(c["status"]=="ready" for c in checks)
     connection = physical.get("connected")
@@ -333,5 +333,5 @@ def preview_all(records, config, get_state, zone, now=None, has_service=None,run
         price_hours=[((datetime.fromisoformat(w["end"])-datetime.fromisoformat(w["start"])).total_seconds()/3600,w["price"]) for w in known]
         duration=sum(h for h,_ in price_hours)
         stats={"min":min((v for _,v in price_hours),default=None),"max":max((v for _,v in price_hours),default=None),"average":sum(h*v for h,v in price_hours)/duration if duration else None}
-        rows.append({"action":p["action"],"power_kw":p["power_kw"],"car":p.get("car"),"simulation":p["simulation"],"uses_price":p["uses_price"],"uses_time":p["uses_time"],"uses_pv":p["uses_pv"],"price_stats":stats,"id":rule["id"],"name":p["rule_name"],"point":p["point_name"],"priority":rule["priority"],"enabled":rule.get("enabled",False),"ready":p["ready"],"windows":p["windows"],"hours":durations,"live":p["live"],"energy_upper_kwh":p["energy_upper_kwh"],"grid_cost_upper_eur":p["grid_cost_upper_eur"]})
+        rows.append({"automatic":rule.get("automatic",False),"action":p["action"],"power_kw":p["power_kw"],"car":p.get("car"),"simulation":p["simulation"],"uses_price":p["uses_price"],"uses_time":p["uses_time"],"uses_pv":p["uses_pv"],"price_stats":stats,"id":rule["id"],"name":p["rule_name"],"point":p["point_name"],"priority":rule["priority"],"enabled":rule.get("enabled",False),"ready":p["ready"],"windows":p["windows"],"hours":durations,"live":p["live"],"energy_upper_kwh":p["energy_upper_kwh"],"grid_cost_upper_eur":p["grid_cost_upper_eur"]})
     return {"start":now.isoformat(),"end":(now+timedelta(hours=48)).isoformat(),"time_zone":zone,"forecast":f,"rules":rows}

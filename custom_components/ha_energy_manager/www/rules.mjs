@@ -82,8 +82,8 @@ export function previewMarkup(p) {
 }
 import {metricGrid} from "./charts.mjs?v=0.9.8b11";
 export function nextCharge(p){
- const list=p.rules.filter(r=>r.enabled&&r.ready).map(r=>[r,(r.simulation?.windows||r.windows).find(w=>w.status==="eligible"||w.status==="conditional")]).filter(x=>x[1]).sort((a,b)=>Date.parse(a[1].start)-Date.parse(b[1].start)||a[0].priority-b[0].priority);
- if(!list.length)return section("Nächster Ladevorgang","Kein passendes Zeitfenster in den nächsten 48 Stunden.");
+ const list=p.rules.filter(r=>r.enabled&&r.ready&&r.automatic&&r.approved).map(r=>[r,(r.simulation?.windows||r.windows).find(w=>w.status==="eligible"||w.status==="conditional")]).filter(x=>x[1]).sort((a,b)=>Date.parse(a[1].start)-Date.parse(b[1].start)||a[0].priority-b[0].priority);
+ if(!list.length)return section("Nächster Ladevorgang","Keine freigegebene Automatik mit passendem Zeitfenster in den nächsten 48 Stunden.");
  const [r,w]=list[0],x=r.simulation?.estimate;
  const end=x?.finish||w.end;
  const rows=[["clock-start","Start",dateTime(w.start,p.time_zone)],["clock-end",x?.finish?"Prognose Ladeende":"Fensterende",dateTime(end,p.time_zone)],["current-ac","Ladestrom",r.uses_pv?"Variabel":fmt(r.action.current_a,"A")],["power-plug","Phasen",({single_phase:"1",three_phase:"3"})[r.action.phase]||"Auto"],["flash","Leistung",r.uses_pv?"PV-abhängig":fmt(r.power_kw,"kW")],["battery-charging","Energiebedarf",fmt(x?.energy_kwh,"kWh")],["timer","Ladedauer",fmt(x?.duration_min,"min")],["cash","Starttarif",(w.tariff||"–")+" · "+fmt(w.price,"€/kWh")]];
