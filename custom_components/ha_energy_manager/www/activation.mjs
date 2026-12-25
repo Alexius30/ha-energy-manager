@@ -89,7 +89,7 @@ export function monitor(root,json){
         root.parentNode.append(d);d.showModal();
         d.onclose=async()=>{try{if(d.returnValue==="apply")await json(route,{op:"adjust",id:s.owner,phase:d.querySelector("[name=phase]")?.value||s.phase,current:+d.querySelector("[name=amp]").value,target:+d.querySelector("input").value||null});}catch(e){window.alert(e.message);}finally{d.remove();}};
       };
-    }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";}
+    }catch(e){root.textContent="Steuerstatus unbekannt · "+e.message;last="";if(e.message.includes("HA-Rechte"))return;}
     if(root.isConnected)setTimeout(update,3000);
   }
   update();

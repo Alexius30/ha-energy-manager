@@ -15,14 +15,19 @@ export async function journal(root,api,mode,zone){
   root.querySelector("button").onclick=async()=>{const out=root.querySelector("output");try{await call({op:"preferences",values:Object.fromEntries([...root.querySelectorAll("[data-time]")].map(x=>[x.dataset.time,+x.value]))});out.textContent="Gespeichert";}catch(x){out.textContent=x.message;}};
   return;
  }
+ root.style.overflowWrap="anywhere";
  const logs=mode==="logs",mini=mode==="overview";
- root.innerHTML='<section class="panel">'+(logs?'<h3>Systemprotokoll</h3><div class="rule-actions"><input placeholder="Vorgang oder Meldung suchen"><select><option value="">Alle</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>FATAL</option></select><button type="button" data-search>Suchen</button><button type="button" data-export>JSON</button><button type="button" data-text>TXT</button></div>':mini?'<h3>Letzte Ladevorgänge</h3>':'<details class="plain-details"><summary>Ladehistorie</summary>')+'<div data-rows></div>'+(mini?'<button data-page="charging" data-history>Zur Ladehistorie</button>':'<div class="rule-actions"><button type="button" data-prev>Zurück</button><button type="button" data-next>Weiter</button></div>')+(!logs&&!mini?'</details>':'')+'</section>';
+ root.innerHTML='<section class="panel">'+(logs?'<h3>Systemprotokoll</h3><div class="rule-actions"><input style="max-width:100%;min-width:0" placeholder="Vorgang oder Meldung suchen"><select><option value="">Alle</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>FATAL</option></select><button type="button" data-search>Suchen</button><button type="button" data-export>JSON</button><button type="button" data-text>TXT</button></div>':mini?'<h3>Letzte Ladevorgänge</h3>':'<details class="plain-details"><summary>Ladehistorie</summary>')+'<div data-rows></div>'+(mini?'<button data-page="charging" data-history>Zur Ladehistorie</button>':'<div class="rule-actions"><button type="button" data-prev>Zurück</button><button type="button" data-next>Weiter</button></div>')+(!logs&&!mini?'</details>':'')+'</section>';
  const size=logs?100:20;
  const load=async()=>{
  const rows=await call({op:logs?"logs":"history",level:root.querySelector("select")?.value,search:root.querySelector("input")?.value,offset});
  const body=root.querySelector("[data-rows]");
  body.innerHTML=(mini?rows.slice(0,3):rows).map(r=>{
- if(logs)return '<details class="rule-card"><summary>'+date(r[0])+' · <b>'+e(r[2])+'</b> '+e(r[5])+(r[4]?' · Folgefehler von '+e(r[4].slice(0,8)):'')+'</summary><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
+ if(logs){
+ const parent=rows.find(x=>x[1]===r[4]);
+ const color=({INFO:"var(--primary-color)",WARNING:"var(--warning-color)",ERROR:"var(--error-color)",FATAL:"var(--error-color)"})[r[2]];
+ return '<details class="plain-details"><summary>'+date(r[0])+' · <b style="color:'+color+'">'+e(r[2])+'</b> '+e(r[5])+(r[4]?' · Folgefehler von '+e(parent?.[5]||r[4]):rows.some(x=>x[4]===r[1])?' · Ursache':'')+'</summary><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
+ }
  const line='<div class="rule-card"><div><strong>'+e(r.name)+'</strong><small>'+date(r.start)+' · '+e(r.car)+'</small></div><strong style="color:'+(colors[r.status]||"var(--primary-color)")+'">'+icon(r.status==="Erfolgreich"?"mdi:check-circle":r.status==="Fehler"?"mdi:alert-circle":"mdi:clock-outline")+e(r.status)+'</strong><b>'+e(r.kwh??"–")+' kWh</b></div>';
  if(mini)return line;
  const stats=[["Geladene Energie",(r.kwh??"–")+" kWh"],["Kosten ohne Speicher",r.incomplete||r.unpriced||r.cost==null?"–":r.cost.toFixed(2)+" €"],["Dauer ab Ladebeginn",r.began&&r.end?Math.round((r.end-r.began)/60)+" min":"–"],["Stromstärke",r.current+" A"]];

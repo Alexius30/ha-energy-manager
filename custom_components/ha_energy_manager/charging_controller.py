@@ -49,6 +49,7 @@ class ChargingController:
         self.source="Erstfreigabe"
         self.last_error=""
         self.missing_since=None
+        self.cause=""
 
     def event(self,msg,level="INFO",cause=""):
         if not self.db:return ""
@@ -300,6 +301,7 @@ class ChargingController:
         self.confirmed=False
         self.missing_since=None
         self.overrides={}
+        self.cause=""
         require(self.rule["enabled"],"Zuerst die Vorschau aktivieren.")
         require(self.point.get("installation_max_current_a") and self.point.get("installation_max_power_kw"),
                 "Installationsgrenzen in A und kW eintragen.")
@@ -402,7 +404,9 @@ class ChargingController:
         except TimeoutError as exc:
             observed=getattr(self.hass.states.get(entity),"state","unbekannt")
             raise TimeoutError(f"{entity} · Soll {value} · Ist {observed}. Keine Bestätigung. Wallbox direkt prüfen.") from exc
-        self.event(f"{entity} · Soll {value} · Ist {self.read(key)}")
+        label=self.hass.states.get(entity).attributes.get("friendly_name") or {"enable":"Ladefreigabe","set_phase":"Phasenmodus","set_current":"Stromvorgabe"}[key]
+        self.event(f"{label} · Soll {value} · Ist {self.read(key)}")
+        if self.db:self.db.event(f"{entity} · Soll {value} · Ist {self.read(key)}",sid=(self.record or {}).get("id",""))
         self.log=self.log[-19:]
         self.log.append(f"{entity} · Soll {value} · Ist {self.read(key)}")
 
@@ -503,6 +507,7 @@ class ChargingController:
                 return self.state()
         if op=="stop":
             if not self.entry.get("shutting_down"):
+                require(payload.get("pause","plug") in ("plug","window","disabled"),"Pausenart prüfen.")
                 self.pause=payload.get("pause","plug")
                 self.resume=None
             self.cancelled=True
@@ -711,6 +716,11 @@ class ChargingController:
                                 self.record=dict(id=uuid4().hex,name=self.rule["name"],car=self.saved[3]["name"],point=self.point["name"],
                                     start=time(),status="Startet",events=[],samples=[],source=self.source,current=current,target=self.rule["conditions"].get("soc"))
                                 self.event(self.source+" · "+live["reason"])
+                                if self.rule["tariff"]["enabled"]:
+                                    tariff=result["forecast"]["current"]["import"]
+                                    self.event(f"Tarif {tariff.get('name','')} · {tariff.get('price_eur_kwh')} €/kWh")
+                                if self.rule["pv"]["enabled"]:self.event(f"PV-Budget {live['pv_w']} W")
+                                if self.rule["start_time"] or self.rule["end_time"]:self.event(f"Zeitfenster {self.rule['start_time']} – {self.rule['end_time']}")
                                 self.sample()
                             if phase!=self.phase:self.last_phase=monotonic()
                             self.phase=phase
