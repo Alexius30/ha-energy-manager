@@ -27,3 +27,14 @@ test("Asymmetrische Grenzen, Protokoll und Haltezeit",()=>{
  assert.match(html,/5,8 A oder über 6,25 A/);
  assert.match(html,/90 s/);
 });
+import {previewMarkup} from "../../custom_components/ha_energy_manager/www/rules.mjs";
+test("Zeit- und Tarifvorschau funktionieren ohne aktive Ladesitzung",()=>{
+ const start="2026-12-25T12:00:00Z",end="2026-12-25T13:00:00Z";
+ const preview={uses_time:true,forecast:{start,end,time_zone:"Europe/Vienna",lanes:[]},
+   windows:[{start,end,status:"eligible",reason:"Fenster aktiv"}],checks:[],action:{},live:{}};
+ for(const uses_price of [false,true]){
+   const html=previewMarkup({...preview,uses_price});
+   assert.match(html,/Fenster aktiv/);
+   if(!uses_price)assert.match(html,/rule-timebar/);
+ }
+});
