@@ -1,5 +1,5 @@
 /** Device-scoped suggestions only; manual confirmation is mandatory. */
-import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b12";
+import {matchingEntities, optionsOf} from "./charging.mjs?v=0.9.8b13";
 
 const words = text => String(text||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
 const terms = {

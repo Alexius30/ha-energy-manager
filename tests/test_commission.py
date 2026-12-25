@@ -46,6 +46,54 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.c=load()(self.hass,{"stored_data":data,"rule_tracker":NS(states={})})
     async def run_op(self,op,token=None):
         return await self.c.action(dict(op=op,id=self.rule["id"],token=token,exclusive=True,confirm=True),"admin")
+    async def approve_only(self):
+        check=await self.run_op("check")
+        test=await self.run_op("test",check["token"])
+        await self.run_op("release",test["token"])
+
+    async def test_manual_approval_survives_toggle(self):
+        self.rule.update(manual_program=True,enabled=False)
+        await self.approve_only()
+        for enabled in (True,False,True):
+            self.rule.update(enabled=enabled,revision=self.rule["revision"]+1)
+            await self.c.reconcile()
+            self.assertIn(self.rule["id"],self.c.state()["approved"])
+            self.assertIsNone(self.c.owner)
+        self.assertNotIn("On",self.calls)
+        self.rule.update(current_a=12)
+        await self.c.reconcile()
+        self.assertFalse(self.c.state()["approved"])
+
+    async def test_conflict_resume_and_stop(self):
+        await self.commission()
+        original=self.rule
+        self.rule={**original,"priority":1,"id":"fast","name":"Sofort"}
+        self.c.entry["stored_data"]["charging_rules"]["rules"].append(self.rule)
+        for choice in ("resume","stop"):
+            conflict=(await self.run_op("check"))["conflict"]
+            self.assertEqual(self.c.owner,original["id"])
+            result=await self.c.action(dict(op="check",id="fast",conflict=conflict,choice=choice),"admin")
+            if choice=="resume":
+                test=await self.run_op("test",result["token"])
+                await self.run_op("release",test["token"])
+                await asyncio.sleep(.05)
+                self.assertEqual(self.c.owner,original["id"])
+                self.assertTrue(self.c.running)
+            else:
+                self.assertTrue(result["stopped"])
+                self.assertTrue(self.c.idle())
+
+    async def test_planned_conflict_boundary(self):
+        from unittest.mock import AsyncMock
+        self.rule.update(automatic=True,priority=10)
+        await self.approve_only()
+        point=self.c.inputs(self.rule["id"])[2]
+        for minute in (4,5,6):
+            plan=dict(ready=True,live=dict(status="outside",reason="Zeit"),forecast=dict(start="2026-12-25T18:00:00"),
+                      simulation=dict(windows=[dict(start=f"2026-12-25T18:0{minute}:00",status="eligible")]))
+            with patch.dict(self.c.conflict.__globals__,calculate=AsyncMock(return_value=plan)):
+                self.assertEqual(bool(await self.c.conflict(point)),minute<=5)
+
     def test_tolerance(self):
         c=self.c
         c.ids={f"current_l{i}":str(i) for i in range(1,4)}
@@ -72,6 +120,8 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("On",self.calls)
         self.assertEqual(self.calls,["Off","Force_3",10,"Off","Auto",16])
         await self.run_op("release",b["token"])
+        self.assertIsNone(self.c.owner)
+        await self.c.trigger(self.rule["id"],True,"button")
         await asyncio.sleep(.05)
         self.assertEqual(self.calls[-1],"On",self.c.message)
         await self.run_op("stop")
@@ -82,6 +132,7 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         b=await self.run_op("test",a["token"])
         self.rule["current_a"]=12
         with self.assertRaises(ValueError):await self.run_op("release",b["token"])
+        self.assertIsNone(self.c.owner)
         self.assertNotIn("On",self.calls)
     async def test_no_bypass(self):
         with self.assertRaises(ValueError):await self.run_op("release","fake")
@@ -102,6 +153,8 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         a=await self.run_op("check")
         b=await self.run_op("test",a["token"])
         await self.run_op("release",b["token"])
+        self.assertIsNone(self.c.owner)
+        await self.c.trigger(self.rule["id"],True,"button")
         await asyncio.sleep(.05)
         await self.c.trigger(self.rule["id"],False,"switch")
         self.assertTrue(self.c.idle())
@@ -146,6 +199,8 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         a=await self.run_op("check")
         b=await self.run_op("test",a["token"])
         await self.run_op("release",b["token"])
+        self.assertIsNone(self.c.owner)
+        await self.c.trigger(self.rule["id"],True,"button")
         await asyncio.sleep(.05)
         await self.c.action({"op":"adjust","id":self.rule["id"],"current":8,"phase":"single_phase"},"admin")
         await asyncio.sleep(.32)
@@ -160,9 +215,12 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         a=await self.run_op("check")
         b=await self.run_op("test",a["token"])
         await self.run_op("release",b["token"])
+        self.assertIsNone(self.c.owner)
+        await self.c.trigger(self.rule["id"],True,"button")
         await asyncio.sleep(.04)
 
     async def test_pv_change_measured_budget(self):
+        self.rule["automatic"]=True
         self.f.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
         for k,w in (("pv",6000),("grid",-2000)):
             self.f.states["sensor."+k]=NS(state=str(w),attributes={"unit_of_measurement":"W"})
@@ -177,6 +235,7 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         await self.run_op("stop")
 
     async def test_follow_requires_approved_revision(self):
+        self.rule["automatic"]=True
         original=self.rule
         other={**original,"id":"second","priority":2}
         self.c.entry["stored_data"]["charging_rules"]["rules"].append(other)
@@ -330,6 +389,7 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             await db.worker
 
     async def test_persistent_session_adopt_no_duplicate(self):
+        self.rule["automatic"]=True
         import tempfile
         from journal import Journal
         from unittest.mock import AsyncMock

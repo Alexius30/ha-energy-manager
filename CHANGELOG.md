@@ -1,3 +1,8 @@
+## 0.9.8b13
+
+- Hardwarefreigabe vom Start getrennt, manuelle Programme und Konfliktdialog bei laufender oder bevorstehender Ladung ergänzt.
+- Wartende Regeln geben den Ladepunkt frei. Bestehende technische Freigaben werden bei übereinstimmender Konfiguration übernommen.
+
 ## 0.9.8b12
 
 - Renault-Start in Freigabe und Simulation, getrennte Phasentoleranzen mit zeitlicher Überwachung, konfigurierbare Protokollschwelle und gemeinsame Planung für überwachte Tests.

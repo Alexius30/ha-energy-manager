@@ -1,6 +1,6 @@
-import {sourceBar,toleranceChart} from "./charts.mjs?v=0.9.8b12";
-import {escape as e,icon} from "./ui.mjs?v=0.9.8b12";
-import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b12";
+import {sourceBar,toleranceChart} from "./charts.mjs?v=0.9.8b13";
+import {escape as e,icon} from "./ui.mjs?v=0.9.8b13";
+import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b13";
 const fmt=(v,d=2)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:d}):"–";
 const date=t=>new Date(t*1000).toLocaleString("de-AT");
 const colors={Erfolgreich:"var(--success-color,green)",Fehler:"var(--error-color)",Abgebrochen:"var(--warning-color)",Gestoppt:"var(--secondary-text-color)"};

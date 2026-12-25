@@ -38,3 +38,12 @@ test("Zeit- und Tarifvorschau funktionieren ohne aktive Ladesitzung",()=>{
    if(!uses_price)assert.match(html,/rule-timebar/);
  }
 });
+import {ruleEditor,newRule,readRule} from "../../custom_components/ha_energy_manager/www/rules.mjs";
+test("Manuelles Programm blendet Automatik aus und entwertet versteckte Optionen",()=>{
+ const html=ruleEditor({...newRule(),manual_program:true},[]);
+ assert.match(html,/data-conditional hidden/);
+ assert.match(html,/Zeit und Ladeziel/);
+ const rule=readRule({querySelector:()=>({checked:true,value:""}),querySelectorAll:()=>[]},{});
+ assert.equal(rule.manual_program,true);
+ assert.deepEqual([rule.automatic,rule.tariff.enabled,rule.pv.enabled,rule.follow_up.enabled],[false,false,false,false]);
+});

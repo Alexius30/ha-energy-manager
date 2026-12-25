@@ -60,4 +60,15 @@ input:not([type=checkbox]),select,textarea,ha-entity-picker{display:block;width:
 .charge-start progress,.charge-detail progress{width:100%;accent-color:var(--primary-color);height:12px}
 .charge-soc{display:flex;justify-content:space-between;color:var(--em-muted);font-variant-numeric:tabular-nums}
 .charge-detail{border-bottom:1px solid var(--em-border);padding:8px 0}.charge-detail summary{cursor:pointer}
+
+:is(.rule-editor,.editor-section,.rule-setpoints,.affected,.plant-edit,.commission form){display:grid;min-width:0;gap:12px}
+.editor-section,.rule-editor .rule-module{border:0;border-top:1px solid var(--em-border);border-radius:0;padding:14px 0 0}
+.editor-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.affected{background:var(--em-sub);border-radius:12px;padding:12px;gap:4px}
+.editor-section small,.rule-editor small{color:var(--em-muted)}
+[data-button-hint] ha-icon{color:var(--success-color,green)}
+.commission .editor-section ha-icon{color:var(--warning-color,orange)}
+.rule-actions button[data-valid]{background:#b91c1c;color:white}
+.rule-actions button[data-valid=true]{background:#15803d}
+@media(max-width:420px){.editor-pair{grid-template-columns:minmax(0,1fr)}}
 `;
