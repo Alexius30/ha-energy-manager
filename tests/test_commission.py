@@ -273,3 +273,29 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(rows),2)
             self.assertEqual(rows[0]["status"],"Gestoppt")
             await db.worker
+
+    async def test_persistent_session_adopt_no_duplicate(self):
+        import tempfile
+        from journal import Journal
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as d:
+            self.hass.async_add_executor_job=asyncio.to_thread
+            db=Journal(self.hass,d+"/test.db")
+            store=NS(async_save=AsyncMock(),async_load=AsyncMock())
+            approvals=NS(async_save=AsyncMock(),async_load=AsyncMock())
+            self.c.entry.update(journal=db,approval_store=approvals,session_store=store)
+            self.c=load()(self.hass,self.c.entry)
+            await self.commission()
+            self.c.task.cancel()
+            await asyncio.gather(self.c.task,return_exceptions=True)
+            store.async_load.return_value=store.async_save.call_args.args[0]
+            approvals.async_load.return_value=approvals.async_save.call_args.args[0]
+            self.c=load()(self.hass,self.c.entry)
+            self.calls.clear()
+            await self.c.recover()
+            await self.c.reconcile()
+            await asyncio.sleep(.05)
+            self.assertTrue(self.c.running,self.c.message)
+            self.assertEqual(self.calls,[])
+            await self.run_op("stop")
+            await db.worker

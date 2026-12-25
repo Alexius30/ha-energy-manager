@@ -76,3 +76,42 @@ class Journal:
         term=str(p.get("search",""))[:100]
         level=p.get("level","")
         return await self.flush("SELECT t,id,level,sid,cause,message FROM events WHERE (?='' OR level=?) AND instr(lower(message||sid||id||cause),lower(?))>0 ORDER BY t DESC LIMIT 100 OFFSET ?",(level,level,term,n))
+
+
+def allocate(record,delta,config,get_state,zone):
+    """Estimate source split per meter interval. Leave incomplete intervals unpriced."""
+    if not delta:return
+    from datetime import datetime, timezone
+    from .tariff_forecast import build_tariff_forecast
+    from .entity_bindings import field,read_binding
+    def read(entity,unit="W"):
+        if not entity:return None
+        return read_binding({"entity_id":entity},field("Wert",unit=unit),get_state).get("value")
+    grid=config.get("grid",{})
+    battery=config.get("battery",{})
+    net=read(grid.get("power_entity"))
+    bat=read(battery.get("power_entity")) if battery.get("power_entity") else 0
+    power=record["samples"][-1][1]
+    if None in (net,bat,power) or not power or power<0:
+        record["incomplete"]=True
+        return
+    if grid.get("power_sign")=="export_positive":net=-net
+    if battery.get("power_sign")=="charge_positive":bat=-bat
+    imp=min(power,max(0,net))
+    storage=min(power-imp,max(0,bat))
+    pv=power-imp-storage
+    if pv and not config.get("plants"):
+        record["incomplete"]=True
+        return
+    totals=record.setdefault("energy",dict(grid=0,pv=0,battery=0))
+    for k,w in (("grid",imp),("pv",pv),("battery",storage)):
+        totals[k]+=delta*w/power
+    price=config.get("price",{})
+    if not price:
+        record["unpriced"]=True
+        return
+    current=build_tariff_forecast(price,datetime.now(timezone.utc),zone,read(price.get("price_entity"),"€/kWh"),hours=1)["current"]
+    if (imp and current["import"]["source"]=="fallback") or (pv and "feedin_price" not in price):
+        record["unpriced"]=True
+        return
+    record["cost"]=record.get("cost",0)+delta*(imp*current["import"]["price_eur_kwh"]+pv*current["feed_in"]["price_eur_kwh"])/power

@@ -25,15 +25,27 @@ export async function journal(root,api,mode,zone){
  if(logs)return '<details class="rule-card"><summary>'+date(r[0])+' · <b>'+e(r[2])+'</b> '+e(r[5])+(r[4]?' · Folgefehler von '+e(r[4].slice(0,8)):'')+'</summary><small>ID '+e(r[1])+' · Vorgang '+e(r[3])+'</small></details>';
  const line='<div class="rule-card"><div><strong>'+e(r.name)+'</strong><small>'+date(r.start)+' · '+e(r.car)+'</small></div><strong style="color:'+(colors[r.status]||"var(--primary-color)")+'">'+icon(r.status==="Erfolgreich"?"mdi:check-circle":r.status==="Fehler"?"mdi:alert-circle":"mdi:clock-outline")+e(r.status)+'</strong><b>'+e(r.kwh??"–")+' kWh</b></div>';
  if(mini)return line;
- return '<details><summary>'+line+'</summary><p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p><div data-chart></div><ol>'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol></details>';
+ const stats=[["Geladene Energie",(r.kwh??"–")+" kWh"],["Kosten ohne Speicher",r.incomplete||r.unpriced||r.cost==null?"–":r.cost.toFixed(2)+" €"],["Dauer ab Ladebeginn",r.began&&r.end?Math.round((r.end-r.began)/60)+" min":"–"],["Stromstärke",r.current+" A"]];
+ const metrics='<div class="form-grid">'+stats.map(([k,v])=>'<div class="rule-card"><small>'+k+'</small><strong>'+e(v)+'</strong></div>').join("")+'</div>';
+ const origin=r.energy?'<h4>Energieherkunft · Näherung'+(r.incomplete?" (unvollständig)":"")+'</h4>'+[["Netz",r.energy.grid],["PV",r.energy.pv],["Speicher",r.energy.battery]].map(([k,v])=>'<p>'+k+' · '+v.toFixed(2)+' kWh</p>').join(""):"";
+ const note=r.end?'<label class="field">Fahrzeug<input data-car value="'+e(r.car)+'"></label><label class="field">Notiz<textarea>'+e(r.note||"")+'</textarea></label><button data-note>Speichern</button>':"";
+ return '<details><summary>'+line+'</summary>'+metrics+'<p>'+e(r.point)+' · '+e(r.source)+' · '+e(r.current)+' A · Ziel '+e(r.target??"–")+' %</p><p>Ladebeginn '+(r.began?date(r.began):"–")+' · Ende '+(r.end?date(r.end):"–")+'</p><div data-chart></div>'+origin+'<h4>Verlauf</h4><ol>'+r.events.map(([t,msg])=>'<li>'+date(t)+' · '+e(msg)+'</li>').join("")+'</ol>'+note+'</details>';
  }).join("")||"<p>Noch keine Einträge</p>";
  if(mini)return;
+ if(!logs&&rows.length){
+ const summary=document.createElement("div");
+ summary.className="rule-card";
+ summary.textContent=rows.length+" Vorgänge auf dieser Seite · "+rows.filter(r=>r.status==="Erfolgreich").length+" erfolgreich · "+rows.filter(r=>r.status==="Fehler").length+" Fehler · "+rows.reduce((v,r)=>v+(r.kwh||0),0).toFixed(2)+" kWh erfasst";
+ body.before(summary);root.querySelector("[data-summary]")?.remove();summary.dataset.summary="1";
+ }
  root.querySelector("[data-prev]").disabled=!offset;
  root.querySelector("[data-next]").disabled=rows.length<size;
  if(logs){
  for(const type of ["export","text"])root.querySelector("[data-"+type+"]").onclick=()=>{
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([type==="export"?JSON.stringify(rows):rows.map(r=>r.join(" · ")).join("\n")]));a.download="Protokoll."+(type==="export"?"json":"txt");a.click();URL.revokeObjectURL(a.href);};
  }else [...body.children].forEach((el,i)=>el.ontoggle=()=>{
+ const save=el.querySelector("[data-note]");
+ if(save)save.onclick=async()=>{try{await call({op:"note",id:rows[i].id,car:el.querySelector("[data-car]").value,note:el.querySelector("textarea").value});save.textContent="Gespeichert";}catch(x){save.textContent=x.message;}};
  const target=el.querySelector("[data-chart]"),s=rows[i].samples;
  if(!el.open||target.childNodes.length||s.length<2)return;
  const iso=t=>new Date(t*1000).toISOString();

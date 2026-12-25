@@ -68,6 +68,16 @@ class ChargingController:
         if energy is not None and r["base"] is not None and energy>=r["base"]:
             r["kwh"]=round(energy-r["base"],4)
         else:r["kwh"]=None
+        if r["samples"] and r["kwh"] is not None:
+            delta=r["kwh"]-r.get("previous",0)
+            if delta<0 or now-r["samples"][-1][0]>130:r["incomplete"]=True
+            elif delta:
+                try:
+                    from .journal import allocate
+                    allocate(r,delta,self.saved[1],self.hass.states.get,self.hass.config.time_zone)
+                except Exception:
+                    r["incomplete"]=True
+        r["previous"]=r.get("kwh") or 0
         r["samples"].append([now,values["power"]["value"],self.state()["soc"]])
         self.db.save(r)
 
@@ -90,6 +100,7 @@ class ChargingController:
             await self.entry["approval_store"].async_save(dict(keys=self.fingerprints,pause=self.pause,settings=self.opts))
 
     async def reconcile(self):
+        if self.ticket and self.ticket[3]<=monotonic():self.ticket=None
         if self.testing or self.ticket or self.lock.locked():return
         for rid,key in list(self.fingerprints.items()):
             try:inputs=self.inputs(rid)
@@ -101,7 +112,21 @@ class ChargingController:
                 self.approvals.pop(rid,None)
                 self.event("Freigabe ungültig · "+rid,"WARNING")
                 await self.persist()
-        if self.owner:return
+        if self.owner:
+            if self.rule.get("automatic") and not self.cancelled:
+                for rid,inputs in sorted(self.approvals.items(),key=lambda x:x[1][0]["priority"] or 101):
+                    if not inputs[0].get("automatic") or (inputs[0]["priority"] or 101)>=(self.rule["priority"] or 101):continue
+                    async with self.lock:
+                        if not self.owner or self.cancelled:return
+                        try:
+                            await self.transfer(rid,"automatic")
+                            self.changed.set()
+                            return
+                        except ValueError as exc:
+                            if str(exc)!=self.last_error:
+                                self.last_error=str(exc)
+                                self.event(str(exc),"WARNING")
+            return
         if self.resume and self.resume not in self.approvals:
             self.resume=None
             self.record=None
@@ -116,6 +141,14 @@ class ChargingController:
             if self.pause=="plug" and state["connected"] is False and not state["conflict"]:
                 self.pause="unplugged"
                 await self.persist()
+            if self.resume and state["connected"] is False and not state["conflict"]:
+                if self.record:
+                    self.record.update(end=time(),status="Abgebrochen")
+                    self.event("Neustart · Fahrzeug getrennt")
+                    self.record=None
+                self.resume=None
+                await self.checkpoint()
+                return
             if not state["connected"]:continue
             if self.pause=="unplugged":
                 self.pause=""
@@ -126,6 +159,7 @@ class ChargingController:
                 try:
                     self.prepare(rid)
                     if self.resume and self.saved_session.get("rule"):
+                        require(self.saved_session["rule"]["id"]==rid and self.saved_session["revision"]==rule["revision"],"Sitzung geändert · Neustart prüfen")
                         self.rule=self.saved_session["rule"]
                         if self.rule["phase"]:self.phase=self.point["bindings"]["set_phase"]["mapping"][self.rule["phase"]]
                         if self.record:
@@ -263,6 +297,8 @@ class ChargingController:
         self.phase=None
         self.rule,_,self.point,_=deepcopy(self.saved)
         self.cancelled=False
+        self.confirmed=False
+        self.missing_since=None
         self.overrides={}
         require(self.rule["enabled"],"Zuerst die Vorschau aktivieren.")
         require(self.point.get("installation_max_current_a") and self.point.get("installation_max_power_kw"),
@@ -400,7 +436,24 @@ class ChargingController:
 
     async def action(self,payload,user):
         op=payload["op"]
+        if op=="note":
+            rows=await self.db.flush("SELECT data FROM charges WHERE id=?",(payload["id"],))
+            require(rows,"Eintrag fehlt")
+            item=json.loads(rows[0][0])
+            require(item.get("end"),"Vorgang läuft noch")
+            item.update(note=str(payload["note"])[:1000],car=str(payload["car"])[:100])
+            self.db.save(item)
+            self.db.event("Historie ergänzt",sid=item["id"])
+            await self.db.flush()
+            return True
         if op in ("history","logs"):return await self.db.page(payload)
+        if op=="unpause":
+            async with self.lock:
+                require(not self.owner,"Ladevorgang läuft")
+                self.pause=""
+                await self.persist()
+                self.event("Automatik manuell entsperrt")
+                return self.state()
         if op=="preferences":
             from .journal import LIMITS
             changes=payload.get("values",{})
@@ -468,6 +521,8 @@ class ChargingController:
                 self.ticket=None
                 self.log=[]
                 self.approvals.pop(rid,None)
+                self.fingerprints.pop(rid,None)
+                await self.persist()
                 self.prepare(rid)
                 result=await self.preview()
                 self.ticket=("test",user,uuid4().hex,monotonic()+300)
@@ -504,6 +559,7 @@ class ChargingController:
             self.check()
             self.verify_target()
             require(self.idle(),"Ladesperre vor Freigabe prüfen.")
+            self.source="Erstfreigabe"
             self.approvals[rid]=deepcopy(self.saved)
             self.pause=""
             self.resume=None
@@ -555,7 +611,7 @@ class ChargingController:
         approved=self.approvals.get(rid)
         require(approved and self.inputs(rid)==approved,"Regel erneut prüfen und freigeben.")
         if domain:
-            require(approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
+            require(domain=="automatic" or approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
             if self.owner:
                 require(approved[2]==self.point and (approved[0]["priority"] or 99999)<(self.rule["priority"] or 99999),
                         "Ladepunkt durch gleich oder höher priorisierte Regel belegt.")
@@ -572,16 +628,15 @@ class ChargingController:
             self.running=False
             require(not self.cancelled,"Wechsel abgebrochen.")
         require(candidate.idle(),"Ladepunkt nicht sicher gesperrt.")
-        await self.checkpoint(rid)
         require(not self.cancelled,"Wechsel abgebrochen.")
         candidate.check()
+        self.finish("Gestoppt")
         candidate.original={k:candidate.read(k) for k in ("set_phase","set_current") if k in candidate.ids}
         for key in ("saved","rid","rule","point","device","ids","phase"):
             setattr(self,key,getattr(candidate,key))
         self.original=candidate.original
         self.overrides={}
         self.cancelled=False
-        self.finish("Gestoppt")
         await self.checkpoint(rid)
         self.source=domain or "Folgeregel"
         self.owner=rid

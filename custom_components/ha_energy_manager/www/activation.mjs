@@ -54,13 +54,15 @@ export function monitor(root,json){
       for(const badge of root.parentNode?.querySelectorAll("[data-approval]")||[]){
         const id=badge.dataset.approval;
         badge.dataset.initial??=badge.textContent;
-        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?"Geprüft und freigegeben":badge.dataset.initial;
+        const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?(badge.dataset.auto==="true"?"Automatisch · bereit":"Manueller Start"):badge.dataset.initial;
         if(badge.textContent!==text)badge.textContent=text;
       }
       const waiting=s.running&&!s.confirmed;
       const progress=waiting?'<h3>Ladevorgang wird gestartet</h3><ol>'+["Konfiguration geprüft","Stromvorgabe bestätigt","Phasenmodus geprüft","Ladefreigabe übertragen"].map(label=>step(label,"")).join("")+step("Fahrzeug und Wallbox initialisieren",s.elapsed+" von "+s.timeout+" Sekunden","clock-outline")+'</ol><progress style="width:100%" value="'+s.elapsed+'" max="'+s.timeout+'"></progress>':"";
-      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(waiting?"Initialisierung":s.running?"Lädt":"Wartet")+'</h3>'+progress+'<button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
+      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(waiting?"Initialisierung":s.running?"Lädt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div>'+progress+'<p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>' :escape(s.message)+(s.pause?'<p>Automatik pausiert · '+escape(({plug:"bis zum nächsten Anstecken",unplugged:"Fahrzeug getrennt",window:"bis zum nächsten Zeitfenster",disabled:"dauerhaft"})[s.pause])+'</p><button data-unpause>Automatik wieder zulassen</button>':"");
       if(last!==html){root.innerHTML=html;last=html;}
+      const resume=root.querySelector("[data-unpause]");
+      if(resume)resume.onclick=async()=>{try{await json(route,{op:"unpause"});}catch(err){window.alert(err.message);}};
       const stop=root.querySelector("[data-stop]");
       if(stop)stop.onclick=()=>{
         const d=document.createElement("dialog");d.className="commission";
