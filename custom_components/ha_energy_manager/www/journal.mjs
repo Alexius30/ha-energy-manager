@@ -1,6 +1,6 @@
-import {sourceBar} from "./charts.mjs?v=0.9.8b11";
-import {escape as e,icon} from "./ui.mjs?v=0.9.8b11";
-import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b11";
+import {sourceBar,toleranceChart} from "./charts.mjs?v=0.9.8b12";
+import {escape as e,icon} from "./ui.mjs?v=0.9.8b12";
+import {timelineMarkup,wireTimelines} from "./timeline.mjs?v=0.9.8b12";
 const fmt=(v,d=2)=>Number.isFinite(v)?v.toLocaleString("de-AT",{maximumFractionDigits:d}):"–";
 const date=t=>new Date(t*1000).toLocaleString("de-AT");
 const colors={Erfolgreich:"var(--success-color,green)",Fehler:"var(--error-color)",Abgebrochen:"var(--warning-color)",Gestoppt:"var(--secondary-text-color)"};
@@ -14,7 +14,19 @@ export async function journal(root,api,mode,zone){
  if(["data","ev"].includes(mode)){
   const opts=await call({op:"preferences"});
   root.innerHTML='<section class="panel"><h3>'+ (mode==="data"?"Systemprotokoll":"Steuerung und Überwachung")+'</h3><div class="form-grid">'+Object.keys(labels).filter(k=>(k==="days")===(mode==="data")).map(k=>'<label class="field">'+labels[k]+(k==="watts"?" (W)":k==="milliamps"?" (mA)":k==="days"?" (Tage)":" (Sekunden)")+'<input type="number" data-time="'+k+'" value="'+opts[k]+'"></label>').join("")+'</div><button type="button">Einstellungen speichern</button> <output></output></section>';
-  root.querySelector("button").onclick=async()=>{const out=root.querySelector("output");try{await call({op:"preferences",values:Object.fromEntries([...root.querySelectorAll("[data-time]")].map(x=>[x.dataset.time,+x.value]))});out.textContent="Gespeichert";}catch(x){out.textContent=x.message;}};
+  if(mode==="ev"){
+   const fields=[["low_ma","Untere Toleranz (A)",0,2,.1],["high_ma","Obere Toleranz (A)",0,2,.1],["hold","Dauer (s)",5,180,1],["log_pct","Protokollgrenze (%)",0,100,1]];
+   const box=document.createElement("fieldset");
+   box.className="rule-card";
+   box.style.cssText="display:block;min-width:0";
+   box.innerHTML='<legend>Phasenstromüberwachung</legend><div class="form-grid">'+fields.map(([k,label,min,max,step])=>
+    `<label class="field">${label}<input required type="number" min="${min}" max="${max}" step="${step}" data-time="${k}" value="${opts[k]/(k.endsWith("_ma")?1000:1)}"></label>`).join("")+
+    '<label class="field">Beispiel-Sollstrom<select><option>6</option><option>10</option><option>16</option></select></label></div><div data-chart></div>';
+   root.querySelector("h3").after(box);
+   box.oninput=()=>box.querySelector("[data-chart]").innerHTML=toleranceChart(+box.querySelector("select").value,...Array.from(box.querySelectorAll("input"),x=>+x.value));
+   box.oninput();
+  }
+  root.querySelector("button").onclick=async()=>{if([...root.querySelectorAll("input")].some(x=>!x.reportValidity()))return;const out=root.querySelector("output");try{await call({op:"preferences",values:Object.fromEntries([...root.querySelectorAll("[data-time]")].map(x=>[x.dataset.time,x.dataset.time.endsWith("_ma")?Math.round(x.value*1000):+x.value]))});out.textContent="Gespeichert";}catch(x){out.textContent=x.message;}};
   return;
  }
  root.style.overflowWrap="anywhere";

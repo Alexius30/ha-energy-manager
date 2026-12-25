@@ -1,5 +1,5 @@
 /** Reusable chart scaling and energy primitives. Data values are never invented. */
-import {escape} from "./ui.mjs?v=0.9.8b11";
+import {escape} from "./ui.mjs?v=0.9.8b12";
 export function nicePriceAxis(values){
   const valid=values.filter(Number.isFinite);
   if(!valid.length)return {min:0,max:.3,step:.05};
@@ -75,4 +75,19 @@ export function sourceBar(data){
 }
 export function metricGrid(rows){
  return '<div class="charge-metrics">'+rows.map(([icon,k,v])=>'<div><ha-icon icon="mdi:'+escape(icon)+'"></ha-icon><small>'+escape(k)+'</small><strong>'+escape(v)+'</strong></div>').join("")+'</div>';
+}
+
+// Illustrative signal, with a continuous excursion across the selected delay.
+export function toleranceChart(set,low,high,seconds,pct){
+ const fmt=n=>n.toLocaleString("de-AT",{maximumFractionDigits:4});
+ const scale=53/Math.max(.5,low,high),top=85-high*scale,bottom=85+low*scale;
+ const lines=[top,bottom,85].map((y,i)=>`<path d="M12 ${y}H348" stroke="${i===2?"currentColor":"var(--error-color,#dc5555)"}" stroke-dasharray="4 3"/>`).join("");
+ return `<p>Bereich ${fmt(set-low)} – ${fmt(set+high)} A · Soll ${fmt(set)} A</p>
+ <svg role="img" aria-label="Beispiel einer Überschreitung für ${seconds} Sekunden" viewBox="0 0 360 180" width="100%">
+ <rect x="12" y="12" width="336" height="140" fill="var(--error-color,#dc5555)" opacity=".08"/>
+ <rect x="12" y="${top}" width="336" height="${bottom-top}" fill="var(--success-color,green)" opacity=".25"/>${lines}
+ <path d="M12 85 L35 90 55 78 80 88 100 ${top} 116 ${top-13} 155 ${top-8} 200 ${top-17} 234 ${top-10} 260 ${top} 284 92 315 80 348 85" fill="none" stroke="var(--primary-color,#489ded)" stroke-width="2.5"/>
+ <path d="M100 153v6H260v-6" fill="none" stroke="currentColor"/><text x="180" y="175" text-anchor="middle" fill="currentColor" font-size="12">${seconds} s</text></svg>
+ <p>Protokoll unter ${fmt(set-low*pct/100)} A oder über ${fmt(set+high*pct/100)} A</p>
+ <small>Simulierte Messwerte · Nur anhaltender Überstrom löst hier einen Stopp aus.</small>`;
 }

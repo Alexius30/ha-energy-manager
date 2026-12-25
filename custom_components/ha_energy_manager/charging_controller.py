@@ -8,6 +8,7 @@ import hashlib
 from uuid import uuid4
 
 from .charging_limits import point_capabilities, require_setpoint
+from .charging_simulation import sequence, start_button
 from .ev_state import point_state
 from .rule_controls import calculate
 
@@ -330,10 +331,9 @@ class ChargingController:
         self.rid=rid
         self.phase=None
         self.rule,_,self.point,car=deepcopy(self.saved)
-        self.button=None
+        self.button=start_button(car)
         self.reset_attempt()
-        if "renault" in car.get("manufacturer","").lower():
-            self.button=car["bindings"].get("start_charge",{}).get("entity_id","")
+        if self.button is not None:
             self.validate_button()
         self.cancelled=False
         self.confirmed=False
@@ -452,7 +452,8 @@ class ChargingController:
         self.event(f"{label} ({entity}) · Soll {value} · Ist {self.read(key)}")
 
         self.log=self.log[-19:]
-        self.log.append(f"{entity} · Soll {value} · Ist {self.read(key)}")
+        label={"enable":"Ladefreigabe","set_phase":"Phasenmodus","set_current":"Ladestrom"}.get(key,key)
+        self.log.append(f"{label} · {entity} · Soll {value} · Ist {self.read(key)}")
 
     async def restore(self):
         await self.write("enable","Off")
@@ -481,6 +482,11 @@ class ChargingController:
         self.check()
         require(result["ready"]," · ".join(c["label"]+": "+c["detail"] for c in result["checks"] if c["status"]!="ready"))
         return result
+
+    def sequence(self):
+        if self.button:
+            self.validate_button()
+        return sequence(self.rule,self.button)
 
     async def action(self,payload,user):
         op=payload["op"]
@@ -511,7 +517,7 @@ class ChargingController:
             from .journal import LIMITS
             changes=payload.get("values",{})
             for k,v in changes.items():
-                require(k in LIMITS and type(v) is int and LIMITS[k][0]<=v<=LIMITS[k][1],"Ungültige Zeitangabe")
+                require(k in LIMITS and type(v) is int and LIMITS[k][0]<=v<=LIMITS[k][1],"Ungültiger Einstellwert")
             if changes:
                 self.opts.update(changes)
                 await self.persist()
@@ -580,7 +586,7 @@ class ChargingController:
                 self.prepare(rid)
                 result=await self.preview()
                 self.ticket=("test",user,uuid4().hex,monotonic()+300)
-                return {**self.state(),"token":self.ticket[2],"checks":result["checks"],"live":result["live"]}
+                return {**self.state(),"token":self.ticket[2],"checks":list({c["label"]:c for c in result["checks"]}.values()),"sequence":self.sequence(),"live":result["live"]}
             ticket,self.ticket=self.ticket,None
             require(ticket and ticket[:3]==(op,user,payload.get("token")) and ticket[3]>monotonic()
                     and rid==self.rid and payload.get("confirm") is True,"Prüfung erneut starten.")
@@ -604,7 +610,7 @@ class ChargingController:
                         await self.restore()
                     self.check()
                     self.ticket=("release",user,uuid4().hex,monotonic()+300)
-                    return {**self.state(),"token":self.ticket[2]}
+                    return {**self.state(),"token":self.ticket[2],"sequence":self.sequence()}
                 finally:
                     self.testing=False
             require(op=="release" and self.idle(),"Erneute Prüfung erforderlich.")
@@ -708,7 +714,42 @@ class ChargingController:
                 and self.button.endswith(("_ladevorgang_starten","_start_charge","_start_charging")),
                 "Renault-Startaktion und Fahrzeugzuordnung prüfen.")
 
+    def monitor_current(self, values, current, now):
+        for i in range(1,4):
+            key=f"current_l{i}"
+            reading=values[key]
+            if reading["quality"]!="valid":
+                self.deviations.pop(key,None)
+                continue
+            actual=reading["value"]
+            delta=round((actual-current)*1000,6)
+            high=delta>0
+            limit=self.opts.get("high_ma" if high else "low_ma",500)
+            direction=1 if high else -1
+            old=self.deviations.get(key)
+            # Unused phases and vehicle throttling must never trigger a low-current stop.
+            visible=(high or actual*1000>=self.opts.get("milliamps",500)) and abs(delta)*100>limit*self.opts.get("log_pct",50)
+            if old and (not visible or old[0]!=direction):
+                self.event(f"Behoben · {self.ids[key]} · {actual:g} A",cause=old[3])
+                self.deviations.pop(key)
+                old=None
+            if not visible:continue
+            outside=abs(delta)>limit
+            since=old[2] if old and old[1]==outside else now
+            cause=old[3] if old else ""
+            hold=self.opts.get("hold",60)
+            detail=(f"L{i} · {self.ids[key]} · Ist {actual:g} A · Soll {current:g} A · "
+                    f"Grenze {current+direction*limit/1000:g} A · außerhalb um {max(0,abs(delta)-limit)/1000:g} A")
+            if not old or old[1]!=outside:
+                cause=self.event(detail+f" · 0/{hold} s · weiter überwachen","WARNING" if outside else "INFO",cause)
+                self.deviations[key]=(direction,outside,since,cause)
+            if outside and high and now-since>=hold:
+                error=ValueError(detail+f" · {int(now-since)}/{hold} s · Stopp")
+                error.cause=cause
+                raise error
+
     def reset_attempt(self):
+        self.deviations={}
         self.attempt=0
         self.good_since=self.bad_since=None
         self.retry_event=""
@@ -750,14 +791,20 @@ class ChargingController:
                     if self.running and not physical["fault"] and not physical["conflict"]:
                         values=physical["readings"]
                         missing=[self.ids[k] for k in ("power","status","allowed","current_l1","current_l2","current_l3") if values[k]["quality"]!="valid"]
-                        if missing and not any((values[f"current_l{i}"]["value"] or 0)>self.applied for i in range(1,4)):
+                        if missing:
+                            self.monitor_current(values,self.applied,monotonic())
                             if self.missing_since is None:
                                 self.missing_since=monotonic()
-                                self.event("Rückmeldung fehlt · "+", ".join(missing),"WARNING")
+                                self.missing_event=self.event("Rückmeldung fehlt · "+", ".join(missing),"WARNING")
                             if monotonic()-self.missing_since<self.opts["missing"]:
                                 await asyncio.sleep(.25)
                                 continue
-                        else:self.missing_since=None
+                            error=ValueError("Messwertausfall · "+", ".join(missing))
+                            error.cause=self.missing_event
+                            raise error
+                        elif self.missing_since is not None:
+                            self.event("Behoben · Messwerte verfügbar",cause=self.missing_event)
+                            self.missing_since=None
                     self.verify_target()
                     result=await self.preview()
                     if (result.get("follow_up") or {}).get("would_follow"):
@@ -794,6 +841,7 @@ class ChargingController:
                             if self.confirmed and phase==self.phase and current>self.applied:
                                 await self.write("set_current",current)
                                 self.applied=current
+                                self.deviations.clear()
                                 if self.record:
                                     self.record["applied"]=current
                                     await self.checkpoint(self.rid)
@@ -833,9 +881,9 @@ class ChargingController:
                             self.running=True
                             self.applied=current
                             self.started=monotonic()
+                            self.deviations.clear()
                         state=self.check()
-                        for i in range(1,4):
-                            require(state["readings"][f"current_l{i}"]["value"]<=current,"Phasenstrom über Vorgabe.")
+                        self.monitor_current(state["readings"],current,monotonic())
                         expected={"Force_1":1,"Force_3":3}.get(self.phase)
                         now=monotonic()
                         values=state["readings"]
@@ -859,7 +907,7 @@ class ChargingController:
                         if ok:
                             self.bad_since=None
                             self.good_since=self.good_since or now
-                            if not self.confirmed and now-self.good_since>=self.opts.get("stable",30):
+                            if not self.confirmed and now-self.good_since>=self.opts.get("stable",10):
                                 self.confirmed=True
                                 if self.record:
                                     self.record.setdefault("began",time())
@@ -884,7 +932,7 @@ class ChargingController:
                             raise ValueError("Ladung nicht bestätigt · "+", ".join(f"{self.ids[k]}={self.read(k)}" for k in ("allowed","status","power","current_l1","current_l2","current_l3")))
                 except Exception as exc:
                     if self.cancelled and not self.owner:return
-                    self.cause=self.event(str(exc),"ERROR",getattr(self,"retry_event",""))
+                    self.cause=self.event(str(exc),"ERROR",getattr(exc,"cause",getattr(self,"retry_event","")))
                     self.approvals.pop(self.rid,None)
                     self.fingerprints.pop(self.rid,None)
                     try:

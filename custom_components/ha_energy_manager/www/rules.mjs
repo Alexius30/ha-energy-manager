@@ -1,7 +1,7 @@
-import {wizard,monitor} from "./activation.mjs?v=0.9.8b11";
+import {wizard,monitor} from "./activation.mjs?v=0.9.8b12";
 /** Rule editor mounts independently of frequently refreshed charging telemetry. */
-import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b11";
-import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b11";
+import {escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b12";
+import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b12";
 
 const route="/api/ha_energy_manager/charging_rules";
 export const newRule=()=>({tariff:{enabled:false,zone_ids:[],max_price:null},pv:{enabled:false,start_w:null,stop_w:null,start_min:5,stop_min:5,grid_kw:0,protection:"inherit"},follow_up:{enabled:false,time:"",minimum_soc:null,rule_id:""},ha_control:"",name:"Neue Laderegel",charge_point_id:"",priority:null,conditions:{},start_time:"",end_time:"",phase:"",current_a:null,enabled:false});
@@ -80,16 +80,20 @@ export function previewMarkup(p) {
     (temporal?'<details class="plain-details"><summary>Zeitfenster ('+windows.length+')</summary><div class="forecast-entries">'+windows.map(w=>'<article><small>'+escape(dateTime(w.start,f.time_zone)+" – "+dateTime(w.end,f.time_zone))+'</small><strong>'+escape(w.status==="eligible"?"Freigabe vorgesehen":"Nur wenn Bedingungen erfüllt")+'</strong><span>'+escape(w.reason)+'</span></article>').join("")+'</div></details>':"")+
     simulationMarkup(p.simulation,f.time_zone)+'<h4>Konfigurationsprüfung · '+(p.ready?"Grundlagen vorhanden":"Noch nicht bereit")+'</h4><div class="rule-checks">'+checks+'</div><p class="hint">'+escape(p.activation_reason)+'</p></div>';
 }
-import {metricGrid} from "./charts.mjs?v=0.9.8b11";
+import {metricGrid} from "./charts.mjs?v=0.9.8b12";
 export function nextCharge(p){
- const list=p.rules.filter(r=>r.enabled&&r.ready&&r.automatic&&r.approved).map(r=>[r,(r.simulation?.windows||r.windows).find(w=>w.status==="eligible"||w.status==="conditional")]).filter(x=>x[1]).sort((a,b)=>Date.parse(a[1].start)-Date.parse(b[1].start)||a[0].priority-b[0].priority);
+ const session=p.session||{};
+ const list=p.rules.filter(r=>r.enabled&&(r.id!=null&&session.owner===r.id||r.ready&&r.automatic&&r.approved)).map(r=>[r,(r.simulation?.windows||r.windows).find(w=>w.status==="eligible"||w.status==="conditional")]).filter(x=>x[1]).sort((a,b)=>Number(!!session.owner&&b[0].id===session.owner)-Number(!!session.owner&&a[0].id===session.owner)||Date.parse(a[1].start)-Date.parse(b[1].start)||a[0].priority-b[0].priority);
  if(!list.length)return section("Nächster Ladevorgang","Keine freigegebene Automatik mit passendem Zeitfenster in den nächsten 48 Stunden.");
  const [r,w]=list[0],x=r.simulation?.estimate;
- const end=x?.finish||w.end;
- const rows=[["clock-start","Start",dateTime(w.start,p.time_zone)],["clock-end",x?.finish?"Prognose Ladeende":"Fensterende",dateTime(end,p.time_zone)],["current-ac","Ladestrom",r.uses_pv?"Variabel":fmt(r.action.current_a,"A")],["power-plug","Phasen",({single_phase:"1",three_phase:"3"})[r.action.phase]||"Auto"],["flash","Leistung",r.uses_pv?"PV-abhängig":fmt(r.power_kw,"kW")],["battery-charging","Energiebedarf",fmt(x?.energy_kwh,"kWh")],["timer","Ladedauer",fmt(x?.duration_min,"min")],["cash","Starttarif",(w.tariff||"–")+" · "+fmt(w.price,"€/kWh")]];
+ const owned=!!session.owner&&session.owner===r.id;
+ const waiting=Date.parse(w.start)>Date.parse(p.start);
+ const end=w.end;
+ const rows=[["clock-start","Start",dateTime(w.start,p.time_zone)],["clock-end","Fensterende",dateTime(end,p.time_zone)],["current-ac","Ladestrom",r.uses_pv?"Variabel":fmt(r.action.current_a,"A")],["power-plug","Phasen",({single_phase:"1",three_phase:"3"})[r.action.phase]||"Auto"],["flash","Sollleistung",r.uses_pv?"PV-abhängig":fmt(r.power_kw,"kW")],["battery-charging","Energiebedarf",fmt(x?.energy_kwh,"kWh")],["timer","Ladedauer",fmt(x?.duration_min,"min")],["cash","Starttarif",(w.tariff||"–")+" · "+fmt(w.price,"€/kWh")]];
+ if(x?.finish)rows.push(["clock-end","Prognose Ladeende",dateTime(x.finish,p.time_zone)]);
  if(x)rows.push(["battery","Batterie",x.soc+" → "+x.target+" %"]);
- if(x?.finish&&w.price!=null&&Date.parse(end)<=Date.parse(w.end))rows.push(["currency-eur","Netzkosten ca.",fmt(x.energy_kwh*w.price,"€")]);
- return section("Nächster Ladevorgang · Vorschau",'<strong><ha-icon icon="mdi:car-electric"></ha-icon> '+escape([r.car,r.point,r.name,"Priorität "+r.priority].join(" · "))+'</strong><p>'+escape(w.reason)+'</p>'+metricGrid(rows)+timelineMarkup({start:p.start,end:p.end,timeZone:p.time_zone,series:p.forecast?adaptTariffs(p.forecast.lanes).slice(0,1):[],tracks:[{label:"Laden",segments:(r.simulation?.windows||r.windows).map(v=>({...v,label:v.reason}))}],unit:"€/kWh"}));
+ if(x?.finish&&w.price!=null&&Date.parse(x.finish)<=Date.parse(w.end))rows.push(["currency-eur","Netzkosten ca.",fmt(x.energy_kwh*w.price,"€")]);
+ return section("Nächster Ladevorgang · Vorschau",'<strong><ha-icon icon="mdi:car-electric"></ha-icon> '+escape([r.car,r.point,r.name,"Priorität "+r.priority].join(" · "))+'</strong><p>'+escape(owned&&session.running?(session.confirmed?"Lädt":"Startet"):waiting?"Wartet auf Beginn des Ladezeitfensters":r.live?.reason||w.reason)+'</p>'+metricGrid(rows)+timelineMarkup({start:p.start,end:p.end,timeZone:p.time_zone,series:p.forecast?adaptTariffs(p.forecast.lanes).slice(0,1):[],tracks:[{label:"Laden",segments:(r.simulation?.windows||r.windows).map(v=>({...v,label:v.reason}))}],unit:"€/kWh"}));
 }
 export function planMarkup(p){
   const tracks=p.rules.filter(r=>r.uses_price||r.uses_time||r.uses_pv).map(r=>({label:r.priority+" · "+r.name,segments:(r.simulation?.windows||r.windows).map(w=>({...w,label:w.reason}))}));

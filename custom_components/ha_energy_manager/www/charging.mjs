@@ -1,7 +1,7 @@
 /** Read-only EV settings and status. Device operations are deliberately absent. */
-import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b11";
+import {escape, section, metric, icon} from "./ui.mjs?v=0.9.8b12";
 
-import {deviceButton} from "./device-picker.mjs?v=0.9.8b11";
+import {deviceButton} from "./device-picker.mjs?v=0.9.8b12";
 
 const modeNames = {automatic:"Automatisch (Wallbox)",single_phase:"Einphasig erzwingen",three_phase:"Dreiphasig erzwingen",
   yes:"Ja / aktiv",no:"Nein / inaktiv",neutral:"Neutral / Wallbox-Logik",disconnected:"Nicht verbunden",connected:"Verbunden",waiting:"Wartet",charging:"Lädt",paused:"Pausiert",completed:"Abgeschlossen",error:"Fehler",unavailable:"Nicht verfügbar"};

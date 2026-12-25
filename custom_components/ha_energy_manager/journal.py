@@ -7,8 +7,8 @@ import time
 import re
 from uuid import uuid4
 
-DEFAULTS=dict(release=60,stable=30,watts=300,milliamps=500,drop=30,cloud=600,start=300,command=60,phase=300,missing=60,interval=300,days=7)
-LIMITS=dict(release=(5,300),stable=(1,300),watts=(10,11000),milliamps=(100,5000),drop=(1,300),cloud=(30,3600),start=(300,3600),command=(5,300),phase=(30,1800),missing=(0,300),interval=(60,3600),days=(1,365))
+DEFAULTS=dict(low_ma=500,high_ma=500,hold=60,log_pct=50,release=60,stable=10,watts=300,milliamps=500,drop=30,cloud=600,start=300,command=60,phase=300,missing=60,interval=300,days=7)
+LIMITS=dict(low_ma=(0,2000),high_ma=(0,2000),hold=(5,180),log_pct=(0,100),release=(5,300),stable=(1,300),watts=(10,11000),milliamps=(100,5000),drop=(1,300),cloud=(30,3600),start=(300,3600),command=(5,300),phase=(30,1800),missing=(0,300),interval=(60,3600),days=(1,365))
 
 
 class Journal:

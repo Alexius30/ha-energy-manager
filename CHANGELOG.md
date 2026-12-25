@@ -1,3 +1,7 @@
+## 0.9.8b12
+
+- Renault-Start in Freigabe und Simulation, getrennte Phasentoleranzen mit zeitlicher Überwachung, konfigurierbare Protokollschwelle und gemeinsame Planung für überwachte Tests.
+
 ## 0.9.8b11
 
 - Renault-Startaktion am zugeordneten Fahrzeug, zwei überwachte Versuche nach Wallboxfreigabe. Renault-Regeln vor Betrieb neu prüfen.
