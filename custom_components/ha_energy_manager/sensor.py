@@ -56,11 +56,11 @@ class HaEnergyManagerStatusSensor(SensorEntity):
         self._attr_unique_id = f"{entry.entry_id}_status"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)}, name=entry.title,
-            manufacturer="HA Energy Manager", model="Einheitliche Energie- und Kostenverwaltung 0.9.8b9",
+            manufacturer="HA Energy Manager", model="Einheitliche Energie- und Kostenverwaltung 0.9.8b10",
             configuration_url="https://github.com/Alexius30/ha-energy-manager",
         )
         self._attr_extra_state_attributes = {
-            "version": "0.9.8b9", "konfiguration": "geladen",
+            "version": "0.9.8b10", "konfiguration": "geladen",
             "datenspeicher": "initialisiert",
             "hinweis": "Sensoren und PV-Anlagen werden direkt im Energy Manager verwaltet.",
         }

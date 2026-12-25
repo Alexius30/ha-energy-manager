@@ -1,7 +1,9 @@
 """Supervised commissioning. An approval belongs to one exact configuration."""
 import asyncio
 from copy import deepcopy
-from time import monotonic
+from time import monotonic, time
+import json
+import hashlib
 from uuid import uuid4
 
 from .charging_limits import point_capabilities, require_setpoint
@@ -35,13 +37,161 @@ class ChargingController:
         self.running=False
         self.phase=None
 
+        self.db=entry.get("journal")
+        self.opts=self.db.settings if self.db else dict(start=300,command=60,phase=300,missing=60,interval=300)
+        self.record=None
+        self.confirmed=False
+        self.last_phase=None
+        self.pause=""
+        self.resume=None
+        self.saved_session={}
+        self.fingerprints={}
+        self.source="Erstfreigabe"
+        self.last_error=""
+        self.missing_since=None
+
+    def event(self,msg,level="INFO",cause=""):
+        if not self.db:return ""
+        if self.record:
+            self.record["events"].append([time(),msg,level])
+            self.db.save(self.record)
+        return self.db.event(msg,level,(self.record or {}).get("id",""),cause)
+
+    def sample(self,finish=False):
+        if not self.record:return
+        r=self.record
+        now=time()
+        if not finish and r["samples"] and now-r["samples"][-1][0]<60:return
+        values=point_state(self.point,self.hass.states.get)["readings"]
+        energy=values.get("energy_total",{}).get("value")
+        if "base" not in r:r["base"]=energy
+        if energy is not None and r["base"] is not None and energy>=r["base"]:
+            r["kwh"]=round(energy-r["base"],4)
+        else:r["kwh"]=None
+        r["samples"].append([now,values["power"]["value"],self.state()["soc"]])
+        self.db.save(r)
+
+    def finish(self,status):
+        if self.record:
+            self.sample(True)
+            self.record.update(status=status,end=time())
+            self.event(status)
+            self.record=None
+
+    def signature(self,inputs):
+        rule,cfg,point,car=inputs
+        key=[{k:v for k,v in rule.items() if k not in ("name","revision","priority")},point,car,
+             cfg.get("price") if rule["tariff"]["enabled"] else None,
+             [cfg.get(k) for k in ("grid","plants","battery")]+[cfg["ev"].get("storage_protection")] if rule["pv"]["enabled"] else None]
+        return hashlib.sha256(json.dumps(key,sort_keys=True).encode()).hexdigest()
+
+    async def persist(self):
+        if self.db:
+            await self.entry["approval_store"].async_save(dict(keys=self.fingerprints,pause=self.pause,settings=self.opts))
+
+    async def reconcile(self):
+        if self.testing or self.ticket or self.lock.locked():return
+        for rid,key in list(self.fingerprints.items()):
+            try:inputs=self.inputs(rid)
+            except ValueError:inputs=None
+            if inputs and self.signature(inputs)==key:
+                self.approvals[rid]=deepcopy(inputs)
+            else:
+                self.fingerprints.pop(rid,None)
+                self.approvals.pop(rid,None)
+                self.event("Freigabe ungültig · "+rid,"WARNING")
+                await self.persist()
+        if self.owner:return
+        if self.resume and self.resume not in self.approvals:
+            self.resume=None
+            self.record=None
+            self.pause="plug"
+            await self.persist()
+            return
+        for rid,inputs in sorted(self.approvals.items(),key=lambda x:x[1][0]["priority"] or 101):
+            rule,_,point,_=inputs
+            if self.resume and rid!=self.resume:continue
+            if not self.resume and not rule.get("automatic"):continue
+            state=point_state(point,self.hass.states.get)
+            if self.pause=="plug" and state["connected"] is False and not state["conflict"]:
+                self.pause="unplugged"
+                await self.persist()
+            if not state["connected"]:continue
+            if self.pause=="unplugged":
+                self.pause=""
+                await self.persist()
+            if self.pause and self.pause!="window":return
+            async with self.lock:
+                if self.owner or self.testing or self.ticket:return
+                try:
+                    self.prepare(rid)
+                    if self.resume and self.saved_session.get("rule"):
+                        self.rule=self.saved_session["rule"]
+                        if self.rule["phase"]:self.phase=self.point["bindings"]["set_phase"]["mapping"][self.rule["phase"]]
+                        if self.record:
+                            rows=await self.db.flush("SELECT data FROM charges WHERE id=?",(self.record["id"],))
+                            if rows:self.record=json.loads(rows[0][0])
+                            if self.record.get("end"):
+                                self.resume=None
+                                self.record=None
+                                await self.checkpoint()
+                                return
+                    result=await self.preview()
+                    eligible=result["live"]["status"]=="eligible"
+                    if self.pause=="window":
+                        if not eligible and result["live"]["status"]=="outside":
+                            self.pause=""
+                            await self.persist()
+                        return
+                    if not eligible and not self.resume:continue
+                    if not self.idle():
+                        if not self.resume or not self.record:continue
+                        if self.read("enable")!="On":return
+                        if not eligible:
+                            await self.write("enable","Off")
+                        elif self.read("set_current")==self.record.get("applied") and (not self.phase or self.read("set_phase")==self.record.get("mode")):
+                            self.running=True
+                            self.phase=self.record.get("mode")
+                            self.applied=self.read("set_current")
+                            self.started=monotonic()
+                        else:
+                            self.message="Abweichende Wallboxwerte · manuell prüfen"
+                            return
+                    self.original={k:self.read(k) for k in ("set_phase","set_current") if k in self.ids}
+                    if self.resume:self.original=self.saved_session.get("original",self.original)
+                    self.source="HA-Neustart" if self.resume else "Automatik"
+                    await self.checkpoint(rid)
+                    self.check()
+                    self.resume=None
+                    self.owner=rid
+                    self.event(self.source+" · "+rule["name"])
+                    self.notify()
+                    self.task=self.hass.async_create_task(self.monitor())
+                    return
+                except Exception as exc:
+                    if str(exc)!=self.last_error:
+                        self.message=self.last_error=str(exc)
+                        self.event(rule["name"]+" · "+str(exc),"WARNING")
+
     async def checkpoint(self,rid=None):
         store=self.entry.get("session_store")
         if store:
-            await store.async_save({"id":rid,"revision":self.inputs(rid)[0]["revision"]} if rid else {})
+            await store.async_save({"id":rid,"revision":self.inputs(rid)[0]["revision"],"record":deepcopy(self.record),"rule":self.rule,"original":self.original} if rid else {})
 
     async def recover(self):
         marker=await self.entry["session_store"].async_load()
+        if self.db:
+            saved=await self.entry["approval_store"].async_load() or {}
+            self.opts.update(saved.get("settings",{}))
+            self.pause=saved.get("pause","")
+            self.fingerprints=saved.get("keys",{})
+            if marker and marker["id"] in self.fingerprints and not self.pause:
+                self.saved_session=marker
+                self.resume=marker["id"]
+                self.record=marker.get("record")
+                self.message="Neustart · Zustände werden geprüft"
+                self.event(self.message)
+                return
         if not marker:return
         # Never replay a command or trust an approval from another HA runtime.
         try:
@@ -72,7 +222,7 @@ class ChargingController:
             except ValueError:
                 continue
         return dict(**extra,approved=approved,owner=self.owner,running=self.running,testing=self.testing,
-                    message=self.message,log=self.log[-20:],overrides=self.overrides)
+                    pause=self.pause,confirmed=self.confirmed,elapsed=int(monotonic()-self.started) if self.running else 0,timeout=self.opts["start"],message=self.message,log=self.log[-20:],overrides=self.overrides)
 
     def inputs(self,rid):
         data=self.entry["stored_data"]
@@ -207,7 +357,7 @@ class ChargingController:
         domain=entity.split(".")[0]
         service,field=("set_value","value") if domain=="number" else ("select_option","option")
         try:
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(self.opts["phase" if key=="set_phase" else "command"]):
                 await self.hass.services.async_call(domain,service,{"entity_id":entity,field:value},blocking=True)
                 while self.read(key)!=value or (key=="enable" and value=="Off" and not self.idle()):
                     if key=="enable" and value=="On" and self.cancelled:
@@ -216,6 +366,7 @@ class ChargingController:
         except TimeoutError as exc:
             observed=getattr(self.hass.states.get(entity),"state","unbekannt")
             raise TimeoutError(f"{entity} · Soll {value} · Ist {observed}. Keine Bestätigung. Wallbox direkt prüfen.") from exc
+        self.event(f"{entity} · Soll {value} · Ist {self.read(key)}")
         self.log=self.log[-19:]
         self.log.append(f"{entity} · Soll {value} · Ist {self.read(key)}")
 
@@ -249,6 +400,18 @@ class ChargingController:
 
     async def action(self,payload,user):
         op=payload["op"]
+        if op in ("history","logs"):return await self.db.page(payload)
+        if op=="preferences":
+            from .journal import LIMITS
+            changes=payload.get("values",{})
+            for k,v in changes.items():
+                require(k in LIMITS and type(v) is int and LIMITS[k][0]<=v<=LIMITS[k][1],"Ungültige Zeitangabe")
+            if changes:
+                self.opts.update(changes)
+                await self.persist()
+                self.db.last_clean=0
+                self.event("Überwachung geändert · "+str(changes))
+            return self.opts
         if op=="status":return self.state()
         if op=="cancel":
             if getattr(self,"rid",None)==payload.get("id") and (self.owner or self.testing or self.ticket or self.lock.locked()):
@@ -281,13 +444,21 @@ class ChargingController:
                         self.running=False
                     self.phase=self.point["bindings"]["set_phase"]["mapping"][phase]
                 self.rule=rule
+                self.event(f"Manuell · {current} A · {phase} · Ziel {target}")
+                await self.checkpoint(self.rid)
                 self.changed.set()
                 return self.state()
         if op=="stop":
+            if not self.entry.get("shutting_down"):
+                self.pause=payload.get("pause","plug")
+                self.resume=None
             self.cancelled=True
             self.ticket=None
             async with self.lock:
-                if self.owner:await self.stop()
+                try:
+                    await self.persist()
+                finally:
+                    if self.owner:await self.stop()
                 return self.state()
         require(not self.lock.locked(),"Prüfung läuft bereits.")
         async with self.lock:
@@ -334,21 +505,31 @@ class ChargingController:
             self.verify_target()
             require(self.idle(),"Ladesperre vor Freigabe prüfen.")
             self.approvals[rid]=deepcopy(self.saved)
+            self.pause=""
+            self.resume=None
+            self.fingerprints[rid]=self.signature(self.saved)
+            await self.persist()
+            self.check()
             self.owner=rid
             self.notify()
             self.message="Freigegeben · Bedingungen werden geprüft"
             self.task=self.hass.async_create_task(self.monitor())
             return self.state()
 
-    async def stop(self):
+    async def stop(self,status="Gestoppt"):
         self.cancelled=True
         try:
             await self.restore()
         except Exception as exc:
             self.approvals.clear()
+            self.fingerprints.clear()
+            self.event("Stopp nicht bestätigt · "+str(exc),"FATAL",getattr(self,"cause",""))
+            await self.persist()
             self.message=f"STOPP NICHT BESTÄTIGT · Wallbox direkt prüfen! {exc}"
             raise ValueError(self.message) from exc
         self.running=False
+        self.confirmed=False
+        if not self.entry.get("shutting_down"):self.finish(status)
         self.owner=None
         self.notify()
         self.rule=deepcopy(self.saved[0])
@@ -365,6 +546,8 @@ class ChargingController:
             if not enabled or self.owner==rid:return
             require(not self.owner or not self.cancelled,"Stopp läuft.")
             await self.transfer(rid,domain)
+            self.pause=""
+            await self.persist()
             self.task=self.hass.async_create_task(self.monitor())
 
     async def transfer(self,rid,domain=None):
@@ -398,6 +581,9 @@ class ChargingController:
         self.original=candidate.original
         self.overrides={}
         self.cancelled=False
+        self.finish("Gestoppt")
+        await self.checkpoint(rid)
+        self.source=domain or "Folgeregel"
         self.owner=rid
         self.log.append("Regelwechsel · "+self.rule["name"])
         self.notify()
@@ -410,6 +596,22 @@ class ChargingController:
             async with self.lock:
                 if self.task is not task or not self.owner:return
                 try:
+                    physical=point_state(self.point,self.hass.states.get)
+                    if physical["connected"] is False and not physical["conflict"]:
+                        self.event("Fahrzeug getrennt")
+                        await self.stop("Abgebrochen")
+                        return
+                    if self.running and not physical["fault"] and not physical["conflict"]:
+                        values=physical["readings"]
+                        missing=[self.ids[k] for k in ("power","status","allowed","current_l1","current_l2","current_l3") if values[k]["quality"]!="valid"]
+                        if missing and not any((values[f"current_l{i}"]["value"] or 0)>self.applied for i in range(1,4)):
+                            if self.missing_since is None:
+                                self.missing_since=monotonic()
+                                self.event("Rückmeldung fehlt · "+", ".join(missing),"WARNING")
+                            if monotonic()-self.missing_since<self.opts["missing"]:
+                                await asyncio.sleep(.25)
+                                continue
+                        else:self.missing_since=None
                     self.verify_target()
                     result=await self.preview()
                     if (result.get("follow_up") or {}).get("would_follow"):
@@ -421,9 +623,15 @@ class ChargingController:
                     if not self.running:
                         require(self.idle(),"Ladesperre unerwartet aufgehoben.")
                     if live["status"]!="eligible":
-                        if self.running:await self.restore()
+                        if self.running:
+                            await self.restore()
+                            self.event("Pause · "+self.message)
+                            if self.record:self.record["status"]="Pausiert"
                         self.running=False
-                        if self.message=="Ladeziel erreicht":await self.stop()
+                        if self.message=="Ladeziel erreicht":
+                            self.pause="plug"
+                            await self.stop("Erfolgreich")
+                            await self.persist()
                     else:
                         current=self.rule["current_a"]
                         phase=self.phase
@@ -433,17 +641,35 @@ class ChargingController:
                             require(not self.rule["phase"] or self.read("set_phase")==self.phase,"Phasenmodus extern geändert.")
                             require(self.read("enable")=="On" and self.read("set_current")==self.applied,
                                     "Externe Änderung festgestellt.")
+                            if phase!=self.phase and self.db and self.last_phase and monotonic()-self.last_phase<self.opts["interval"]:
+                                await self.write("enable","Off")
+                                self.running=False
+                                continue
                             if current!=self.applied or phase!=self.phase:
                                 await self.write("enable","Off")
                                 self.running=False
                         if not self.running:
+                            if phase!=self.phase and self.db and self.last_phase and monotonic()-self.last_phase<self.opts["interval"]:
+                                await asyncio.sleep(.2)
+                                continue
+                            if self.db and not self.record:
+                                self.record=dict(id=uuid4().hex,name=self.rule["name"],car=self.saved[3]["name"],point=self.point["name"],
+                                    start=time(),status="Startet",events=[],samples=[],source=self.source,current=current,target=self.rule["conditions"].get("soc"))
+                                self.event(self.source+" · "+live["reason"])
+                                self.sample()
+                            if phase!=self.phase:self.last_phase=monotonic()
                             self.phase=phase
                             await self.settings(current)
                             latest=await self.preview()
                             require(latest["live"]["status"]=="eligible","Bedingung geändert.")
-                            if self.rule["pv"]["enabled"]:
-                                require(latest["live"]["pv_options"]==live["pv_options"],"PV-Budget geändert.")
+                            if self.rule["pv"]["enabled"] and (current,phase)!=self.pv_setting(latest["live"]["pv_options"]):
+                                await asyncio.sleep(.25)
+                                continue
                             self.applied=current
+                            if self.record:
+                                self.record.update(applied=current,mode=phase)
+                                await self.checkpoint(self.rid)
+                            self.confirmed=False
                             await self.write("enable","On")
                             self.running=True
                             self.applied=current
@@ -451,14 +677,32 @@ class ChargingController:
                         state=self.check()
                         for i in range(1,4):
                             require(state["readings"][f"current_l{i}"]["value"]<=current,"Phasenstrom über Vorgabe.")
-                        if monotonic()-self.started>30:
-                            expected={"Force_1":1,"Force_3":3}.get(self.phase)
-                            require(state["charging"] and state["readings"]["allowed"]["value"]=="yes"
-                                    and state["active_phases"] in ([expected] if expected else [1,3]),
-                                    "Ladung oder Phasenströme nicht bestätigt.")
+                        expected={"Force_1":1,"Force_3":3}.get(self.phase)
+                        ok=state["charging"] and state["readings"]["allowed"]["value"]=="yes" and state["active_phases"] in ([expected] if expected else [1,3])
+                        if ok and not self.confirmed:
+                            self.confirmed=True
+                            if self.record:
+                                self.record.setdefault("began",time())
+                                self.record["status"]="Lädt"
+                                self.event("Ladebeginn bestätigt")
+                        self.sample()
+                        if not ok and self.confirmed and state["active_phases"]==0 and state["readings"]["power"]["value"]==0:
+                            self.pause="plug"
+                            self.event("Ladung am Fahrzeug beendet","WARNING")
+                            await self.stop("Abgebrochen")
+                            await self.persist()
+                            return
+                        if not ok and (self.confirmed or monotonic()-self.started>=self.opts["start"]):
+                            raise ValueError("Ladung nicht bestätigt · "+", ".join(f"{self.ids[k]}={self.read(k)}" for k in ("allowed","status","power","current_l1","current_l2","current_l3")))
                 except Exception as exc:
-                    self.approvals.clear()
-                    try:await self.stop()
+                    if self.cancelled and not self.owner:return
+                    self.cause=self.event(str(exc),"ERROR")
+                    self.approvals.pop(self.rid,None)
+                    self.fingerprints.pop(self.rid,None)
+                    try:
+                        self.event("Regel gesperrt · Stopp angefordert","WARNING",self.cause)
+                        await self.stop("Fehler")
+                        await self.persist()
                     except Exception:return
                     self.message=f"Gestoppt · {exc or 'Keine Rückmeldung der Wallbox'}"
                     return

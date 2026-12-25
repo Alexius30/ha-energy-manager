@@ -1,4 +1,4 @@
-import {escape, icon} from "./ui.mjs?v=0.9.8b9";
+import {escape, icon} from "./ui.mjs?v=0.9.8b10";
 const route="/api/ha_energy_manager/commission";
 const step=(name,value,glyph="check-circle-outline")=>'<li>'+icon("mdi:"+glyph)+'<div><strong>'+escape(name)+'</strong><small>'+escape(value)+'</small></div></li>';
 export async function wizard(root,json,rule,done){
@@ -57,10 +57,17 @@ export function monitor(root,json){
         const text=s.owner===id?(s.running?"Ladefreigabe erteilt":"Regel wartet"):s.approved?.includes(id)?"Geprüft und freigegeben":badge.dataset.initial;
         if(badge.textContent!==text)badge.textContent=text;
       }
-      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(s.running?"Freigabe erteilt":"Wartet")+'</h3><button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
+      const waiting=s.running&&!s.confirmed;
+      const progress=waiting?'<h3>Ladevorgang wird gestartet</h3><ol>'+["Konfiguration geprüft","Stromvorgabe bestätigt","Phasenmodus geprüft","Ladefreigabe übertragen"].map(label=>step(label,"")).join("")+step("Fahrzeug und Wallbox initialisieren",s.elapsed+" von "+s.timeout+" Sekunden","clock-outline")+'</ol><progress style="width:100%" value="'+s.elapsed+'" max="'+s.timeout+'"></progress>':"";
+      const html=s.owner?'<section class="panel"><div class="section-head"><h3>'+escape(s.name)+' · '+(waiting?"Initialisierung":s.running?"Lädt":"Wartet")+'</h3>'+progress+'<button class="danger" data-stop>Laden beenden</button></div><p>'+escape(s.message)+'</p><p>'+escape(s.power??"–")+' W · '+escape(s.amps.join(" / "))+' A · L1 / L2 / L3</p><p>'+escape(s.soc??"–")+' % → '+escape(s.target??"–")+' %</p><button class="secondary" data-adjust>Für diesen Vorgang ändern</button></section>':escape(s.message);
       if(last!==html){root.innerHTML=html;last=html;}
       const stop=root.querySelector("[data-stop]");
-      if(stop)stop.onclick=async()=>{try{await json(route,{op:"stop"});}catch(e){window.alert(e.message);}};
+      if(stop)stop.onclick=()=>{
+        const d=document.createElement("dialog");d.className="commission";
+        d.innerHTML='<h3>Laden beenden</h3><div class="stack"><button value="plug">Bis zum nächsten Anstecken stoppen</button><button value="window">Bis zum nächsten Zeitfenster pausieren</button><button value="disabled">Automatik dauerhaft sperren</button><button value="">Abbrechen</button></div>';
+        root.parentNode.append(d);d.showModal();
+        d.onclick=async e=>{if(!e.target.matches("button"))return;d.close();d.remove();if(e.target.value)try{await json(route,{op:"stop",pause:e.target.value});}catch(err){window.alert(err.message);}};
+      };
       const edit=root.querySelector("[data-adjust]");
       if(edit)edit.onclick=()=>{
         const d=document.createElement("dialog");d.className="commission";

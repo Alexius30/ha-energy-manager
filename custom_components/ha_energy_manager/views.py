@@ -735,6 +735,7 @@ async def websocket_panel(hass, connection, msg):
         try:
             result=await entry["controller"].action(msg["payload"],connection.user.id)
         except Exception as exc:
+            entry["journal"].event("Steuerung · "+str(exc),"ERROR")
             connection.send_error(msg["id"], "commission_failed", str(exc) or "Keine Rückmeldung. Wallbox direkt prüfen.")
             return
         connection.send_result(msg["id"], result)
@@ -750,11 +751,14 @@ async def websocket_panel(hass, connection, msg):
     request = PanelRequest(hass_user=connection.user, payload=msg.get("payload",{}))
     try:
         response = await getattr(cls(hass), method)(request)
+        if method=="post":
+            _stored_entry(hass)["journal"].event(cls.__name__+" · "+str(msg.get("payload",{}).get("action","ausgeführt"))[:60])
         if cls is EnergyExportView:
             result = {"xlsx":base64.b64encode(response.body).decode("ascii")}
         else:
             result = json.loads(response.body)
     except web.HTTPException as err:
+        _stored_entry(hass)["journal"].event(cls.__name__+" · "+str(err.reason),"ERROR")
         connection.send_error(msg["id"], "unauthorized" if err.status==403 else "request_failed", err.text or err.reason)
         return
     connection.send_result(msg["id"], result)

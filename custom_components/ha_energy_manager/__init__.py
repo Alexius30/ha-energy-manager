@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b9"
+PANEL_VERSION = "0.9.8b10"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -282,6 +282,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .charging_controller import ChargingController
     current=hass.data[DOMAIN][entry.entry_id]
     current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
+    from .journal import Journal
+    from homeassistant.helpers.event import async_track_time_interval
+    from datetime import timedelta
+    current["journal"]=Journal(hass,hass.config.path(".storage",f"{DOMAIN}_{entry.entry_id}.sqlite"))
+    current["approval_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_approvals",atomic_writes=True)
     current["controller"]=ChargingController(hass,current)
     await current["controller"].recover()
     from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -300,6 +305,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     sources=list(referenced_entities(app_config.get("ev",{})))
     if sources:
         entry.async_on_unload(async_track_state_change_event(hass,sources,changed))
+    async def reconcile(_now):
+        if not current.get("shutting_down"):
+            await current["controller"].reconcile()
+    entry.async_on_unload(async_track_time_interval(hass,reconcile,timedelta(seconds=10)))
+    current["journal"].event("Energiemanagement gestartet")
     tracker.configure()
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -328,7 +338,10 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    await hass.data[DOMAIN][entry.entry_id]["controller"].action({"op":"stop"},None)
+    current=hass.data[DOMAIN][entry.entry_id]
+    current["shutting_down"]=True
+    await current["controller"].action({"op":"stop"},None)
+    await current["journal"].flush()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
