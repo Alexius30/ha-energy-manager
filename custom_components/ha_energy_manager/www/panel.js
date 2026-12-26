@@ -1,14 +1,15 @@
-import {journal} from "./journal.mjs?v=0.9.8b13";
+import {mountSharedLogs} from "./ui-core-adapter.mjs?v=0.9.8b14";
+import {journal} from "./journal.mjs?v=0.9.8b14";
 /* HA Energy Manager — shared shell and view controller */
-import {styles} from "./styles.mjs?v=0.9.8b13";
-import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b13";
-import {historyChart,tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b13";
-import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b13";
-import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b13";
-import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b13";
-import {requestAPI} from "./api-client.mjs?v=0.9.8b13";
-import {sparkline,flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b13";
-import {mountRules} from "./rules.mjs?v=0.9.8b13";
+import {styles} from "./styles.mjs?v=0.9.8b14";
+import {pages, settingsPages, navigation, heading, section, metric, icon, formatPrice, dateTime} from "./ui.mjs?v=0.9.8b14";
+import {historyChart,tariffMetrics, tariffForecastMarkup, wireTimelines} from "./timeline.mjs?v=0.9.8b14";
+import {deviceMatches} from "./ev-discovery.mjs?v=0.9.8b14";
+import {deviceButton, selectedDevices, scopeEntities, reviewMarkup} from "./device-picker.mjs?v=0.9.8b14";
+import {normalizeEV, createDevice, matchingEntities, readEV, readingText, evSettingsMarkup, evLiveMarkup} from "./charging.mjs?v=0.9.8b14";
+import {requestAPI} from "./api-client.mjs?v=0.9.8b14";
+import {sparkline,flowMarkup,gaugeMarkup,balanceMarkup} from "./charts.mjs?v=0.9.8b14";
+import {mountRules} from "./rules.mjs?v=0.9.8b14";
 class HaEnergyManagerPanel extends HTMLElement {
   constructor() {
     super();
@@ -477,7 +478,7 @@ class HaEnergyManagerPanel extends HTMLElement {
     let body="";
     switch(this._settingsPage){
       case "general":
-        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Ladesteuerung nach Sicherheitsfreigabe. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b13</p>'); break;
+        body=section("Allgemein",'<label class="field"><span>Dashboard-Name</span><input data-field="display_name" maxlength="64" value="'+this._escape(c.display_name)+'"></label>')+section("Integration",'<p class="hint">Ladesteuerung nach Sicherheitsfreigabe. Die bestehenden Sensoren und Daten bleiben erhalten.</p><p>Version 0.9.8b14</p>'); break;
       case "sensors":
         body=section("Stromnetz",deviceButton("grid","grid",c.grid)+'<div class="form-grid">'+
           this._field("Netzleistung (W)","grid.power_entity","W",c.grid.power_entity)+this._field("Netzbezug-Zähler (kWh)","grid.import_energy_entity","kWh",c.grid.import_energy_entity)+this._field("Einspeise-Zähler (kWh)","grid.export_energy_entity","kWh",c.grid.export_energy_entity)+sign("Vorzeichen Netzleistung","grid.power_sign",[["import_positive","Positiv = Netzbezug"],["export_positive","Positiv = Einspeisung"]])+'</div>')+
@@ -649,7 +650,7 @@ class HaEnergyManagerPanel extends HTMLElement {
       const next=document.createElement("div");
       view.querySelector("#live-metrics").before(next);
       this._api("/api/ha_energy_manager/charging_rules",{method:"POST",body:JSON.stringify({action:"plan"})}).then(r=>r.json()).then(async p=>{
-        const {nextCharge}=await import("./rules.mjs?v=0.9.8b13");
+        const {nextCharge}=await import("./rules.mjs?v=0.9.8b14");
         if(next.isConnected){next.innerHTML=nextCharge(p);wireTimelines(next);}
       }).catch(()=>next.textContent="Ladeplanung nicht verfügbar");
       const recent=document.createElement("div");
@@ -670,6 +671,13 @@ class HaEnergyManagerPanel extends HTMLElement {
         box.dataset.journalSettings="";
         view.querySelector(".settings-content").append(box);
         journal(box,this._api.bind(this),this._settingsPage);
+        if(this._settingsPage==="logs"&&this._hass?.user?.is_admin===true){
+          const shared=document.createElement("section");
+          shared.className="panel";
+          shared.dataset.sharedLogs="";
+          box.before(shared);
+          mountSharedLogs(shared,()=>this._hass);
+        }
       }
       this._wireSettings();
       if(this._settingsPage==="checks")this._loadChecks();

@@ -1,10 +1,11 @@
+import {axisLayout,chartFilters} from "./dashboard-provider.mjs?v=0.9.8b14";
 /** Generic time-axis visualization: numeric series and optional interval tracks.
  * Domain consumers supply immutable {start,end,tariff} segments via adaptTariffs,
  * or their own series: {label,color,segments:[{start,end,value,label}]}.
  * Optional tracks are suitable for later load/charging schedules, not commands.
  */
-import {nicePriceAxis} from "./charts.mjs?v=0.9.8b13";
-import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b13";
+import {nicePriceAxis} from "./charts.mjs?v=0.9.8b14";
+import {escape, dateTime, formatPrice, metric, section} from "./ui.mjs?v=0.9.8b14";
 
 export const directions = {import: "Netzbezug", feed_in: "Einspeisung"};
 export function adaptTariffs(lanes = {}) {
@@ -50,7 +51,7 @@ export function timelineMarkup({start,end,timeZone,series,tracks=[],unit="",deci
   const missing=series.some(s=>s.segments.some(v=>!Number.isFinite(v.value)));
   const pct=t=>Math.max(0,Math.min(100,(Date.parse(t)-Date.parse(start))/(Date.parse(end)-Date.parse(start))*100));
   const rows=tracks.map(t=>'<div class="timeline-row"><strong>'+escape(t.label)+'</strong><div class="extra-track">'+t.segments.map(v=>'<span class="decision-'+escape(v.status||'eligible')+'" style="left:'+pct(v.start)+'%;width:'+(pct(v.end)-pct(v.start))+'%" title="'+escape(v.label)+'"></span>').join("")+'</div></div>').join("");
-  return '<div class="timeline" data-timeline="'+model+'"><div class="timeline-legend">'+(missing?'<span class="timeline-unknown">Preis unbekannt</span>':'')+(decisions.length?'<span style="color:var(--em-battery)">● Laden</span><span style="color:var(--error-color)">● Kein Laden</span><span>◐ Bedingt</span>':'')+'</div><div class="energy-chart" tabindex="0" style="height:'+(series.length?305:88)+'px"></div>'+rows+'</div>';
+  return '<div class="timeline" data-timeline="'+model+'"><div class="timeline-legend">'+(missing?'<span class="timeline-unknown">'+(unit==='€/kWh'?'Preis unbekannt':'Messwert fehlt')+'</span>':'')+(decisions.length?'<span style="color:var(--em-battery)">● Laden</span><span style="color:var(--error-color)">● Kein Laden</span><span>◐ Bedingt</span>':'')+'</div><div class="energy-chart" tabindex="0" style="height:'+(series.length?305:88)+'px"></div>'+rows+'</div>';
 }
 
 let library;
@@ -71,18 +72,50 @@ export function wireTimelines(root){
       const model=JSON.parse(node.dataset.timeline);
       const el=node.querySelector(".energy-chart");
       const chart=ec.init(el,null,{renderer:"canvas"});
-      const observer=new ResizeObserver(()=>{cleanup();if(el.isConnected)chart.resize();});
+      const options=chartOptions(model,node);
+      const bounds=model.series.flatMap(s=>s.segments.map(v=>v.value));
+      if(options.yAxis.min!=null)bounds.push(options.yAxis.min,options.yAxis.max);
+      const layout=()=>{
+        const axes=axisLayout(el.clientWidth,Date.parse(model.start),Date.parse(model.end),model.timeZone,model.unit,bounds);
+        for(const track of node.querySelectorAll(".extra-track"))
+          track.style.marginInline=axes.grid.left+"px "+axes.grid.right+"px";
+        return axes;
+      };
+      options.legend={show:false};
+      chart.setOption(options);
+      chart.setOption(layout());
+      const observer=new ResizeObserver(()=>{
+        cleanup();
+        if(el.isConnected&&el.clientWidth){chart.resize();chart.setOption(layout());}
+      });
       mounted.set(el,{observer,chart});observer.observe(el);
-      chart.setOption(chartOptions(model,node));
+      if(model.series.length)el.before(chartFilters(options.series,model.unit,(name,visible)=>
+        chart.dispatchAction({type:visible?"legendSelect":"legendUnSelect",name})));
       if(model.series.length){
         const bar=document.createElement("div");
         bar.className="rule-actions";
+        bar.style.cssText="display:flex;flex-wrap:wrap;gap:6px;min-width:0";
+        bar.setAttribute("role","group");bar.setAttribute("aria-label","Zeitraum");
+        const range=document.createElement("output");
+        range.style.cssText="flex-basis:100%;font-size:13px;color:var(--em-muted)";
+        const refreshRange=()=>{
+          const {start,end}=chart.getOption().dataZoom[0];
+          const stamp=p=>dateTime(a+(b-a)*p/100,model.timeZone);
+          range.textContent=stamp(start)+" – "+stamp(end)+" · "+model.timeZone;
+          for(const btn of bar.querySelectorAll("[data-hours]")){
+            const h=Number(btn.dataset.hours);
+            const selected=Math.abs(end-100)<.001&&Math.abs(start-(h?100-h*360000000/(b-a):0))<.001;
+            btn.setAttribute("aria-pressed",String(selected));
+            btn.style.borderColor=selected?"var(--em-primary)":"";
+          }
+        };
+        chart.on("datazoom",refreshRange);
         const a=Date.parse(model.start),b=Date.parse(model.end);
         const zoom=(lo,hi)=>chart.dispatchAction({type:"dataZoom",start:100*(lo-a)/(b-a),end:100*(hi-a)/(b-a)});
         for(const [label,h] of [["Gesamt",0],["1 h",1],["6 h",6],["24 h",24],["7 Tage",168]]){
           if(h*3600000>=b-a)continue;
           const btn=document.createElement("button");
-          btn.type="button";btn.className="secondary";btn.textContent=label;
+          btn.type="button";btn.className="secondary";btn.textContent=label;btn.dataset.hours=h;
           btn.onclick=()=>zoom(h?b-h*3600000:a,b);bar.append(btn);
         }
         for(const dir of [-1,1]){
@@ -103,7 +136,10 @@ export function wireTimelines(root){
           custom.querySelector("output").textContent=valid?"":"Zeitraum innerhalb der Grafik wählen";
           if(valid)zoom(l,r);
         };
-        bar.append(custom);el.before(bar);
+        custom.style.cssText="max-width:100%;min-width:0;overflow-wrap:anywhere";
+        for(const input of custom.querySelectorAll("input"))input.style.maxWidth="100%";
+        custom.querySelector("summary").textContent="Eigener Zeitraum · "+Intl.DateTimeFormat().resolvedOptions().timeZone;
+        bar.append(custom,range);el.before(bar);refreshRange();
       }
       const spans=[...node.querySelectorAll(".extra-track span")].map(span=>[span,parseFloat(span.style.left),parseFloat(span.style.width)]);
       if(spans.length)chart.on("datazoom",()=>{
@@ -167,7 +203,7 @@ export function chartOptions({start,end,timeZone,series,unit,decisions,kind},nod
     xAxis:{type:"time",min:from,max:to,splitNumber:node.clientWidth<520?5:12,minInterval:Math.min(900000,(to-from)/12),axisLabel:{color:muted,hideOverlap:true,formatter:t=>time.format(t)},splitLine:{show:true,lineStyle:{color:grid,type:"dashed"}}},
     yAxis:{type:"value",show:!!series.length,name:unit,...(unit==="W"&&series.every(s=>s.segments.every(v=>!v.value))?{min:0,max:1000}:{}),nameTextStyle:{color:muted,align:"left"},axisLabel:{color:muted,formatter:number},splitLine:{lineStyle:{color:grid}},...(axis?{min:axis.min,max:axis.max,interval:axis.step}:{})},
     dataZoom:series.length?[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl"}]:[],
-    tooltip:{trigger:"axis",confine:true,transitionDuration:0,backgroundColor:"#242930",borderColor:"#505961",textStyle:{color:"#f1f5f9",fontSize:12},className:"timeline-detail",axisPointer:{type:"line",snap:!step,lineStyle:{type:"dashed",color:"#80c9f3"}},
+    tooltip:{trigger:"axis",confine:true,transitionDuration:0,backgroundColor:"#242930",borderColor:"#505961",textStyle:{color:"#f1f5f9",fontSize:12},className:"timeline-detail",extraCssText:"max-width:95%;white-space:normal;overflow-wrap:anywhere;",axisPointer:{type:"line",snap:!step,lineStyle:{type:"dashed",color:"#80c9f3"}},
       formatter:params=>{
         const t=+params[0]?.axisValue;
         if(!Number.isFinite(t))return "";

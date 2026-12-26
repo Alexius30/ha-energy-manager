@@ -9,10 +9,19 @@ on:
 
 permissions:
   contents: write
+  actions: read
+
+concurrency:
+  group: publish-marketplace
+  cancel-in-progress: false
 
 jobs:
   publish-release:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-latest
     steps:
       - name: Check out validated commit
@@ -20,6 +29,15 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+
+      - name: Require successful validation for a manual release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?head_sha=$TARGET_SHA&branch=main&status=success" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
+          test "$RUN" -gt 0 || { echo "Run Validate integration on main first."; exit 1; }
 
       - name: Read and validate integration version
         id: version

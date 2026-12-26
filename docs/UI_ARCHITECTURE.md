@@ -18,3 +18,7 @@ The timeline adapter consumes this contract and is not tied to HA sensor state. 
 ## Checks
 
 `python -m unittest discover -s tests -v` checks accounting and tariff schedules. `node --test tests/frontend/components.test.mjs` checks the UI primitives. The CI Chromium smoke test checks all pages at widths 1280, 768, 390 and 320 px with mocked HA API, sensor states and native picker. It is not a substitute for live Home Assistant theme and native-picker tests.
+
+## Optional UI Core
+
+See [UI Core integration and rollout](UI_CORE_INTEGRATION.md). The central log view is isolated from the product shell; complex charts and forms are not replaced until the shared APIs preserve their capabilities.

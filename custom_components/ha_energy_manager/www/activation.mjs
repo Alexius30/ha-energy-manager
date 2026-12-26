@@ -1,4 +1,4 @@
-import {escape, icon, editorSection, choiceList} from "./ui.mjs?v=0.9.8b13";
+import {escape, icon, editorSection, choiceList} from "./ui.mjs?v=0.9.8b14";
 const sequence=data=>data.sequence.map(c=>step(c.label,c.detail,"chevron-right")).join("");
 const route="/api/ha_energy_manager/commission";
 const step=(name,value,glyph="check-circle-outline")=>'<li>'+icon("mdi:"+glyph)+'<div><strong>'+escape(name)+'</strong><small>'+escape(value)+'</small></div></li>';

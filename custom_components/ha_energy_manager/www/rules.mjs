@@ -1,7 +1,7 @@
-import {wizard,monitor} from "./activation.mjs?v=0.9.8b13";
+import {wizard,monitor} from "./activation.mjs?v=0.9.8b14";
 /** Rule editor mounts independently of frequently refreshed charging telemetry. */
-import {editorSection, icon, escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b13";
-import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b13";
+import {editorSection, icon, escape, section, dateTime, formatPrice} from "./ui.mjs?v=0.9.8b14";
+import {timelineMarkup, adaptTariffs, wireTimelines} from "./timeline.mjs?v=0.9.8b14";
 
 const route="/api/ha_energy_manager/charging_rules";
 export const newRule=()=>({tariff:{enabled:false,zone_ids:[],max_price:null},pv:{enabled:false,start_w:null,stop_w:null,start_min:5,stop_min:5,grid_kw:0,protection:"inherit"},follow_up:{enabled:false,time:"",minimum_soc:null,rule_id:""},ha_control:"",name:"Neue Laderegel",charge_point_id:"",priority:null,conditions:{},start_time:"",end_time:"",phase:"",current_a:null,enabled:false});
@@ -87,7 +87,7 @@ export function previewMarkup(p) {
     (temporal?'<details class="plain-details"><summary>Zeitfenster ('+windows.length+')</summary><div class="forecast-entries">'+windows.map(w=>'<article><small>'+escape(dateTime(w.start,f.time_zone)+" – "+dateTime(w.end,f.time_zone))+'</small><strong>'+escape(w.status==="eligible"?"Freigabe vorgesehen":"Nur wenn Bedingungen erfüllt")+'</strong><span>'+escape(w.reason)+'</span></article>').join("")+'</div></details>':"")+
     simulationMarkup(p.simulation,f.time_zone)+'<h4>Konfigurationsprüfung · '+(p.ready?"Grundlagen vorhanden":"Noch nicht bereit")+'</h4><div class="rule-checks">'+checks+'</div><p class="hint">'+escape(p.activation_reason)+'</p></div>';
 }
-import {metricGrid} from "./charts.mjs?v=0.9.8b13";
+import {metricGrid} from "./charts.mjs?v=0.9.8b14";
 export function nextCharge(p){
  const session=p.session||{};
  const list=p.rules.filter(r=>r.enabled&&(r.id!=null&&session.owner===r.id||r.ready&&r.automatic&&r.approved)).map(r=>[r,(r.simulation?.windows||r.windows).find(w=>w.status==="eligible"||w.status==="conditional")]).filter(x=>x[1]).sort((a,b)=>Number(!!session.owner&&b[0].id===session.owner)-Number(!!session.owner&&a[0].id===session.owner)||Date.parse(a[1].start)-Date.parse(b[1].start)||a[0].priority-b[0].priority);

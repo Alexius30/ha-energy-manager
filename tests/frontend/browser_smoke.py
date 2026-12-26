@@ -46,6 +46,8 @@ const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};pan
 </script>""".replace("__EV_SNAPSHOT__",json.dumps(ev_snapshot(config["ev"],fake_states.get)))
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
+  if self.path=="/ha-ui-core-alexius30/dashboard-v1.mjs" and os.getenv("UI_CORE_CHECKOUT"):
+   self.path="/.ui-core-contract/custom_components/ha_ui_core_alexius30/www/dashboard-v1.mjs"
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
   data={"/api/ha_energy_manager/charging_rules":{**rule_records,"capabilities":all_capabilities(config,fake_states.get)},"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
@@ -101,6 +103,19 @@ with sync_playwright() as pw:
    if name in ["analysis","costs"]: page.locator("#period-select").wait_for()
    if name=="analysis": page.locator(".energy-chart").first.wait_for()
    page.wait_for_timeout(150)
+   if name=="tariffs":
+    filters=page.locator("#forecast-content .series-filters").first
+    series=filters.locator("button").first
+    series.click()
+    assert series.get_attribute("aria-pressed")=="false"
+    series.click()
+    assert series.get_attribute("aria-pressed")=="true"
+    assert filters.evaluate("""row=>{
+      const plot=row.parentNode.querySelector('.energy-chart').getBoundingClientRect();
+      return [...row.children].every(c=>c.getBoundingClientRect().bottom<=plot.top+1);
+    }""")
+    page.locator("#forecast-content [data-hours='6']").first.click()
+    page.locator("#forecast-content [data-hours='0']").first.click()
    if name=="settings":
     for sub in ["general","sensors","pv","price","ev","checks","design","data","logs"]:
      page.locator(f'.settings-nav [data-settings-page="{sub}"]').click()

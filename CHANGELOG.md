@@ -1,3 +1,10 @@
+## 0.9.8b14
+
+- Optionales UI-Core-Logcenter (API v1 ab Core 0.1.0b4, getestet im CI-Vertrag gegen b5); lokales Protokoll und Ladehistorie bleiben eigenständig.
+- Registrierte Systemfehler und Auflösungen werden ohne private Details zentral gemeldet.
+- Isolierte UI-Einbindung mit Rückfall bei fehlendem bzw. inkompatiblem Core; keine zusätzlichen Sensoren oder Änderungen an der Lade-/Abrechnungslogik.
+- Release-Schutz für Main und erfolgreiche Validierung; UI-Core-Browservertrag ergänzt.
+
 ## 0.9.8b13
 
 - Hardwarefreigabe vom Start getrennt, manuelle Programme und Konfliktdialog bei laufender oder bevorstehender Ladung ergänzt.
