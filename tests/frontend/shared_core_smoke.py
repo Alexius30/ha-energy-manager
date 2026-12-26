@@ -15,7 +15,7 @@ FIXTURE = b"""<!doctype html><meta name="viewport" content="width=device-width">
 <section id="existing">Lokales Protokoll</section><section id="shared"></section>
 <script type="module">
 import {mountSharedLogs} from "/energy/ui-core-adapter.mjs";
-window.calls = []; window.closed = 0;
+window.calls = []; window.subscriptionClosed = 0;
 window.start = (admin=true, deny=false, custom) => {
  const hass = {user:{is_admin:admin},callWS: async message => {
    calls.push(message);
@@ -23,7 +23,7 @@ window.start = (admin=true, deny=false, custom) => {
    return {page:0,total:1,stats:{root:1,dependent:0,events:1},days:[[1798243200,1]],
      entries:[{id:"sample",source:"ha_energy_manager",level:"error",code:"storage.failed",message:"Speicherfehler",
        first:1798243200,last:1798243200,count:1,resolved:false,chain:[]}],settings:{}};
- },connection:{subscribeMessage: async()=>()=>{closed++}}};
+ },connection:{subscribeMessage: async()=>()=>{subscriptionClosed++}}};
  return mountSharedLogs(document.querySelector("#shared"),()=>hass,custom);
 };
 </script>"""
@@ -68,7 +68,7 @@ try:
         page.get_by_text("Speicherfehler × 1").wait_for()
         assert page.evaluate("calls.every(m => m.type==='ha_ui_core_alexius30/logs' && m.source==='ha_energy_manager')")
         page.evaluate("document.querySelector('#shared').replaceChildren()")
-        page.wait_for_function("closed === 1")
+        page.wait_for_function("subscriptionClosed === 1")
 
         open_page()
         page.evaluate("start(true,true)")
