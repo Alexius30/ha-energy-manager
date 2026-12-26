@@ -108,6 +108,10 @@ with sync_playwright() as pw:
     series=filters.locator("button").first
     series.click()
     assert series.get_attribute("aria-pressed")=="false"
+    assert filters.evaluate("""row=>{
+      const chart=window.echarts.getInstanceByDom(row.parentNode.querySelector('.energy-chart'));
+      return chart.getOption().legend[0].selected[row.querySelector('button').textContent]===false;
+    }""")
     series.click()
     assert series.get_attribute("aria-pressed")=="true"
     assert filters.evaluate("""row=>{
@@ -115,6 +119,7 @@ with sync_playwright() as pw:
       return [...row.children].every(c=>c.getBoundingClientRect().bottom<=plot.top+1);
     }""")
     page.locator("#forecast-content [data-hours='6']").first.click()
+    assert page.locator("#forecast-content [data-hours='6']").first.get_attribute("aria-pressed")=="true"
     page.locator("#forecast-content [data-hours='0']").first.click()
    if name=="settings":
     for sub in ["general","sensors","pv","price","ev","checks","design","data","logs"]:

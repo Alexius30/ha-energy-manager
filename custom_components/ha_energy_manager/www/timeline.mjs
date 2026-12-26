@@ -75,10 +75,13 @@ export function wireTimelines(root){
       const options=chartOptions(model,node);
       const bounds=model.series.flatMap(s=>s.segments.map(v=>v.value));
       if(options.yAxis.min!=null)bounds.push(options.yAxis.min,options.yAxis.max);
+      const a=Date.parse(model.start),b=Date.parse(model.end);
+      let visibleStart=a,visibleEnd=b;
       const layout=()=>{
-        const axes=axisLayout(el.clientWidth,Date.parse(model.start),Date.parse(model.end),model.timeZone,model.unit,bounds);
+        const axes=axisLayout(el.clientWidth,visibleStart,visibleEnd,model.timeZone,model.unit,bounds);
         for(const track of node.querySelectorAll(".extra-track"))
           track.style.marginInline=axes.grid.left+"px "+axes.grid.right+"px";
+        axes.xAxis.minInterval=Math.min(900000,(visibleEnd-visibleStart)/12);
         return axes;
       };
       options.legend={show:false};
@@ -100,6 +103,11 @@ export function wireTimelines(root){
         range.style.cssText="flex-basis:100%;font-size:13px;color:var(--em-muted)";
         const refreshRange=()=>{
           const {start,end}=chart.getOption().dataZoom[0];
+          const lo=a+(b-a)*start/100,hi=a+(b-a)*end/100;
+          if(hi>lo&&(lo!==visibleStart||hi!==visibleEnd)){
+            visibleStart=lo;visibleEnd=hi;
+            queueMicrotask(()=>{if(!chart.isDisposed())chart.setOption(layout());});
+          }
           const stamp=p=>dateTime(a+(b-a)*p/100,model.timeZone);
           range.textContent=stamp(start)+" – "+stamp(end)+" · "+model.timeZone;
           for(const btn of bar.querySelectorAll("[data-hours]")){
@@ -110,7 +118,7 @@ export function wireTimelines(root){
           }
         };
         chart.on("datazoom",refreshRange);
-        const a=Date.parse(model.start),b=Date.parse(model.end);
+
         const zoom=(lo,hi)=>chart.dispatchAction({type:"dataZoom",start:100*(lo-a)/(b-a),end:100*(hi-a)/(b-a)});
         for(const [label,h] of [["Gesamt",0],["1 h",1],["6 h",6],["24 h",24],["7 Tage",168]]){
           if(h*3600000>=b-a)continue;
