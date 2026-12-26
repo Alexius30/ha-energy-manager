@@ -1,5 +1,5 @@
 /** Reusable chart scaling and energy primitives. Data values are never invented. */
-import {escape} from "./ui.mjs?v=0.9.8b13";
+import {escape} from "./ui.mjs?v=0.9.8b14";
 export function nicePriceAxis(values){
   const valid=values.filter(Number.isFinite);
   if(!valid.length)return {min:0,max:.3,step:.05};
