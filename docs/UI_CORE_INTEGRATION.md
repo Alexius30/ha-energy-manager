@@ -76,3 +76,12 @@ reload, denied access, resolution and unrelated failures.
    lost history or configuration changes.
 4. Approval to merge and publish; only then update the production instance.
    Verify logs, sensors, active UI and data after restart. Keep rollback ready.
+
+## Dashboard v1 update
+
+Navigation, sections, headings, metrics, series controls and responsive axis layout
+now come from the shared dashboard module. The exact same module is shipped as a
+fallback for existing installations and checked against the pinned Core commit
+by CI. Refresh the snapshot from UI Core when updating the pin. The Energy Manager
+still owns the ECharts runtime, tariff semantics, flow diagrams and specialized
+editors. The central log view remains optional.
