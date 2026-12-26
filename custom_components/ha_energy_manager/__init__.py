@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PANEL_PATH = "energy-manager"
 PANEL_COMPONENT = "ha-energy-manager-panel"
-PANEL_VERSION = "0.9.8b13"
+PANEL_VERSION = "0.9.8b14"
 STATIC_URL = f"/{DOMAIN}"
 STATIC_DIR = Path(__file__).parent / "www"
 PANEL_MODULE_URL = f"{STATIC_URL}/panel.js?v={PANEL_VERSION}"
@@ -283,9 +283,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     current=hass.data[DOMAIN][entry.entry_id]
     current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
     from .journal import Journal
+    from .log_adapter import CentralIncidents
     from homeassistant.helpers.event import async_track_time_interval
     from datetime import timedelta
-    current["journal"]=Journal(hass,hass.config.path(".storage",f"{DOMAIN}_{entry.entry_id}.sqlite"))
+    current["journal"]=Journal(hass,hass.config.path(".storage",f"{DOMAIN}_{entry.entry_id}.sqlite"),CentralIncidents(hass))
     current["coordinator"].journal=current["journal"]
     current["approval_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_approvals",atomic_writes=True)
     current["controller"]=ChargingController(hass,current)

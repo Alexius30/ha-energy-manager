@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {nextCharge} from "../../custom_components/ha_energy_manager/www/rules.mjs";
-import {sourceBar} from "../../custom_components/ha_energy_manager/www/charts.mjs";
+import {nextCharge} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/rules.mjs";
+import {sourceBar} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/charts.mjs";
 test("Nur freigegebene Automatik in der nächsten Ladung",()=>{
  const start="2026-12-25T12:00:00Z",end="2026-12-25T13:00:00Z";
  const rule={name:"Nacht",car:"R4",point:"Garage",priority:1,ready:true,enabled:true,automatic:true,action:{phase:"single_phase",current_a:6},windows:[{start,end,status:"eligible",price:.18,tariff:"Nachtpreis",reason:"Zeit"}]};
@@ -21,13 +21,13 @@ test("Überwachter Test erscheint ohne Automatik",()=>{
  assert.match(html,/Wartet auf Beginn/);
  assert.match(html,/1,38/);
 });
-import {toleranceChart} from "../../custom_components/ha_energy_manager/www/charts.mjs";
+import {toleranceChart} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/charts.mjs";
 test("Asymmetrische Grenzen, Protokoll und Haltezeit",()=>{
  const html=toleranceChart(6,.4,.5,90,50);
  assert.match(html,/5,8 A oder über 6,25 A/);
  assert.match(html,/90 s/);
 });
-import {previewMarkup} from "../../custom_components/ha_energy_manager/www/rules.mjs";
+import {previewMarkup} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/rules.mjs";
 test("Zeit- und Tarifvorschau funktionieren ohne aktive Ladesitzung",()=>{
  const start="2026-12-25T12:00:00Z",end="2026-12-25T13:00:00Z";
  const preview={uses_time:true,forecast:{start,end,time_zone:"Europe/Vienna",lanes:[]},
@@ -38,7 +38,7 @@ test("Zeit- und Tarifvorschau funktionieren ohne aktive Ladesitzung",()=>{
    if(!uses_price)assert.match(html,/rule-timebar/);
  }
 });
-import {ruleEditor,newRule,readRule} from "../../custom_components/ha_energy_manager/www/rules.mjs";
+import {ruleEditor,newRule,readRule} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/rules.mjs";
 test("Manuelles Programm blendet Automatik aus und entwertet versteckte Optionen",()=>{
  const html=ruleEditor({...newRule(),manual_program:true},[]);
  assert.match(html,/data-conditional hidden/);

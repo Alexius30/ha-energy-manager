@@ -12,7 +12,7 @@ LIMITS=dict(low_ma=(0,2000),high_ma=(0,2000),hold=(5,180),log_pct=(0,100),releas
 
 
 class Journal:
-    def __init__(self,hass,path):
+    def __init__(self,hass,path,central=None):
         self.hass,self.path=hass,path
         self.lock=asyncio.Lock()
         self.pending=[]
@@ -20,6 +20,7 @@ class Journal:
         self.worker=None
         self.last_clean=0
         self.active={}
+        self.central=central
 
     def execute(self,rows,query,args):
         db=sqlite3.connect(self.path,timeout=4)
@@ -66,11 +67,13 @@ class Journal:
     def incident(self,key,message,level="WARNING"):
         """Report transitions only; return the original event for dependent failures."""
         if key not in self.active:self.active[key]=self.event(message,level)
+        if self.central:self.central.transition(key)
         return self.active[key]
 
     def resolved(self,key):
         if key in self.active:
             self.event("Behoben · "+key,cause=self.active.pop(key))
+        if self.central:self.central.transition(key,resolved=True)
 
     def event(self,message,level="INFO",sid="",cause=""):
         message=re.sub(r'(?i)(bearer\s+|(?:token|password|api[_-]?key|authorization)\s*[:=]\s*)[^\s,;]+',r'\1[entfernt]',str(message))
