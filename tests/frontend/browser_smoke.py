@@ -46,8 +46,8 @@ const panel=document.querySelector("ha-energy-manager-panel");panel.panel={};pan
 </script>""".replace("__EV_SNAPSHOT__",json.dumps(ev_snapshot(config["ev"],fake_states.get)))
 class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
-  if self.path=="/ha-ui-core-alexius30/dashboard-v1.mjs" and os.getenv("UI_CORE_CHECKOUT"):
-   self.path="/.ui-core-contract/custom_components/ha_ui_core_alexius30/www/dashboard-v1.mjs"
+  if self.path.startswith("/ha-ui-core-alexius30/"):
+   self.path=self.path.replace("/ha-ui-core-alexius30/","/.ui-core-contract/custom_components/ha_ui_core_alexius30/www/",1)
   if self.path=="/": self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers();self.wfile.write(fixture.encode());return
   data={"/api/ha_energy_manager/charging_rules":{**rule_records,"capabilities":all_capabilities(config,fake_states.get)},"/api/ha_energy_manager/config":{"config":config,"ev_fields":FIELDS,"device_profiles":PROFILES,"excluded_entities":[]},"/api/ha_energy_manager/device_registry":registry,"/api/ha_energy_manager/tariff_forecast":forecast,"/api/ha_energy_manager/data":payload,"/api/ha_energy_manager/price_history":{"history":[{**price["tariff_profiles"][0],"effective_at":today+"T00:00:00+00:00"}]}}.get(self.path)
   if data is not None: self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers();self.wfile.write(json.dumps(data).encode());return
@@ -88,6 +88,8 @@ with sync_playwright() as pw:
  page.on("request",lambda r: errors.append("Unexpected legacy EV REST request") if "/api/ha_energy_manager/ev_state" in r.url else None)
  page.goto(f"http://127.0.0.1:{server.server_port}/")
  page.locator("ha-energy-manager-panel .metric").first.wait_for()
+ page.locator("main.page > #main-navigation [aria-current=page]").wait_for()
+ page.locator("main.page > #view .metric.card").first.wait_for()
  page.locator("#forecast-content .metric").first.wait_for()
  page.locator("[data-history]").wait_for()
  page.locator("[data-rows] .rule-card").first.wait_for()

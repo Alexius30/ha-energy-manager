@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {navigation,metric,formatPrice,pages} from "../../custom_components/ha_energy_manager/www/ui.mjs";
-import {timelineMarkup,tariffMetrics,summarizeForecast,adaptTariffs} from "../../custom_components/ha_energy_manager/www/timeline.mjs";
+import {navigation,metric,formatPrice} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/ui.mjs";
+import {timelineMarkup,tariffMetrics,summarizeForecast,adaptTariffs} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/timeline.mjs";
 const start="2026-12-23T20:00:00Z", middle="2026-12-24T05:00:00Z",end="2026-12-25T20:00:00Z";
 const night={id:"night",name:"Nacht <&>",price_eur_kwh:.184,source:"zone"};
 const unknown={id:"base",name:"Preissensor",price_eur_kwh:null,source:"unknown"};
@@ -23,3 +23,5 @@ test("timeline supports independent interval tracks and unknown price gaps",()=>
  assert.match(html,/Nacht &lt;&amp;&gt;/);assert.match(html,/data-timeline=/);
  assert.doesNotMatch(html,/NaN|Infinity|<script>/);
 });
+
+import {pages} from "../../custom_components/ha_energy_manager/www/routes.mjs";

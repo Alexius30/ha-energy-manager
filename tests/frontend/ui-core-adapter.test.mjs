@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {loadSharedUI} from "../../custom_components/ha_energy_manager/www/ui-core-adapter.mjs";
+import {loadSharedUI} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/ui-core-adapter.mjs";
 
 test("optional provider rejects unavailable or incompatible API", async () => {
   const fn = () => {};
@@ -12,7 +12,7 @@ test("optional provider rejects unavailable or incompatible API", async () => {
 });
 
 test("logcenter requires compatible styles and log component", async () => {
-  const {getSharedLogs} = await import("../../custom_components/ha_energy_manager/www/ui-core-adapter.mjs");
+  const {getSharedLogs} = await import("../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/ui-core-adapter.mjs");
   const ui={styles:""}, logs={logView:()=>{}};
   assert.deepEqual(await getSharedLogs(async()=>ui,async()=>logs),{ui,logs});
   assert.equal(await getSharedLogs(async()=>null,async()=>{throw Error("must not load")}),null);
@@ -21,7 +21,7 @@ test("logcenter requires compatible styles and log component", async () => {
 });
 
 test("no admin or detached page never invokes shared component", async () => {
-  const {mountSharedLogs} = await import("../../custom_components/ha_energy_manager/www/ui-core-adapter.mjs");
+  const {mountSharedLogs} = await import("../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/ui-core-adapter.mjs");
   const original=globalThis.document;
   try {
     globalThis.document={createElement:()=>({})};

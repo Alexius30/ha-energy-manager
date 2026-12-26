@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {matchingEntities, readEV, normalizeEV, evLiveMarkup, evSettingsMarkup, createDevice} from "../../custom_components/ha_energy_manager/www/charging.mjs";
+import {matchingEntities, readEV, normalizeEV, createDevice} from "../../custom_components/ha_energy_manager/www/charging.mjs";
 const phase={label:"Phasenmodus",domains:["select"],unit:null,modes:["automatic","single_phase","three_phase"],control:true,max_age:300};
 const soc={label:"Ladezustand",domains:["sensor"],unit:"%",minimum:0,maximum:100,control:false,max_age:3600,required:true};
 const power={label:"Leistung",domains:["sensor"],unit:"W",minimum:0,control:false,max_age:300,required:true};
@@ -45,7 +45,7 @@ test("ambiguous equal candidates stay manual",()=>{
 });
 
 import {deviceMatches} from "../../custom_components/ha_energy_manager/www/ev-discovery.mjs";
-import {scopeEntities,reviewMarkup} from "../../custom_components/ha_energy_manager/www/device-picker.mjs";
+import {scopeEntities,reviewMarkup} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/device-picker.mjs";
 test("device-first scope and automatic review; ambiguous roles stay manual",()=>{
  const registry=[{device_id:"wall",entity_id:"sensor.power",name:"Charging power"},{device_id:"wall",entity_id:"select.phase",name:"Phase switch mode"},{device_id:"other",entity_id:"sensor.soc"}];
  const rows=deviceMatches(["wall"],registry,states,fields.charge_points,{bindings:{}});
@@ -108,3 +108,7 @@ test("go-e Gemini and Renault actual entity naming, Wh counters and independent 
  assert.match(html,/6 HA-Originalwerte/);
  assert.doesNotMatch(html,/Tatsächlich aktive Phasen/);
 });
+
+import * as model from "../../custom_components/ha_energy_manager/www/charging.mjs";
+import {chargingViews} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/charging.mjs";
+const {evSettingsMarkup,evLiveMarkup}=chargingViews(model);

@@ -14,7 +14,7 @@ assert (CORE / "v1.js").is_file() and (CORE / "logs.js").is_file()
 FIXTURE = b"""<!doctype html><meta name="viewport" content="width=device-width">
 <section id="existing">Lokales Protokoll</section><section id="shared"></section>
 <script type="module">
-import {mountSharedLogs} from "/energy/ui-core-adapter.mjs";
+import {mountSharedLogs} from "/ha-ui-core-alexius30/ui-core-adapter.mjs";
 window.calls = []; window.subscriptionClosed = 0;
 window.start = (admin=true, deny=false, custom) => {
  const hass = {user:{is_admin:admin},callWS: async message => {

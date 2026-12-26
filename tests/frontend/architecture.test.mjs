@@ -1,11 +1,11 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
-import {historyChart} from "../../custom_components/ha_energy_manager/www/timeline.mjs";
+import {historyChart} from "../../.ui-core-contract/custom_components/ha_ui_core_alexius30/www/timeline.mjs";
 const dir=new URL("../../custom_components/ha_energy_manager/www/",import.meta.url);
-test("central charts only",()=>{
- for(const f of readdirSync(dir).filter(f=>/\.m?js$/.test(f)&&!["timeline.mjs","charts.mjs"].includes(f))){
-   assert.doesNotMatch(readFileSync(new URL(f,dir),"utf8"),/<svg\b|<canvas\b|echarts\.init\(/i,f);
+test("consumer provides no rendering or local dashboard copies",()=>{
+ for(const f of readdirSync(dir).filter(f=>/\.m?js$/.test(f))){
+   assert.doesNotMatch(readFileSync(new URL(f,dir),"utf8"),/innerHTML|<style|<article|<section|<svg\b|<canvas\b|echarts\.init\(/i,f);
  }
 });
 test("history uses shared timeline and retains gaps",()=>{
