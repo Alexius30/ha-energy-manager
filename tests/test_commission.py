@@ -27,6 +27,10 @@ def load():
         spec.loader.exec_module(module)
     return module.ChargingController
 
+def background(coro,name,*,eager_start=False):
+    return asyncio.create_task(coro,name=name)
+
+
 class Commission(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         f=test_ev_state.EVArchitectureTests()
@@ -42,7 +46,7 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             val=payload.get("option",payload.get("value"))
             self.calls.append(val)
             f.states[payload["entity_id"]].state=str(val)
-        self.hass=NS(states=f.states,services=NS(async_call=service),async_create_task=asyncio.create_task)
+        self.hass=NS(states=f.states,services=NS(async_call=service),async_create_task=asyncio.create_task,async_create_background_task=background)
         self.c=load()(self.hass,{"stored_data":data,"rule_tracker":NS(states={})})
     async def run_op(self,op,token=None):
         return await self.c.action(dict(op=op,id=self.rule["id"],token=token,exclusive=True,confirm=True),"admin")
@@ -50,6 +54,46 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         check=await self.run_op("check")
         test=await self.run_op("test",check["token"])
         await self.run_op("release",test["token"])
+
+    async def test_startup_does_not_wait_for_charging(self):
+        startup=[]
+        def tracked(coro):
+            task=asyncio.create_task(coro)
+            startup.append(task)
+            return task
+        self.hass.async_create_task=tracked
+        self.rule["automatic"]=True
+        await self.approve_only()
+        self.f.set("status","WaitCar")
+        self.f.set("enable","Neutral")
+        await self.c.reconcile()
+        await asyncio.sleep(.04)
+        monitor=self.c.task
+        self.assertTrue(self.c.running)
+        self.assertFalse(monitor.done())
+        self.assertFalse([task for task in startup if not task.done()])
+        for _ in range(50):
+            await self.c.reconcile()
+        self.assertIs(self.c.task,monitor)
+        self.assertEqual(self.calls.count("On"),1)
+        self.c.entry["shutting_down"]=True
+        await self.run_op("stop")
+        self.assertTrue(monitor.done())
+        self.assertIsNone(self.c.task)
+
+    async def test_repeated_manual_cycles_release_monitor(self):
+        await self.approve_only()
+        baseline=asyncio.all_tasks()
+        for _ in range(12):
+            await self.c.trigger(self.rule["id"],True,"button")
+            await asyncio.sleep(.01)
+            task=self.c.task
+            self.assertTrue(self.c.running)
+            await self.run_op("stop")
+            self.assertTrue(task.done())
+            self.assertIsNone(self.c.task)
+        self.assertFalse(asyncio.all_tasks()-baseline)
+        self.assertLessEqual(len(self.c.log),20)
 
     async def test_waitcar_block_and_recovery(self):
         self.rule["automatic"]=True
@@ -481,7 +525,7 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
                 schedule.wake()
                 schedule.wake()
         controller=NS(ticket=None,testing=False,owner=None,resume=None,lock=asyncio.Lock())
-        hass=NS(loop=asyncio.get_running_loop(),async_create_task=asyncio.create_task,config=NS(time_zone="Europe/Vienna"))
+        hass=NS(loop=asyncio.get_running_loop(),async_create_task=asyncio.create_task,async_create_background_task=background,config=NS(time_zone="Europe/Vienna"))
         schedule=Schedule(hass,dict(controller=controller,stored_data={"app_config":{}}),check)
         for _ in range(10):schedule.wake()
         await asyncio.sleep(.55)

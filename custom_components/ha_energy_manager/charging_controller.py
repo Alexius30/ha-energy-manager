@@ -337,7 +337,7 @@ class ChargingController:
                     self.decision(rule,"Automatikstart","Startprüfung bestanden")
                     self.event(self.source+" · "+rule["name"])
                     self.notify()
-                    self.task=self.hass.async_create_task(self.monitor())
+                    self.start_monitor()
                     return
                 except Exception as exc:
                     self.decision(rule,"Startprüfung erfolgreich",str(exc) or type(exc).__name__,True)
@@ -733,7 +733,6 @@ class ChargingController:
                     await self.persist()
                     if prior:
                         await self.stop("Unterbrochen")
-                        self.task=None
                     if payload["choice"]=="stop":return {"stopped":True}
                     self.interrupted=(prior,deepcopy(self.inputs(prior)) if prior else None)
                     self.event("Hardwareprüfung · unterbrochen · "+conflict["name"])
@@ -790,7 +789,7 @@ class ChargingController:
                 if prior:
                     require(self.inputs(prior)==snapshot,"Ursprüngliche Regel geändert · manuell prüfen.")
                     await self.transfer(prior,"resume")
-                    self.task=self.hass.async_create_task(self.monitor())
+                    self.start_monitor()
                 self.pause=""
                 await self.persist()
             return self.state()
@@ -802,6 +801,7 @@ class ChargingController:
             await self.persist()
             self.finish("Manuelle Freigabe geschützt")
             self.owner=None
+            await self.end_monitor()
             self.running=self.confirmed=False
             self.message="Manuelle Freigabe geschützt"
             await self.checkpoint()
@@ -823,6 +823,7 @@ class ChargingController:
         self.confirmed=False
         if not self.entry.get("shutting_down"):self.finish(status)
         self.owner=None
+        await self.end_monitor()
         self.notify()
         self.rule=deepcopy(self.saved[0])
         if not self.entry.get("shutting_down"):await self.checkpoint()
@@ -840,7 +841,7 @@ class ChargingController:
             await self.transfer(rid,domain)
             self.pause=""
             await self.persist()
-            self.task=self.hass.async_create_task(self.monitor())
+            self.start_monitor()
 
     async def transfer(self,rid,domain=None):
         require(not self.ticket and not self.testing,"Hardwareprüfung läuft.")
@@ -882,6 +883,7 @@ class ChargingController:
         await self.checkpoint(rid)
         self.source=domain or "Folgeregel"
         self.owner=rid
+        self.log=self.log[-19:]
         self.log.append("Regelwechsel · "+self.rule["name"])
         self.notify()
 
@@ -957,8 +959,21 @@ class ChargingController:
             self.event(f"Renault-Start nicht quittiert · {exc}","WARNING")
         self.started=self.clock()
 
+    def start_monitor(self):
+        # Called under the controller lock. A rule transfer reuses the same loop.
+        if self.task is None or self.task.done():
+            self.task=self.hass.async_create_background_task(
+                self.monitor(), "Energy Manager charging monitor", eager_start=False
+            )
+
+    async def end_monitor(self):
+        # The caller owns the lock, so another monitor cannot be issuing a command.
+        task,self.task=self.task,None
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
     async def monitor(self):
-        await self.sleep(0)
         task=asyncio.current_task()
         while self.task is task and self.owner:
             self.heartbeat=self.clock()

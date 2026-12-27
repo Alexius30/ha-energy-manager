@@ -123,8 +123,8 @@ class Lab:
                                    platform="renault",translation_key="start_charge")
         return SimpleNamespace(device_id="virtual-go-e")
 
-    def async_create_task(self,coro):
-        return asyncio.create_task(coro)
+    def async_create_background_task(self,coro,name,*,eager_start=False):
+        return asyncio.create_task(coro,name=name)
 
     def set(self,entity,value,unit=None):
         if not entity:
