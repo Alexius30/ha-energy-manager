@@ -301,6 +301,7 @@ class EnergyConfigView(HomeAssistantView):
             })
             try:
                 coordinator.configure_ev_tracking()
+                entry["schedule"].configure()
                 if tracker:=entry.get("rule_tracker"):
                     tracker.configure()
                 await coordinator.async_request_refresh()
@@ -653,6 +654,31 @@ class ChargingRulesView(HomeAssistantView):
             payload = await request.json()
             if not isinstance(payload,dict):
                 raise ValueError("Ungültige Anfrage.")
+            if payload.get("action")=="simulate":
+                from copy import deepcopy
+                from .charging_controller import ChargingController
+                from .ev_state import referenced_entities
+                from .rule_lab import run
+                if entry.get("lab_busy"):
+                    raise ValueError("Eine Simulation läuft bereits.")
+                data=entry["stored_data"]
+                config=deepcopy(data["app_config"])
+                records=deepcopy(data.get("charging_rules",{"revision":0,"rules":[]}))
+                attrs={}
+                for entity in referenced_entities(config["ev"]):
+                    state=self.hass.states.get(entity)
+                    if state:
+                        attrs[entity]={k:deepcopy(state.attributes[k]) for k in
+                                       ("unit_of_measurement","min","max","step","options")
+                                       if k in state.attributes}
+                entry["lab_busy"]=True
+                try:
+                    result=await self.hass.async_add_executor_job(
+                        run,ChargingController,config,records,payload,attrs,self.hass.config.time_zone,
+                        datetime.now(timezone.utc),dict(entry["controller"].opts))
+                    return self.json(result)
+                finally:
+                    entry["lab_busy"]=False
             if payload.get("action")=="plan":
                 result=await calculate(self.hass,entry["stored_data"],runtime=getattr(entry.get("rule_tracker"),"states",{}))
                 state=entry["controller"].state()
@@ -661,6 +687,7 @@ class ChargingRulesView(HomeAssistantView):
                 result["session"]={k:state[k] for k in ("owner","running","confirmed")}
                 for row in result["rules"]:
                     row["approved"]=row["id"] in approved
+                    row["decision"]=entry["controller"].decision_text(row)
                 return self.json(result)
             if payload.get("action")=="set_preview_enabled":
                 raw=payload.get("rule",{})
@@ -757,7 +784,7 @@ async def websocket_panel(hass, connection, msg):
     request = PanelRequest(hass_user=connection.user, payload=msg.get("payload",{}))
     try:
         response = await getattr(cls(hass), method)(request)
-        if method=="post":
+        if method=="post" and msg.get("payload",{}).get("action") not in ("plan","simulate"):
             _stored_entry(hass)["journal"].event(cls.__name__+" · "+str(msg.get("payload",{}).get("action","ausgeführt"))[:60])
         if cls is EnergyExportView:
             result = {"xlsx":base64.b64encode(response.body).decode("ascii")}
@@ -792,5 +819,5 @@ class WatchdogView(HomeAssistantView):
         if not request["hass_user"].is_admin:raise web.HTTPForbidden()
         entry=_stored_entry(self.hass)
         controller=entry.get("controller") if entry else None
-        healthy=bool(controller and not entry.get("shutting_down") and monotonic()-getattr(controller,"heartbeat",0)<90 and not controller.message.startswith("STOPP NICHT"))
+        healthy=bool(controller and not entry.get("shutting_down") and (monotonic()-controller.heartbeat<90 if controller.owner else monotonic()-entry["schedule"].due<90) and not controller.message.startswith("STOPP NICHT"))
         return self.json({"healthy":healthy})

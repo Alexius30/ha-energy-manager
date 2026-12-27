@@ -51,6 +51,22 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         test=await self.run_op("test",check["token"])
         await self.run_op("release",test["token"])
 
+    async def test_waitcar_block_and_recovery(self):
+        self.rule["automatic"]=True
+        await self.approve_only()
+        self.f.set("status","WaitCar")
+        self.f.set("enable","Neutral")
+        await self.c.reconcile()
+        message=self.c.decisions[self.rule["id"]][1]
+        self.assertIn("Off",message)
+        self.assertIn("Neutral",message)
+        self.assertIsNone(self.c.owner)
+        self.f.set("enable","Off")
+        await self.c.reconcile()
+        await asyncio.sleep(.05)
+        self.assertTrue(self.c.running)
+        await self.run_op("stop")
+
     async def test_manual_approval_survives_toggle(self):
         self.rule.update(manual_program=True,enabled=False)
         await self.approve_only()
@@ -429,3 +445,37 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(r["cost"],.3)
         allocate_interval(r,1,None,b)
         self.assertEqual(r["unknown_kwh"],1)
+
+class AdaptiveTests(unittest.TestCase):
+    def test_deadlines(self):
+        from charging_schedule import delay
+        from datetime import datetime,timezone
+        rule=dict(start_time="22:00",tariff={"enabled":True})
+        for at,expected in [("20:00:00",600),("20:45:00",60),("20:58:30",10),("20:59:58",2)]:
+            now=datetime.fromisoformat("2026-12-27T"+at).replace(tzinfo=timezone.utc)
+            self.assertEqual(delay(now,[rule],{},"Europe/Vienna"),expected)
+
+    def test_exact_tariff_revision(self):
+        from charging_schedule import delay
+        from datetime import datetime
+        now=datetime.fromisoformat("2026-12-27T18:14:29+01:00")
+        price={"tariff_profiles":[dict(direction="import",effective_at="2026-12-27T18:14:32+01:00")]}
+        self.assertEqual(delay(now,[{"tariff":{"enabled":True}}],price,"Europe/Vienna"),3)
+
+class ScheduleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_coalesce_and_recheck_during_run(self):
+        from charging_schedule import Schedule
+        calls=[]
+        async def check(_):
+            calls.append(1)
+            if len(calls)==1:
+                schedule.wake()
+                schedule.wake()
+        controller=NS(ticket=None,testing=False,owner=None,resume=None,lock=asyncio.Lock())
+        hass=NS(loop=asyncio.get_running_loop(),async_create_task=asyncio.create_task,config=NS(time_zone="Europe/Vienna"))
+        schedule=Schedule(hass,dict(controller=controller,stored_data={"app_config":{}}),check)
+        for _ in range(10):schedule.wake()
+        await asyncio.sleep(.55)
+        schedule.stop()
+        self.assertEqual(len(calls),2)
+        self.assertTrue(schedule.timer.cancelled())

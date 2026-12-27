@@ -1,0 +1,477 @@
+"""Offline scenario runner. Only data enters the private event loop."""
+import asyncio
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+if __package__:
+    from .charging_rules import preview_rule, update_rules
+    from .rule_conditions import pv_transition
+    from .journal import DEFAULTS
+else:
+    from charging_rules import preview_rule, update_rules
+    from rule_conditions import pv_transition
+    from journal import DEFAULTS
+
+
+class Memory:
+    value = None
+
+    async def async_save(self, value):
+        self.value = deepcopy(value)
+
+    async def async_load(self):
+        return deepcopy(self.value)
+
+
+def virtual_controller(base):
+    class VirtualController(base):
+        def wall_time(self):
+            return self.hass.when.timestamp()
+
+        def clock(self):
+            return self.hass.elapsed
+
+        def registry(self):
+            return self.hass
+
+        async def calculate(self, hass, data, rule, runtime, **kwargs):
+            result = hass.preview(rule)
+            hass.log("Regelprüfung", rule["name"], result["live"]["reason"])
+            return result
+
+        async def wait_change(self):
+            await self.hass.pause()
+
+        async def sleep(self, seconds):
+            if seconds:
+                await self.hass.pause()
+            else:
+                await asyncio.sleep(0)
+
+        def sample(self, finish=False):
+            # No production accounting, SQLite or history in this runtime.
+            pass
+
+    return VirtualController
+
+
+class Lab:
+    def __init__(self, base, config, rules, selected, attrs, zone, when, settings, steps):
+        self.config, self.rules, self.rule = config, rules, selected
+        self.zone, self.when, self.steps = zone, when, steps
+        self.elapsed = 1
+        self.Controller = virtual_controller(base)
+        self.states = {}
+        self.services = self
+        self.settings = {**DEFAULTS, **settings}
+        self.entry = dict(stored_data=dict(app_config=config,charging_rules=dict(rules=rules)),
+                          journal=self,session_store=Memory(),approval_store=Memory(),
+                          rule_tracker=SimpleNamespace(states={}))
+        self.gate = asyncio.Event()
+        self.paused = False
+        self.commands = []
+        self.delay_release=False
+        self.sun = 0
+        self.runtime = {}
+        ev = config["ev"]
+        self.point = next(p for p in ev["charge_points"] if p["id"]==selected["charge_point_id"] and p["enabled"])
+        vid = self.point.get("selected_vehicle_id") or self.point.get("default_vehicle_id")
+        self.car = next(v for v in ev["vehicles"] if v["id"]==vid and v["enabled"])
+        self.ids = {k:b.get("entity_id") for k,b in self.point["bindings"].items()}
+        self.vehicle = {k:b.get("entity_id") for k,b in self.car["bindings"].items()}
+        self.attrs = attrs
+        self.log("Simulierte Regeln",*[r["name"] for r in rules])
+        self.log("Modell", self.point["name"], self.car["name"], "230 V je Phase · virtuelle Hardwarefreigabe")
+        for role,value in dict(enable="Off",allowed="off",status="Idle",connected="off",
+                               available="on",error="off",set_phase="Auto",set_current=selected["current_a"],
+                               power=0,current_l1=0,current_l2=0,current_l3=0).items():
+            self.set(self.ids.get(role),value)
+        self.target = selected["conditions"].get("soc")
+        self.soc = max(0,(self.target or 80)-11)
+        for role,value in dict(soc=self.soc,charging="off",start_charge="unknown",connected="off").items():
+            self.set(self.vehicle.get(role),value)
+        battery=config.get("battery",{})
+        self.set(battery.get("power_entity"),0,"W")
+        self.set(battery.get("soc_entity"),60,"%")
+        self.set(config.get("price",{}).get("price_entity"),selected["tariff"]["max_price"] or 0,"€/kWh")
+        self.solar(0)
+        self.c = self.Controller(self,self.entry)
+        for rule in rules:
+            if rule["enabled"]:
+                rid=rule["id"]
+                self.c.fingerprints[rid]=self.c.signature(self.c.inputs(rid))
+        self.runtime=self.entry["rule_tracker"].states
+
+    def log(self,*parts):
+        self.steps.append([self.when.astimezone(ZoneInfo(self.zone)).isoformat(), *map(str,parts)])
+
+    def event(self,msg,level,*args):
+        self.log(level,msg)
+        return str(len(self.steps))
+
+    def save(self,record):
+        pass
+
+    async def flush(self,*args):
+        return []
+
+    def async_get(self,entity):
+        if entity==self.vehicle.get("start_charge"):
+            return SimpleNamespace(device_id=(self.car.get("ha_device_ids") or [self.car.get("ha_device_id")])[0],
+                                   platform="renault",translation_key="start_charge")
+        return SimpleNamespace(device_id="virtual-go-e")
+
+    def async_create_task(self,coro):
+        return asyncio.create_task(coro)
+
+    def set(self,entity,value,unit=None):
+        if not entity:
+            return
+        old=self.states.get(entity)
+        if old and old.state==str(value):
+            return
+        attrs=self.attrs.get(entity,{"unit_of_measurement":unit})
+        self.log("Sensor",entity,old.state if old else "–","→",value,attrs.get("unit_of_measurement") or "")
+        self.states[entity]=SimpleNamespace(state=str(value),attributes=attrs,last_updated=self.when,last_changed=self.when)
+
+    def solar(self,watts):
+        self.sun=watts
+        for i,p in enumerate(self.config.get("plants",[])):
+            self.set(p.get("power_entity"),watts if not i else 0,"W")
+        grid=self.config.get("grid",{})
+        power=float(self.states[self.ids["power"]].state)
+        self.set(grid.get("power_entity"),(power-watts)*(-1 if grid.get("power_sign")=="export_positive" else 1),"W")
+
+    def flow(self,on):
+        phase=self.states.get(self.ids.get("set_phase"))
+        count=1 if (phase and phase.state=="Force_1") or self.point.get("phases")=="1" else 3
+        amps=float(self.states[self.ids["set_current"]].state) if on else 0
+        for n in (1,2,3):
+            self.set(self.ids.get(f"current_l{n}"),amps if n<=count else 0)
+        self.set(self.ids["power"],230*count*amps)
+        self.set(self.ids["status"],"Charging" if on else "WaitCar")
+        self.set(self.vehicle.get("charging"),"on" if on else "off")
+        self.solar(self.sun)
+
+    async def async_call(self,domain,service,data,**kwargs):
+        entity=data["entity_id"]
+        value=data.get("option",data.get("value"))
+        if entity not in self.states:
+            raise ValueError("Unbekanntes virtuelles Gerät")
+        self.log("Befehl",domain+"."+service,entity,value if value is not None else "Start")
+        self.commands.append((entity,value))
+        if domain=="button":
+            return
+        self.set(entity,value)
+        if entity==self.ids["enable"]:
+            if value!="On" or not self.delay_release:
+                self.set(self.ids["allowed"],"on" if value=="On" else "off")
+            if value=="Off":
+                self.flow(False)
+
+    def preview(self,r):
+        return preview_rule(r,self.config,self.states.get,self.zone,self.when,lambda *_:True,
+                            self.rules,runtime=self.runtime,live_only=True)
+
+    async def pause(self):
+        self.paused=True
+        await self.gate.wait()
+        self.gate.clear()
+        self.paused=False
+
+    async def tick(self,seconds=0,update=None):
+        self.elapsed+=seconds
+        self.when+=timedelta(seconds=seconds)
+        if update:
+            update()
+        self.log("Auslöser",f"+{seconds} s","Regelabgleich")
+        for r in self.rules:
+            if r["pv"]["enabled"]:
+                key=r["id"]
+                self.runtime[key]=pv_transition(r["pv"],self.sun,self.elapsed,self.runtime.get(key))
+                self.log("PV",r["name"],self.runtime[key]["reason"])
+        await self.c.reconcile()
+        if self.paused:
+            self.gate.set()
+        for _ in range(24):
+            await asyncio.sleep(0)
+            task=self.c.task
+            if not task or self.paused:
+                break
+            if task.done():
+                await task
+                break
+        else:
+            raise ValueError("Keine stabile Rückmeldung innerhalb des Testschritts")
+        self.log("Status",self.c.owner or "frei",self.c.message,
+                 "bestätigt" if self.c.confirmed else "läuft" if self.c.running else "gestoppt")
+
+    def expect(self,label,expected,actual):
+        self.log("Prüfung",label,f"Soll {expected}",f"Ist {actual}")
+        if expected!=actual:
+            raise ValueError(f"{label} · Soll {expected} · Ist {actual}")
+
+    async def close(self):
+        if self.c.task:
+            self.c.task.cancel()
+            await asyncio.gather(self.c.task,return_exceptions=True)
+            self.log("Testende","Überwachung beendet")
+
+    async def scenario(self,kind):
+        r=self.rule
+        rid=r["id"]
+        self.delay_release=kind=="Verzögerte Freigabe"
+        await self.c.persist()
+        await self.tick()
+        self.expect("Ohne Fahrzeug",None,self.c.owner)
+        self.set(self.ids["status"],"WaitCar")
+        self.set(self.ids.get("connected"),"on")
+        if kind=="Verzögerte Fahrzeugmeldung":
+            self.set(self.vehicle.get("soc"),"unavailable")
+            await self.tick()
+            self.expect("Fehlender Ladestand",None,self.c.owner)
+            await self.tick(123)
+            self.set(self.vehicle.get("soc"),self.soc)
+        self.set(self.vehicle.get("connected"),"on")
+        if kind=="Sperre":
+            self.set(self.ids["enable"],"Neutral")
+        if r["pv"]["enabled"]:
+            self.solar(3900)
+            await self.tick()
+            await self.tick(60*(r["pv"]["start_min"] or 0))
+        else:
+            await self.tick()
+        if kind=="Zeit- und Tarifgrenze":
+            self.expect("Vor Fensterbeginn",None,self.c.owner)
+            await self.tick(1)
+        if kind=="Prioritäten":
+            eligible=[x for x in self.rules if self.c.automatic(x) and self.preview(x)["live"]["status"]=="eligible"]
+            if not eligible:
+                raise ValueError("Keine ausführbare Automatik im Testfenster")
+            rid=min(eligible,key=lambda x:x["priority"])["id"]
+            self.log("Priorität","Kandidaten",*[x["name"] for x in eligible])
+        if kind=="Sperre":
+            self.expect("Neutral sperrt",0,len(self.commands))
+            self.set(self.ids["enable"],"Off")
+            await self.tick(2)
+        if not r["automatic"]:
+            self.expect("Kein Automatikstart",None,self.c.owner)
+            if r["ha_control"]:
+                await self.c.trigger(rid,True,"switch" if r["ha_control"]=="switch" else "button")
+                await self.tick()
+            else:
+                self.log("Hinweis","Keine manuelle HA-Bedienung konfiguriert")
+                return
+        if not self.c.owner:
+            self.log("Diagnose",self.c.decisions.get(rid),self.c.message)
+            raise ValueError(f"Soll Start {r['name']} · Ist {self.c.decisions.get(rid,('',self.c.message))[1]}")
+        self.expect("Aktive Regel",rid,self.c.owner)
+        self.expect("Wallboxfreigabe","On",self.c.read("enable"))
+        if self.delay_release:
+            self.expect("Rückmeldung ausstehend","off",self.c.read("allowed"))
+            self.expect("Kein voreiliger Renault-Start",0,self.commands.count((self.c.button,None)))
+            await self.tick(3,lambda:self.set(self.ids["allowed"],"on"))
+        if self.c.button:
+            self.expect("Renault-Start nach Freigabe",1,self.commands.count((self.c.button,None)))
+        if kind=="Startausfall":
+            await self.tick(self.settings["start"]+1)
+            if self.c.button:
+                await self.tick(self.settings["start"]+1)
+                self.expect("Renault-Versuche",2,self.commands.count((self.c.button,None)))
+            self.expect("Fehlstart gesperrt","Off",self.c.read("enable"))
+            return
+        await self.tick(3)
+        self.flow(True)
+        await self.tick(1)
+        await self.tick(self.settings["stable"]+1)
+        self.expect("Ladefluss bestätigt",True,self.c.confirmed)
+        if kind=="Neustart":
+            await self.close()
+            self.log("HA-Neustart","Sitzung aus RAM laden")
+            self.c=self.Controller(self,self.entry)
+            self.paused=False
+            count=len(self.commands)
+            await self.c.recover()
+            await self.tick(5)
+            self.expect("Sitzung übernommen",rid,self.c.owner)
+            self.expect("Zusätzliche Befehle",0,len(self.commands)-count)
+        if kind=="Zeit- und Tarifgrenze":
+            await self.tick(max(0,(self.end-self.when).total_seconds()))
+        elif kind=="Überstrom":
+            self.set(self.ids["current_l1"],self.c.applied+self.settings["high_ma"]/1000+0.2)
+            await self.tick(1)
+            self.expect("Toleranzzeit aktiv",True,self.c.running)
+            await self.tick(self.settings["hold"]+1)
+        elif kind=="Messausfall":
+            self.set(self.ids["current_l2"],"unavailable")
+            await self.tick(1)
+            await self.tick(self.settings["missing"]+1)
+        elif kind=="Phasenwechsel":
+            self.expect("Start einphasig","Force_1",self.c.read("set_phase"))
+            index=len(self.commands)
+            self.log("Grenztest","Künstlicher Überschuss 6.000 W, unabhängig vom Anlagenertrag")
+            self.solar(6000)
+            await self.tick(self.settings["interval"]+1)
+            changes=self.commands[index:]
+            self.log("Schaltfolge",changes)
+            self.expect("Vor Phasenwechsel gesperrt",(self.ids["enable"],"Off"),changes[0] if changes else None)
+            self.expect("Dreiphasig","Force_3",self.c.read("set_phase"))
+            self.expect("Wieder freigegeben","On",self.c.read("enable"))
+            self.flow(True)
+            await self.tick(1)
+            await self.tick(self.settings["stable"]+1)
+            self.expect("Dreiphasiger Ladefluss",True,self.c.confirmed)
+            self.log("Bedienung","Manueller Stopp")
+            await self.c.action({"op":"stop"},None)
+        elif kind=="PV-Abfall":
+            self.solar(0)
+            await self.tick(1)
+            await self.tick(60*r["pv"]["stop_min"]+1)
+        elif kind=="Ladeziel":
+            from math import ceil
+            capacity=self.car.get("capacity_kwh")
+            if not capacity:
+                raise ValueError("Soll Batteriekapazität in kWh · Ist nicht konfiguriert")
+            efficiency=self.car.get("efficiency") or 90
+            self.log("Lademodell",f"{capacity} kWh · Wirkungsgrad {efficiency} %")
+            while self.soc < self.target:
+                watts=float(self.c.read("power"))
+                if not self.c.running or watts<=0:
+                    raise ValueError(f"Soll {self.target} % · Ist {self.soc} % · Ladefenster oder Leistung prüfen")
+                gain=min(1,self.target-self.soc)
+                duration=ceil(gain*capacity*3600000/(efficiency*watts))
+                if self.end and self.when+timedelta(seconds=duration)>=self.end:
+                    await self.tick((self.end-self.when).total_seconds())
+                    raise ValueError(f"Soll {self.target} % · Ist {self.soc} % vor Fensterende · Ladedauer prüfen")
+                self.soc+=gain
+                await self.tick(duration,lambda:self.set(self.vehicle["soc"],self.soc))
+            self.expect("Abschaltgrund","Ladeziel erreicht",self.c.message if self.c.running else
+                        "Ladeziel erreicht" if any("Beendet · Ladeziel erreicht" in row for row in self.steps) else self.c.message)
+        else:
+            self.log("Bedienung","Manueller Stopp")
+            await self.c.action({"op":"stop"},None)
+            await self.tick(1)
+        self.expect("Sperre","Off",self.c.read("enable"))
+        if kind in ("Messausfall","Überstrom"):
+            self.expect("Hardwarefreigabe entzogen",False,self.c.approved(rid))
+        self.expect("Kein Stromfluss",0,float(self.c.read("power")))
+
+
+def window(rule,price,zone,anchor):
+    """Choose a real configured opening within a week, including overnight zones."""
+    if __package__:
+        from .tariff_engine import resolve_price
+        from .rule_conditions import time_allowed
+    else:
+        from tariff_engine import resolve_price
+        from rule_conditions import time_allowed
+    profiles=price.get("tariff_profiles",[])
+    tariff=rule["tariff"]
+    cap=tariff["max_price"]
+    base=(cap or 0) if price.get("source")=="ha_entity" else price.get("import_price",0)
+    tz=ZoneInfo(zone)
+    start=anchor.astimezone(tz).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+    def allowed(t):
+        local=t.astimezone(tz)
+        profile=None
+        if tariff["enabled"]:
+            value,key=resolve_price(profiles,local,"import",base)
+            ids=tariff["zone_ids"]
+            if ids is not None and (key or "base_import") not in ids or cap is not None and value>cap:
+                return False
+            if ids is not None:
+                profile=next((p for p in profiles if p["id"]==key),None)
+        return time_allowed(local,rule["start_time"],rule["end_time"],profile)
+    edges={start}
+    boundaries={rule["start_time"],rule["end_time"],"00:00"}
+    for p in profiles if tariff["enabled"] else []:
+        boundaries.add(p.get("start_time"))
+        if p.get("end_time"):
+            boundaries.add((datetime.strptime(p["end_time"],"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
+        for k in ("effective_at","effective_to"):
+            if p.get(k):
+                t=datetime.fromisoformat(p[k])
+                if t.tzinfo and start<=t<=start+timedelta(days=8):
+                    edges.add(t.astimezone(timezone.utc))
+    for day in range(9):
+        for v in filter(None,boundaries):
+            h,m=map(int,v.split(":"))
+            edges.add((start.astimezone(tz)+timedelta(days=day)).replace(hour=h,minute=m).astimezone(timezone.utc))
+    ordered=sorted(edges)
+    openings=[t for t in ordered if allowed(t) and not allowed(t-timedelta(seconds=1))]
+    at=next(iter(openings),start)
+    end=next((t for t in ordered if t>at and not allowed(t)),None)
+    return at,bool(openings),end
+
+
+async def suite(base,config,records,payload,attrs,zone,anchor,settings):
+    saved=update_rules(records,{**payload,"action":"save"})["rules"]
+    key=payload["rule"].get("id") or saved[-1]["id"]
+    rule=next(r for r in saved if r["id"]==key)
+    if not payload["rule"].get("id"):
+        rule["id"]="draft"
+    rule["enabled"]=True
+    rules=[rule]+[r for r in saved if r is not rule and r["enabled"] and
+                  r["charge_point_id"]==rule["charge_point_id"] and payload.get("combined")]
+    start,opening,end=window(rule,config.get("price",{}),zone,anchor)
+    kinds=["Start und manueller Stopp" if rule["automatic"] or rule["ha_control"] else "Automatik deaktiviert"]
+    if rule["automatic"]:
+        kinds+=["Sperre","Verzögerte Freigabe","Startausfall","Messausfall","Überstrom","Neustart"]
+        if rule["conditions"].get("soc"):
+            kinds.extend(["Ladeziel","Verzögerte Fahrzeugmeldung"])
+        if rule["pv"]["enabled"]:
+            kinds.append("PV-Abfall")
+            if rule["pv"]["dynamic_phase"] and rule["current_a"] and rule["current_a"]<=10:
+                kinds.append("Phasenwechsel")
+        if opening and end:
+            kinds.append("Zeit- und Tarifgrenze")
+        if len(rules)>1:
+            kinds.append("Prioritäten")
+    results=[]
+    for kind in kinds:
+        steps=[]
+        result=dict(name=kind,steps=steps,ok=False)
+        results.append(result)
+        lab=None
+        try:
+            active=rules if kind=="Prioritäten" or rule["follow_up"]["enabled"] else [rule]
+            before=kind=="Zeit- und Tarifgrenze"
+            offset=1+60*(rule["pv"]["start_min"] or 0) if rule["pv"]["enabled"] else 1
+            lab=Lab(base,config,active,rule,attrs,zone,start-timedelta(seconds=offset if before else 0),settings,steps)
+            lab.end=end
+            await lab.scenario(kind)
+            result["ok"]=True
+        except Exception as exc:
+            detail=str(exc) if isinstance(exc,ValueError) else type(exc).__name__
+            if isinstance(exc,(StopIteration,KeyError)) or isinstance(exc.__cause__,StopIteration):
+                detail="Soll aktiver Ladepunkt mit Fahrzeug und Sensoren · Ist Zuordnung fehlt: "+str(exc)
+            result["reason"]=detail or "Gerät oder Zuordnung fehlt"
+            tip={
+                "Ladeziel":"Kapazität, Zeitfenster und erreichbare Leistung vergleichen.",
+                "Prioritäten":"Prioritäten und gleichzeitig erlaubte Tarifzonen prüfen.",
+                "Zeit- und Tarifgrenze":"Start, Ende, Wochentage und Tarifzone vergleichen.",
+                "PV-Abfall":"Stoppgrenze, Haltezeit und zulässigen Netzbezug prüfen.",
+                "Phasenwechsel":"Freigegebene Phasen und Mindestleistung prüfen.",
+                "Verzögerte Fahrzeugmeldung":"SoC-Zuordnung und Aktualisierungszeit kontrollieren.",
+            }.get(kind,"Erste abweichende Rückmeldung und Gerätezuordnung prüfen.")
+            result["reason"]+=" · "+tip
+            steps.append([(lab.when if lab else start).isoformat(),"Abbruch",result["reason"]])
+        finally:
+            if lab:
+                await lab.close()
+    return dict(version=1,zone=zone,anchor=anchor.isoformat(),rules=rules,settings={**DEFAULTS,**settings},
+                model="Virtuelle go-e · 230 V · Start 11 Prozentpunkte unter Ziel · PV-Test 3900 W · Batterie 0 W",
+                tariffs=config.get("price",{}).get("tariff_profiles",[]) if rule["tariff"]["enabled"] else [],
+                scope="Ladepunkt" if payload.get("combined") else "Einzelregel",results=results)
+
+
+def run(base,config,records,payload,attrs,zone,anchor,settings):
+    try:
+        return asyncio.run(suite(base,config,records,payload,attrs,zone,anchor,settings))
+    except (ValueError,TypeError,KeyError) as exc:
+        reason="Soll gültiger Entwurf · Ist "+(str(exc) or type(exc).__name__)
+        return dict(version=1,zone=zone,anchor=anchor.isoformat(),scope="Vorprüfung",
+                    rules=[dict(name="Entwurf")],results=[dict(name="Eingaben",ok=False,
+                    reason=reason,steps=[[anchor.isoformat(),"Validierung",reason]])])

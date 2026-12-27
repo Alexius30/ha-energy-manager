@@ -88,5 +88,8 @@ class RulePreviewTracker:
                 deadlines.append(now+2)
             if result["deadline"] is not None: deadlines.append(result["deadline"])
             self.states[rule["id"]]=result
+            if old is None or old["active"]!=result["active"] or old["reason"]!=result["reason"]:
+                if hasattr(self,"on_transition"):
+                    self.on_transition()
         if deadlines:
             self._timer=asyncio.get_running_loop().call_later(max(.01,min(deadlines)-now),self.refresh)

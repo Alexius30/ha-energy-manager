@@ -14,9 +14,15 @@ def _sink(hass):
     return sink if callable(sink) else None
 
 
-def report(hass, code, *, level="warning", cause=None, resolved=False):
+def report(hass, code, *, level="warning", cause=None, resolved=False, **details):
     """Use central IDs only; never transfer local texts or charge records."""
     try:
+        if details:
+            provider = hass.data.get("ha_ui_core_alexius30") or {}
+            sink = provider.get("logs_v2")
+            if sink:
+                return sink("ha_energy_manager", code, level.lower(), cause=cause, resolved=resolved, **details)
+            return None
         sink = _sink(hass)
         if sink:
             return sink("ha_energy_manager", code, level.lower(), cause=cause, resolved=resolved)
@@ -32,6 +38,13 @@ class CentralIncidents:
         self.hass = hass
         self.sink = None
         self.states = {}
+
+    def reading(self,key,quality):
+        if self.states.get(key)==quality:
+            return
+        if report(self.hass,"reading.invalid",subject=key,expected="Gültiger Messwert",
+                  actual=quality or "Gültig",resolved=quality is None):
+            self.states[key]=quality
 
     def transition(self, key, resolved=False):
         if key not in INCIDENTS:
