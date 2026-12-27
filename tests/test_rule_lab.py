@@ -34,7 +34,7 @@ class LabTests(unittest.TestCase):
 
     def test_night(self):
         cases=self.simulate()
-        self.assertEqual(len(cases),9)
+        self.assertEqual(len(cases),10)
         self.assertTrue(all(t["ok"] for t in cases))
 
     def test_pv(self):
@@ -74,3 +74,12 @@ class LabTests(unittest.TestCase):
         self.config["ev"]["vehicles"]=[]
         cases=self.simulate()
         self.assertTrue(all(not t["ok"] and t["steps"] for t in cases))
+
+    def test_bad_input_has_report(self):
+        self.rule["current_a"]=-1
+        self.config["ev"]["vehicles"]=[]
+        report=self.simulate()
+        self.assertIn("Soll gültiger Entwurf",report[0]["reason"])
+
+    def test_repeated_runs_have_identical_steps(self):
+        self.assertEqual(self.simulate(),self.simulate())

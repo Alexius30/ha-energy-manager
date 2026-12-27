@@ -72,6 +72,7 @@ class Lab:
         self.gate = asyncio.Event()
         self.paused = False
         self.commands = []
+        self.delay_release=False
         self.sun = 0
         self.runtime = {}
         ev = config["ev"]
@@ -81,6 +82,7 @@ class Lab:
         self.ids = {k:b.get("entity_id") for k,b in self.point["bindings"].items()}
         self.vehicle = {k:b.get("entity_id") for k,b in self.car["bindings"].items()}
         self.attrs = attrs
+        self.log("Simulierte Regeln",*[r["name"] for r in rules])
         self.log("Modell", self.point["name"], self.car["name"], "230 V je Phase · virtuelle Hardwarefreigabe")
         for role,value in dict(enable="Off",allowed="off",status="Idle",connected="off",
                                available="on",error="off",set_phase="Auto",set_current=selected["current_a"],
@@ -130,8 +132,8 @@ class Lab:
         old=self.states.get(entity)
         if old and old.state==str(value):
             return
-        self.log("Sensor",entity,old.state if old else "–","→",value)
         attrs=self.attrs.get(entity,{"unit_of_measurement":unit})
+        self.log("Sensor",entity,old.state if old else "–","→",value,attrs.get("unit_of_measurement") or "")
         self.states[entity]=SimpleNamespace(state=str(value),attributes=attrs,last_updated=self.when,last_changed=self.when)
 
     def solar(self,watts):
@@ -164,7 +166,8 @@ class Lab:
             return
         self.set(entity,value)
         if entity==self.ids["enable"]:
-            self.set(self.ids["allowed"],"on" if value=="On" else "off")
+            if value!="On" or not self.delay_release:
+                self.set(self.ids["allowed"],"on" if value=="On" else "off")
             if value=="Off":
                 self.flow(False)
 
@@ -219,6 +222,7 @@ class Lab:
     async def scenario(self,kind):
         r=self.rule
         rid=r["id"]
+        self.delay_release=kind=="Verzögerte Freigabe"
         await self.c.persist()
         await self.tick()
         self.expect("Ohne Fahrzeug",None,self.c.owner)
@@ -265,6 +269,12 @@ class Lab:
             raise ValueError(f"Soll Start {r['name']} · Ist {self.c.decisions.get(rid,('',self.c.message))[1]}")
         self.expect("Aktive Regel",rid,self.c.owner)
         self.expect("Wallboxfreigabe","On",self.c.read("enable"))
+        if self.delay_release:
+            self.expect("Rückmeldung ausstehend","off",self.c.read("allowed"))
+            self.expect("Kein voreiliger Renault-Start",0,self.commands.count((self.c.button,None)))
+            await self.tick(3,lambda:self.set(self.ids["allowed"],"on"))
+        if self.c.button:
+            self.expect("Renault-Start nach Freigabe",1,self.commands.count((self.c.button,None)))
         if kind=="Startausfall":
             await self.tick(self.settings["start"]+1)
             if self.c.button:
@@ -408,7 +418,7 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
     start,opening,end=window(rule,config.get("price",{}),zone,anchor)
     kinds=["Start und manueller Stopp" if rule["automatic"] or rule["ha_control"] else "Automatik deaktiviert"]
     if rule["automatic"]:
-        kinds+=["Sperre","Startausfall","Messausfall","Überstrom","Neustart"]
+        kinds+=["Sperre","Verzögerte Freigabe","Startausfall","Messausfall","Überstrom","Neustart"]
         if rule["conditions"].get("soc"):
             kinds.extend(["Ladeziel","Verzögerte Fahrzeugmeldung"])
         if rule["pv"]["enabled"]:
@@ -438,6 +448,15 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
             if isinstance(exc,(StopIteration,KeyError)) or isinstance(exc.__cause__,StopIteration):
                 detail="Soll aktiver Ladepunkt mit Fahrzeug und Sensoren · Ist Zuordnung fehlt: "+str(exc)
             result["reason"]=detail or "Gerät oder Zuordnung fehlt"
+            tip={
+                "Ladeziel":"Kapazität, Zeitfenster und erreichbare Leistung vergleichen.",
+                "Prioritäten":"Prioritäten und gleichzeitig erlaubte Tarifzonen prüfen.",
+                "Zeit- und Tarifgrenze":"Start, Ende, Wochentage und Tarifzone vergleichen.",
+                "PV-Abfall":"Stoppgrenze, Haltezeit und zulässigen Netzbezug prüfen.",
+                "Phasenwechsel":"Freigegebene Phasen und Mindestleistung prüfen.",
+                "Verzögerte Fahrzeugmeldung":"SoC-Zuordnung und Aktualisierungszeit kontrollieren.",
+            }.get(kind,"Erste abweichende Rückmeldung und Gerätezuordnung prüfen.")
+            result["reason"]+=" · "+tip
             steps.append([(lab.when if lab else start).isoformat(),"Abbruch",result["reason"]])
         finally:
             if lab:
@@ -449,4 +468,10 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
 
 
 def run(base,config,records,payload,attrs,zone,anchor,settings):
-    return asyncio.run(suite(base,config,records,payload,attrs,zone,anchor,settings))
+    try:
+        return asyncio.run(suite(base,config,records,payload,attrs,zone,anchor,settings))
+    except (ValueError,TypeError,KeyError) as exc:
+        reason="Soll gültiger Entwurf · Ist "+(str(exc) or type(exc).__name__)
+        return dict(version=1,zone=zone,anchor=anchor.isoformat(),scope="Vorprüfung",
+                    rules=[dict(name="Entwurf")],results=[dict(name="Eingaben",ok=False,
+                    reason=reason,steps=[[anchor.isoformat(),"Validierung",reason]])])
