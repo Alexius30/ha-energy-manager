@@ -108,7 +108,7 @@ class Schedule:
         self.timer = None
         if not self.closed:
             self.running = True
-            self.hass.async_create_task(self.run())
+            self.hass.async_create_background_task(self.run(), "Energy Manager rule check", eager_start=False)
 
     async def run(self):
         seconds = 10
