@@ -1,0 +1,121 @@
+"""One wake-up per entry. Always re-evaluate live conditions before dispatch."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from time import monotonic
+from zoneinfo import ZoneInfo
+
+
+def delay(now, rules, price, zone):
+    times = {"00:00"}
+    for rule in rules:
+        times.update((rule.get("start_time"), rule.get("end_time")))
+        follow = rule.get("follow_up", {})
+        if follow.get("enabled"):
+            times.add(follow.get("time"))
+    if any(r.get("tariff", {}).get("enabled") for r in rules):
+        for profile in price.get("tariff_profiles", []):
+            if profile.get("enabled", True) and profile.get("direction") == "import":
+                times.add(profile.get("start_time"))
+                if profile.get("end_time"):
+                    end = datetime.strptime(profile["end_time"], "%H:%M")
+                    times.add((end + timedelta(minutes=1)).strftime("%H:%M"))
+    local = now.astimezone(ZoneInfo(zone))
+    seconds = 86400
+    for value in filter(None,times):
+        hour, minute = map(int,value.split(":"))
+        for day in (0,1):
+            for fold in (0,1):
+                at = (local + timedelta(days=day)).replace(hour=hour,minute=minute,second=0,microsecond=0,fold=fold)
+                gap = at.timestamp()-now.timestamp()
+                if gap > 0:
+                    seconds = min(seconds,gap)
+    if seconds > 900:
+        return min(600,seconds-900)
+    if seconds > 90:
+        return min(60,seconds-90)
+    return min(10,seconds)
+
+
+class Schedule:
+    def __init__(self,hass,entry,check):
+        self.hass,self.entry,self.check = hass,entry,check
+        self.controller = entry["controller"]
+        self.timer = self.unsubscribe = None
+        self.running = self.pending = self.closed = False
+        self.due = monotonic()
+
+    def configure(self):
+        from homeassistant.helpers.event import async_track_state_change_event
+        from homeassistant.core import callback
+        from .ev_state import referenced_entities
+        if self.unsubscribe:
+            self.unsubscribe()
+            self.unsubscribe = None
+        config = self.entry["stored_data"]["app_config"]
+        ids = referenced_entities(config.get("ev",{}))
+        price = config.get("price",{}).get("price_entity")
+        if price:
+            ids.add(price)
+
+        priority_sources = {b.get("entity_id") for kind in ("vehicles","charge_points")
+                            for device in config.get("ev",{}).get(kind,[])
+                            for role,b in device.get("bindings",{}).items() if role in ("soc","status","connected")}
+
+        @callback
+        def changed(event):
+            old,new = event.data.get("old_state"),event.data.get("new_state")
+            if old and new and old.state == new.state and old.attributes == new.attributes:
+                return
+            self.controller.changed.set()
+            # The monitor already observes current and power during charging.
+            if not self.controller.owner or event.data["entity_id"] == price or event.data["entity_id"] in priority_sources:
+                self.wake()
+
+        if ids:
+            self.unsubscribe = async_track_state_change_event(self.hass,ids,changed)
+        self.wake()
+
+    def stop(self):
+        self.closed = True
+        if self.timer:
+            self.timer.cancel()
+        if self.unsubscribe:
+            self.unsubscribe()
+
+    def wake(self):
+        if self.closed:
+            return
+        if self.running:
+            self.pending = True
+        elif not self.timer or self.due > monotonic()+.2:
+            self.arm(.2)
+
+    def arm(self,seconds):
+        if self.timer:
+            self.timer.cancel()
+        self.due = monotonic()+seconds
+        self.timer = self.hass.loop.call_later(seconds,self.start)
+
+    def start(self):
+        self.timer = None
+        if not self.closed:
+            self.running = True
+            self.hass.async_create_task(self.run())
+
+    async def run(self):
+        seconds = 10
+        try:
+            if self.closed or self.entry.get("shutting_down"):
+                return
+            await self.check(None)
+            c = self.controller
+            data = self.entry["stored_data"]
+            rules = [r for r in data.get("charging_rules",{}).get("rules",[]) if c.automatic(r)]
+            seconds = delay(datetime.now(timezone.utc),rules,data["app_config"].get("price",{}),self.hass.config.time_zone)
+            if c.ticket or c.testing or c.lock.locked() or c.resume or c.owner:
+                seconds = min(seconds,10)
+        finally:
+            self.running = False
+            if not self.closed and not self.entry.get("shutting_down"):
+                self.arm(.2 if self.pending else seconds)
+            self.pending = False

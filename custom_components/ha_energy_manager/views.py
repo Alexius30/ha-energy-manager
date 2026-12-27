@@ -301,6 +301,7 @@ class EnergyConfigView(HomeAssistantView):
             })
             try:
                 coordinator.configure_ev_tracking()
+                entry["schedule"].configure()
                 if tracker:=entry.get("rule_tracker"):
                     tracker.configure()
                 await coordinator.async_request_refresh()
@@ -661,6 +662,7 @@ class ChargingRulesView(HomeAssistantView):
                 result["session"]={k:state[k] for k in ("owner","running","confirmed")}
                 for row in result["rules"]:
                     row["approved"]=row["id"] in approved
+                    row["decision"]=entry["controller"].decision_text(row)
                 return self.json(result)
             if payload.get("action")=="set_preview_enabled":
                 raw=payload.get("rule",{})
@@ -757,7 +759,7 @@ async def websocket_panel(hass, connection, msg):
     request = PanelRequest(hass_user=connection.user, payload=msg.get("payload",{}))
     try:
         response = await getattr(cls(hass), method)(request)
-        if method=="post":
+        if method=="post" and msg.get("payload",{}).get("action")!="plan":
             _stored_entry(hass)["journal"].event(cls.__name__+" · "+str(msg.get("payload",{}).get("action","ausgeführt"))[:60])
         if cls is EnergyExportView:
             result = {"xlsx":base64.b64encode(response.body).decode("ascii")}
@@ -792,5 +794,5 @@ class WatchdogView(HomeAssistantView):
         if not request["hass_user"].is_admin:raise web.HTTPForbidden()
         entry=_stored_entry(self.hass)
         controller=entry.get("controller") if entry else None
-        healthy=bool(controller and not entry.get("shutting_down") and monotonic()-getattr(controller,"heartbeat",0)<90 and not controller.message.startswith("STOPP NICHT"))
+        healthy=bool(controller and not entry.get("shutting_down") and (monotonic()-controller.heartbeat<90 if controller.owner else monotonic()-entry["schedule"].due<90) and not controller.message.startswith("STOPP NICHT"))
         return self.json({"healthy":healthy})

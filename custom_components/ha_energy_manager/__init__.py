@@ -284,8 +284,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
     from .journal import Journal
     from .log_adapter import CentralIncidents
-    from homeassistant.helpers.event import async_track_time_interval
-    from datetime import timedelta
     current["journal"]=Journal(hass,hass.config.path(".storage",f"{DOMAIN}_{entry.entry_id}.sqlite"),CentralIncidents(hass))
     current["coordinator"].journal=current["journal"]
     current["approval_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_approvals",atomic_writes=True)
@@ -293,20 +291,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await current["controller"].recover()
     from homeassistant.helpers.dispatcher import async_dispatcher_send
     current["controller"].notify=lambda:async_dispatcher_send(hass,signal(entry.entry_id))
-    from homeassistant.helpers.event import async_track_state_change_event
-    from homeassistant.core import callback
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-    from .ev_state import referenced_entities
-    @callback
-    def changed(_event):
-        current["controller"].changed.set()
+    from .charging_schedule import Schedule
     async def shutdown(_event):
         current["shutting_down"]=True
         await current["controller"].action({"op":"stop"},None)
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,shutdown))
-    sources=list(referenced_entities(app_config.get("ev",{})))
-    if sources:
-        entry.async_on_unload(async_track_state_change_event(hass,sources,changed))
     async def reconcile(_now):
         if not current.get("shutting_down"):
             try:
@@ -318,7 +308,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except Exception:
                 current["journal"].incident("Automatikprüfung","Automatikprüfung fehlgeschlagen","ERROR")
                 _LOGGER.exception("Automatic reconciliation failed")
-    entry.async_on_unload(async_track_time_interval(hass,reconcile,timedelta(seconds=10)))
+    schedule=current["schedule"]=Schedule(hass,current,reconcile)
+    entry.async_on_unload(schedule.stop)
+    from homeassistant.core import callback
+    entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),callback(lambda: schedule.wake())))
+    tracker.on_transition=schedule.wake
+    schedule.configure()
     current["journal"].event("Energiemanagement gestartet")
     tracker.configure()
     _register_panel(hass, entry)

@@ -367,8 +367,15 @@ class EnergyDataCoordinator(DataUpdateCoordinator[dict]):
                 if not isinstance(reading,dict) or not reading.get("entity_id"):continue
                 key="Messwert "+str(reading["entity_id"])
                 if reading.get("quality")!="valid":
-                    journal.incident(key,key+" · "+str(reading.get("quality")))
-                else:journal.resolved(key)
+                    actual=str(reading.get("quality"))
+                    journal.incident(key,key+" · Soll gültiger Messwert · Ist "+actual)
+                    if getattr(journal,"central",None):
+                        journal.central.reading(key,actual)
+
+                else:
+                    journal.resolved(key)
+                    if getattr(journal,"central",None):
+                        journal.central.reading(key,None)
         return result
 
     @callback
