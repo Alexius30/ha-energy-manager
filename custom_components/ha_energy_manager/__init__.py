@@ -305,9 +305,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 from time import monotonic
                 controller=current["controller"]
                 if not controller.owner:controller.heartbeat=monotonic()
+                return True
             except Exception:
                 current["journal"].incident("Automatikprüfung","Automatikprüfung fehlgeschlagen","ERROR")
                 _LOGGER.exception("Automatic reconciliation failed")
+                return False
     schedule=current["schedule"]=Schedule(hass,current,reconcile)
     entry.async_on_unload(schedule.stop)
     from homeassistant.core import callback

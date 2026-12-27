@@ -155,8 +155,12 @@ class ChargingController:
         if not row.get("automatic"):return "Manueller Start"
         if not row["approved"]:return "Hardwarefreigabe fehlt"
         if self.testing or self.ticket:return "Hardwareprüfung läuft"
-        if self.pause:return "Automatik pausiert · "+self.pause
+        if self.pause:return "Automatik pausiert · "+self.pause_reason()
         return self.decisions.get(row["id"],("", "Prüfung ausstehend"))[1]
+
+    def pause_reason(self):
+        return {"plug":"Abstecken erforderlich","unplugged":"Erneut anstecken",
+                "window":"Nächstes Zeitfenster abwarten","disabled":"Manuell entsperren"}.get(self.pause,self.pause)
 
     def decision(self,rule,expected,actual,blocked=False):
         rid=rule["id"]
@@ -173,6 +177,7 @@ class ChargingController:
 
     async def reconcile(self):
         self.central("trace","debug",subject="Automatik",category="trace")
+        if self.entry.get("shutting_down"):return
         if self.ticket and self.ticket[3]<=monotonic():self.ticket=None
         if self.testing or self.ticket or self.lock.locked():return
         for rule in self.entry["stored_data"].get("charging_rules",{}).get("rules",[]):
@@ -243,7 +248,7 @@ class ChargingController:
                 self.pause=""
                 await self.persist()
             if self.pause and self.pause!="window":
-                self.decision(rule,"Automatik freigegeben","Pause · "+self.pause)
+                self.decision(rule,"Automatik freigegeben","Pause · "+self.pause_reason())
                 return
             async with self.lock:
                 if self.owner or self.testing or self.ticket:return
@@ -278,7 +283,18 @@ class ChargingController:
                         await self.checkpoint()
                         return
                     if not eligible and not self.resume:
-                        self.decision(rule,"Bedingungen erfüllt",result["live"]["reason"])
+                        reason=result["live"]["reason"]
+                        expected,actual="Bedingungen erfüllt",reason
+                        tariff=result["forecast"]["current"]["import"]
+                        if reason=="Preisobergrenze überschritten":
+                            expected=f"Preis ≤ {rule['tariff']['max_price']} €/kWh"
+                            actual=f"{tariff['price_eur_kwh']} €/kWh"
+                        elif reason=="Tarifzone nicht freigegeben":
+                            expected="Tarifzone "+", ".join(rule["tariff"]["zone_ids"])
+                            actual=str(tariff.get("name") or tariff.get("id"))
+                        elif reason=="Außerhalb des Zeitfensters":
+                            expected=f"{rule['start_time'] or 'Tarifbeginn'} – {rule['end_time'] or 'Tarifende'}"
+                        self.decision(rule,expected,actual)
                         continue
                     if not self.idle():
                         if not self.resume or not self.record:
@@ -295,9 +311,12 @@ class ChargingController:
                             self.started=monotonic()
                         else:
                             self.message="Abweichende Wallboxwerte · manuell prüfen"
+                            self.decision(rule,f"{self.record.get('applied')} A · {self.record.get('mode')}",
+                                          f"{self.read('set_current')} A · {self.read('set_phase') if self.phase else 'Auto'}",True)
                             return
                     self.original={k:self.read(k) for k in ("set_phase","set_current") if k in self.ids}
                     if self.resume:self.original=self.saved_session.get("original",self.original)
+                    if self.entry.get("shutting_down"):return
                     self.source="HA-Neustart" if self.resume else "Automatik"
                     await self.checkpoint(rid)
                     self.check()

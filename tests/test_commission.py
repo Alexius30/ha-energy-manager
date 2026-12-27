@@ -454,3 +454,28 @@ class AdaptiveTests(unittest.TestCase):
         for at,expected in [("20:00:00",600),("20:45:00",60),("20:58:30",10),("20:59:58",2)]:
             now=datetime.fromisoformat("2026-12-27T"+at).replace(tzinfo=timezone.utc)
             self.assertEqual(delay(now,[rule],{},"Europe/Vienna"),expected)
+
+    def test_exact_tariff_revision(self):
+        from charging_schedule import delay
+        from datetime import datetime
+        now=datetime.fromisoformat("2026-12-27T18:14:29+01:00")
+        price={"tariff_profiles":[dict(direction="import",effective_at="2026-12-27T18:14:32+01:00")]}
+        self.assertEqual(delay(now,[{"tariff":{"enabled":True}}],price,"Europe/Vienna"),3)
+
+class ScheduleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_coalesce_and_recheck_during_run(self):
+        from charging_schedule import Schedule
+        calls=[]
+        async def check(_):
+            calls.append(1)
+            if len(calls)==1:
+                schedule.wake()
+                schedule.wake()
+        controller=NS(ticket=None,testing=False,owner=None,resume=None,lock=asyncio.Lock())
+        hass=NS(loop=asyncio.get_running_loop(),async_create_task=asyncio.create_task,config=NS(time_zone="Europe/Vienna"))
+        schedule=Schedule(hass,dict(controller=controller,stored_data={"app_config":{}}),check)
+        for _ in range(10):schedule.wake()
+        await asyncio.sleep(.55)
+        schedule.stop()
+        self.assertEqual(len(calls),2)
+        self.assertTrue(schedule.timer.cancelled())

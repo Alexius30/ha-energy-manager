@@ -1,12 +1,14 @@
 """One wake-up per entry. Always re-evaluate live conditions before dispatch."""
-import asyncio
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from zoneinfo import ZoneInfo
 
 
 def delay(now, rules, price, zone):
+    if not rules:
+        return 600
     times = {"00:00"}
+    seconds = 86400
     for rule in rules:
         times.update((rule.get("start_time"), rule.get("end_time")))
         follow = rule.get("follow_up", {})
@@ -15,12 +17,16 @@ def delay(now, rules, price, zone):
     if any(r.get("tariff", {}).get("enabled") for r in rules):
         for profile in price.get("tariff_profiles", []):
             if profile.get("enabled", True) and profile.get("direction") == "import":
+                for key in ("effective_at","effective_to"):
+                    if profile.get(key):
+                        boundary=datetime.fromisoformat(profile[key])
+                        if boundary.tzinfo and boundary>now:
+                            seconds=min(seconds,(boundary-now).total_seconds())
                 times.add(profile.get("start_time"))
                 if profile.get("end_time"):
                     end = datetime.strptime(profile["end_time"], "%H:%M")
                     times.add((end + timedelta(minutes=1)).strftime("%H:%M"))
     local = now.astimezone(ZoneInfo(zone))
-    seconds = 86400
     for value in filter(None,times):
         hour, minute = map(int,value.split(":"))
         for day in (0,1):
@@ -107,12 +113,12 @@ class Schedule:
         try:
             if self.closed or self.entry.get("shutting_down"):
                 return
-            await self.check(None)
+            checked = await self.check(None)
             c = self.controller
             data = self.entry["stored_data"]
             rules = [r for r in data.get("charging_rules",{}).get("rules",[]) if c.automatic(r)]
             seconds = delay(datetime.now(timezone.utc),rules,data["app_config"].get("price",{}),self.hass.config.time_zone)
-            if c.ticket or c.testing or c.lock.locked() or c.resume or c.owner:
+            if checked is False or c.ticket or c.testing or c.lock.locked() or c.resume or c.owner:
                 seconds = min(seconds,10)
         finally:
             self.running = False
