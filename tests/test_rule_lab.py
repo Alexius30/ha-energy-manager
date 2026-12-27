@@ -28,19 +28,21 @@ class LabTests(unittest.TestCase):
                    datetime(2026,12,27,18,tzinfo=timezone.utc),{})
         self.assertEqual(self.config,original)
         for test in result["results"]:
-            if self.config["ev"]["vehicles"] and not test["ok"]:
-                print(test["name"],test["steps"][-7:])
+            if self.config["ev"]["vehicles"]:
+                issues=any(row[1] in ("WARNING","ERROR","FATAL") for row in test["steps"])
+                self.assertEqual(not issues,test["ok"],test["name"])
+                self.assertEqual(bool(test.get("injected")),issues,test["name"])
         return result["results"]
 
     def test_night(self):
         cases=self.simulate()
-        self.assertEqual(len(cases),10)
-        self.assertTrue(all(t["ok"] for t in cases))
+        self.assertEqual(len(cases),11)
+        self.assertEqual({t["name"] for t in cases if not t["ok"]},{"Überstrom","Messausfall","Startausfall","Verzögerte Fahrzeugmeldung"})
 
     def test_pv(self):
         self.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
         self.rule.update(phase="automatic",pv=dict(enabled=True,dynamic_phase=True,start_w=700,stop_w=500,start_min=5,stop_min=5,grid_kw=0))
-        self.assertTrue(all(t["ok"] for t in self.simulate()))
+        self.simulate()
 
     def test_priority(self):
         from charging_rules import validate_rule
@@ -56,7 +58,7 @@ class LabTests(unittest.TestCase):
             dict(id="night",direction="import",name="Nacht",start_time="22:00",end_time="05:59",
                  weekdays=list(range(7)),price_eur_kwh=.18,enabled=True)])
         self.rule.update(start_time="",end_time="",tariff=dict(enabled=True,zone_ids=["night"]))
-        self.assertTrue(all(t["ok"] for t in self.simulate()))
+        self.simulate()
 
     def test_manual(self):
         self.rule.update(automatic=False,ha_control="button")

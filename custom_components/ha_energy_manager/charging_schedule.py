@@ -72,6 +72,8 @@ class Schedule:
             old,new = event.data.get("old_state"),event.data.get("new_state")
             if old and new and old.state == new.state and old.attributes == new.attributes:
                 return
+            if old and new and old.state!=new.state:
+                self.controller.observe_release(event.data["entity_id"],old.state,new.state)
             self.controller.changed.set()
             # The monitor already observes current and power during charging.
             if not self.controller.owner or event.data["entity_id"] == price or event.data["entity_id"] in priority_sources:

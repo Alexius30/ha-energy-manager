@@ -57,12 +57,7 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         self.f.set("status","WaitCar")
         self.f.set("enable","Neutral")
         await self.c.reconcile()
-        message=self.c.decisions[self.rule["id"]][1]
-        self.assertIn("Off",message)
-        self.assertIn("Neutral",message)
-        self.assertIsNone(self.c.owner)
-        self.f.set("enable","Off")
-        await self.c.reconcile()
+        self.assertEqual(self.calls[-1],"Off")
         await asyncio.sleep(.05)
         self.assertTrue(self.c.running)
         await self.run_op("stop")
@@ -235,6 +230,17 @@ class Commission(unittest.IsolatedAsyncioTestCase):
         await self.c.trigger(self.rule["id"],True,"button")
         await asyncio.sleep(.04)
 
+    async def test_manual_replacement_before_monitor_tick(self):
+        await self.commission()
+        self.assertTrue(self.c.owns_release)
+        self.calls.clear()
+        entity=self.c.ids["enable"]
+        self.c.observe_release(entity,"On","Off")
+        self.c.observe_release(entity,"Off","On")
+        await self.c.stop()
+        self.assertEqual(self.calls,[])
+        self.assertIsNone(self.c.owner)
+
     async def test_pv_change_measured_budget(self):
         self.rule["automatic"]=True
         self.f.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
@@ -399,12 +405,14 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.05)
             self.assertTrue(self.c.running,self.c.message)
             await self.run_op("stop")
+            logs=await db.page({"op":"logs","search":self.rule["name"]})
+            self.assertTrue(any(row[6]==self.rule["name"] for row in logs))
             rows=await db.page({"op":"history"})
             self.assertEqual(len(rows),2)
             self.assertEqual(rows[0]["status"],"Gestoppt")
             await db.worker
 
-    async def test_persistent_session_adopt_no_duplicate(self):
+    async def test_restart_protect_unverified_on(self):
         self.rule["automatic"]=True
         import tempfile
         from journal import Journal
@@ -426,7 +434,8 @@ class Commission(unittest.IsolatedAsyncioTestCase):
             await self.c.recover()
             await self.c.reconcile()
             await asyncio.sleep(.05)
-            self.assertTrue(self.c.running,self.c.message)
+            self.assertFalse(self.c.running,self.c.message)
+            self.assertIsNone(self.c.owner)
             self.assertEqual(self.calls,[])
             await self.run_op("stop")
             await db.worker
