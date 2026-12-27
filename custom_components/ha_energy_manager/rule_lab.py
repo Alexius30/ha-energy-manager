@@ -235,7 +235,9 @@ class Lab:
             await self.tick(123)
             self.set(self.vehicle.get("soc"),self.soc)
         self.set(self.vehicle.get("connected"),"on")
-        if kind=="Sperre":
+        if kind=="Manuelle Freigabe":
+            self.set(self.ids["enable"],"On")
+        if kind=="Neutral":
             self.set(self.ids["enable"],"Neutral")
         if r["pv"]["enabled"]:
             self.solar(3900)
@@ -252,10 +254,16 @@ class Lab:
                 raise ValueError("Keine ausführbare Automatik im Testfenster")
             rid=min(eligible,key=lambda x:x["priority"])["id"]
             self.log("Priorität","Kandidaten",*[x["name"] for x in eligible])
-        if kind=="Sperre":
-            self.expect("Neutral sperrt",0,len(self.commands))
-            self.set(self.ids["enable"],"Off")
-            await self.tick(2)
+        if kind=="Manuelle Freigabe":
+            self.expect("Manueller Start geschützt",0,len(self.commands))
+            self.set(self.ids["allowed"],"on")
+            self.flow(True)
+            await self.tick(60)
+            self.expect("Keine Übernahme",None,self.c.owner)
+            self.expect("Keine Steuerbefehle",0,len(self.commands))
+            return
+        if kind=="Neutral":
+            self.expect("Sicher sperren",(self.ids["enable"],"Off"),next(iter(self.commands),None))
         if not r["automatic"]:
             self.expect("Kein Automatikstart",None,self.c.owner)
             if r["ha_control"]:
@@ -284,6 +292,10 @@ class Lab:
             return
         await self.tick(3)
         self.flow(True)
+        if kind=="Neutral":
+            self.set(self.ids["current_l1"],1)
+            await self.tick(1)
+            self.flow(True)
         await self.tick(1)
         await self.tick(self.settings["stable"]+1)
         self.expect("Ladefluss bestätigt",True,self.c.confirmed)
@@ -295,8 +307,9 @@ class Lab:
             count=len(self.commands)
             await self.c.recover()
             await self.tick(5)
-            self.expect("Sitzung übernommen",rid,self.c.owner)
+            self.expect("Unklare Freigabe geschützt",None,self.c.owner)
             self.expect("Zusätzliche Befehle",0,len(self.commands)-count)
+            return
         if kind=="Zeit- und Tarifgrenze":
             await self.tick(max(0,(self.end-self.when).total_seconds()))
         elif kind=="Überstrom":
@@ -418,7 +431,7 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
     start,opening,end=window(rule,config.get("price",{}),zone,anchor)
     kinds=["Start und manueller Stopp" if rule["automatic"] or rule["ha_control"] else "Automatik deaktiviert"]
     if rule["automatic"]:
-        kinds+=["Sperre","Verzögerte Freigabe","Startausfall","Messausfall","Überstrom","Neustart"]
+        kinds+=["Neutral","Manuelle Freigabe","Verzögerte Freigabe","Startausfall","Messausfall","Überstrom","Neustart"]
         if rule["conditions"].get("soc"):
             kinds.extend(["Ladeziel","Verzögerte Fahrzeugmeldung"])
         if rule["pv"]["enabled"]:
@@ -461,6 +474,12 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
         finally:
             if lab:
                 await lab.close()
+        issues=[row for row in steps if row[1].upper() in ("WARNING","WARN","ERROR","CRITICAL","FATAL")]
+        if issues:
+            result["ok"]=False
+            result["reason"]=result.get("reason") or " · ".join(issues[0][1:])
+            if kind in ("Startausfall","Messausfall","Überstrom","Verzögerte Fahrzeugmeldung") and not any(row[1]=="Abbruch" for row in steps):
+                result["injected"]=True
     return dict(version=1,zone=zone,anchor=anchor.isoformat(),rules=rules,settings={**DEFAULTS,**settings},
                 model="Virtuelle go-e · 230 V · Start 11 Prozentpunkte unter Ziel · PV-Test 3900 W · Batterie 0 W",
                 tariffs=config.get("price",{}).get("tariff_profiles",[]) if rule["tariff"]["enabled"] else [],

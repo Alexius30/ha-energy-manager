@@ -91,7 +91,7 @@ class Journal:
             return [json.loads(r[0]) for r in await self.flush("SELECT data FROM charges ORDER BY t DESC LIMIT 20 OFFSET ?",(n,))]
         term=str(p.get("search",""))[:100]
         level=p.get("level","")
-        return await self.flush("SELECT t,id,level,sid,cause,message FROM events WHERE (?='' OR level=?) AND instr(lower(message||sid||id||cause),lower(?))>0 ORDER BY t DESC LIMIT 100 OFFSET ?",(level,level,term,n))
+        return await self.flush("SELECT t,id,level,sid,cause,message,COALESCE((SELECT json_extract(data,'$.name') FROM charges WHERE charges.id=events.sid),'') AS rule_name FROM events WHERE (?='' OR level=?) AND instr(lower(message||sid||id||cause||rule_name),lower(?))>0 ORDER BY t DESC LIMIT 100 OFFSET ?",(level,level,term,n))
 
 
 def source_mix(ev,pv,grid,battery):

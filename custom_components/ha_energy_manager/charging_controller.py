@@ -44,6 +44,7 @@ class ChargingController:
         self.notify=lambda:None
         self.ticket=None
         self.interrupted=None
+        self.owns_release=False
         self.owner=None
         self.cancelled=False
         self.testing=False
@@ -310,24 +311,21 @@ class ChargingController:
                             expected=f"{rule['start_time'] or 'Tarifbeginn'} – {rule['end_time'] or 'Tarifende'}"
                         self.decision(rule,expected,actual)
                         continue
+                    if self.resume and (not eligible or not self.idle()):
+                        self.resume=None
+                        if self.record:
+                            self.finish("Unterbrochen")
+                        await self.checkpoint()
+                        self.message="Neustart · Keine Übernahme einer unklaren Freigabe"
+                        if not eligible:return
+                    await self.prepare_idle()
                     if not self.idle():
-                        if not self.resume or not self.record:
-                            self.decision(rule,*self.idle_values(),blocked=True)
-                            continue
-                        if self.read("enable")!="On":return
-                        if not eligible:
-                            await self.write("enable","Off")
-                        elif self.read("set_current")==self.record.get("applied") and (not self.phase or self.read("set_phase")==self.record.get("mode")):
-                            self.running=True
-                            self.attempt=self.record.get("attempt",2)
-                            self.phase=self.record.get("mode")
-                            self.applied=self.read("set_current")
-                            self.started=self.clock()
+                        # An On observed after a restart could be a new manual session.
+                        if self.read("enable")=="On" or self.read("allowed")=="on":
+                            self.decision(rule,"Freier Ladepunkt","Manuelle Freigabe geschützt")
                         else:
-                            self.message="Abweichende Wallboxwerte · manuell prüfen"
-                            self.decision(rule,f"{self.record.get('applied')} A · {self.record.get('mode')}",
-                                          f"{self.read('set_current')} A · {self.read('set_phase') if self.phase else 'Auto'}",True)
-                            return
+                            self.decision(rule,*self.idle_values(),blocked=True)
+                        return
                     self.original={k:self.read(k) for k in ("set_phase","set_current") if k in self.ids}
                     if self.resume:self.original=self.saved_session.get("original",self.original)
                     if self.entry.get("shutting_down"):return
@@ -537,18 +535,31 @@ class ChargingController:
                 f"Force State {self.read('enable')} · Freigabe {self.read('allowed')} · "
                 f"{readings['power']['value']} W · L1/2/3 {currents} A · {self.read('status')}")
 
-    def idle(self):
+    def observe_release(self,entity,old,new):
+        # A fresh On after a manual interruption is never our earlier release.
+        if self.owns_release and entity==self.ids["enable"] and old=="On" and new in ("Off","Neutral"):
+            self.owns_release=False
+
+    async def prepare_idle(self):
+        if self.read("enable")=="Neutral" and self.idle("Neutral"):
+            self.check()
+            await self.write("enable","Off")
+
+    def idle(self,mode="Off"):
         state=point_state(self.point,self.hass.states.get)
         readings=state["readings"]
-        return (self.read("enable")=="Off" and readings["allowed"]["value"]=="no"
+        return (self.read("enable")==mode and readings["allowed"]["value"]=="no"
                 and readings["power"]["value"]==0 and state["active_phases"]==0
                 and all(readings[f"current_l{i}"]["value"]==0 for i in range(1,4))
                 and not state["charging"])
 
     async def write(self,key,value):
+        if key=="enable" and value=="Off" and not self.owns_release:
+            require(self.idle() or self.idle("Neutral"),
+                    "Manuelle Freigabe geschützt · Soll inaktiv · Ist "+self.idle_values()[1])
         live_adjustment=key=="set_current" and self.running and self.confirmed and value>self.applied and self.read("enable")=="On"
         if live_adjustment:
-            require(self.owner and not self.cancelled and self.read("allowed")=="on" and self.read("enable")=="On","Keine Freigabe zur Stromanpassung")
+            require(self.owns_release and self.owner and not self.cancelled and self.read("allowed")=="on" and self.read("enable")=="On","Keine Freigabe zur Stromanpassung")
             self.check()
             require_setpoint({**self.rule,"current_a":value},{self.point["id"]:point_capabilities(self.point,self.saved[3],self.hass.states.get)})
         elif key!="enable":
@@ -564,6 +575,8 @@ class ChargingController:
         service,field=("set_value","value") if domain=="number" else ("select_option","option")
         try:
             async with asyncio.timeout(self.opts["phase" if key=="set_phase" else "command"]):
+                if key=="enable" and value=="On":
+                    self.owns_release=True
                 await self.hass.services.async_call(domain,service,{"entity_id":entity,field:value},blocking=True)
                 while self.read(key)!=value or (key=="enable" and value=="Off" and not self.idle()):
                     if key=="enable" and value=="On" and self.cancelled:
@@ -573,8 +586,10 @@ class ChargingController:
         except TimeoutError as exc:
             observed=getattr(self.hass.states.get(entity),"state","unbekannt")
             raise TimeoutError(f"{entity} · Soll {value} · Ist {observed}. Keine Bestätigung. Wallbox direkt prüfen.") from exc
+        if key=="enable" and value=="Off":
+            self.owns_release=False
         label=self.hass.states.get(entity).attributes.get("friendly_name") or {"enable":"Ladefreigabe","set_phase":"Phasenmodus","set_current":"Stromvorgabe"}[key]
-        self.central("command",category="command",subject=entity,expected=value,actual=self.read(key))
+        self.central("command",category="command",subject=self.rule["name"]+" · "+entity,expected=value,actual=self.read(key))
         self.event(f"{label} ({entity}) · Soll {value} · Ist {self.read(key)}")
 
         self.log=self.log[-19:]
@@ -739,6 +754,7 @@ class ChargingController:
             await self.preview()
             if op=="test":
                 require(payload.get("exclusive") is True,"Andere Steuerungen zuerst deaktivieren.")
+                require(self.idle() or self.idle("Neutral"),"Manuelle Freigabe geschützt")
                 self.original={k:self.read(k) for k in ("set_phase","set_current") if k in self.ids}
                 self.approvals.pop(rid,None)
                 self.fingerprints.pop(rid,None)
@@ -781,17 +797,27 @@ class ChargingController:
 
     async def stop(self,status="Gestoppt"):
         self.cancelled=True
+        if not self.owns_release and (self.running or not self.idle() and not self.idle("Neutral")):
+            self.pause="plug"
+            await self.persist()
+            self.finish("Manuelle Freigabe geschützt")
+            self.owner=None
+            self.running=self.confirmed=False
+            self.message="Manuelle Freigabe geschützt"
+            await self.checkpoint()
+            self.notify()
+            return
         try:
             await self.restore()
         except Exception as exc:
             self.approvals.clear()
             self.fingerprints.clear()
-            self.central("stopped","fatal",cause=self.failure_id,subject=self.rid,expected="Wallbox gesperrt, 0 W",actual=str(exc) or type(exc).__name__)
+            self.central("stopped","fatal",cause=self.failure_id,subject=self.rule["name"]+" · "+self.rid,expected="Wallbox gesperrt, 0 W",actual=str(exc) or type(exc).__name__)
             self.event("Stopp nicht bestätigt · "+str(exc),"FATAL",getattr(self,"cause",""))
             await self.persist()
             self.message=f"STOPP NICHT BESTÄTIGT · Wallbox direkt prüfen! {exc}"
             raise ValueError(self.message) from exc
-        self.central("stopped","fatal",cause=self.failure_id,subject=self.rid,resolved=True)
+        self.central("stopped","fatal",cause=self.failure_id,subject=self.rule["name"]+" · "+self.rid,resolved=True)
         self.failure_id=None
         self.running=False
         self.confirmed=False
@@ -842,6 +868,7 @@ class ChargingController:
             await self.restore()
             self.running=False
             require(not self.cancelled,"Wechsel abgebrochen.")
+        await candidate.prepare_idle()
         require(candidate.idle(),"Ladepunkt nicht sicher gesperrt.")
         require(not self.cancelled,"Wechsel abgebrochen.")
         candidate.check()
@@ -884,6 +911,7 @@ class ChargingController:
             old=self.deviations.get(key)
             # Unused phases and vehicle throttling must never trigger a low-current stop.
             visible=(high or actual*1000>=self.opts.get("milliamps",500)) and abs(delta)*100>limit*self.opts.get("log_pct",50)
+            if not high and self.running and not self.confirmed:visible=False
             if old and (not visible or old[0]!=direction):
                 self.event(f"Behoben · {self.ids[key]} · {actual:g} A",cause=old[3])
                 self.deviations.pop(key)
@@ -919,7 +947,7 @@ class ChargingController:
             self.record["attempt"]=self.attempt
             self.record["attempt_at"]=self.wall_time()
             await self.checkpoint(self.rid)
-        require(not self.cancelled and self.owner and self.running and not self.testing and self.read("allowed")=="on"
+        require(self.owns_release and not self.cancelled and self.owner and self.running and not self.testing and self.read("allowed")=="on"
                 and self.read("enable")=="On" and self.check()["connected"],"Startfreigabe verloren")
         self.event(f"Renault-Startversuch {self.attempt}/2 · {self.button}")
         try:
@@ -938,6 +966,9 @@ class ChargingController:
             async with self.lock:
                 if self.task is not task or not self.owner:return
                 try:
+                    if self.running and not self.owns_release:
+                        await self.stop("Manuell unterbrochen")
+                        return
                     physical=point_state(self.point,self.hass.states.get)
                     if physical["connected"] is False and not physical["conflict"]:
                         self.event("Fahrzeug getrennt")
@@ -1069,7 +1100,7 @@ class ChargingController:
                                 if self.record:
                                     self.record.setdefault("began",self.wall_time())
                                     self.record["status"]="Lädt"
-                                self.central("failure","error",subject=self.rid,resolved=True)
+                                self.central("failure","error",subject=self.rule["name"]+" · "+self.rid,resolved=True)
                                 self.decision(self.rule,"Ladebeginn bestätigt",f"{power} W · {amps} A")
                                 self.event(("Behoben · " if self.retry_event else "")+"Ladebeginn bestätigt · "+str(power)+" W · "+str(amps)+" A",cause=self.retry_event)
                             if self.confirmed and self.button and not self.cloud_warned and now-self.release_at>=self.opts["cloud"]:
@@ -1091,7 +1122,7 @@ class ChargingController:
                             raise ValueError("Ladung nicht bestätigt · "+", ".join(f"{self.ids[k]}={self.read(k)}" for k in ("allowed","status","power","current_l1","current_l2","current_l3")))
                 except Exception as exc:
                     if self.cancelled and not self.owner:return
-                    self.failure_id=self.central("failure","error",subject=self.rid,expected="Ladung gemäß Regel",actual=str(exc) or type(exc).__name__)
+                    self.failure_id=self.central("failure","error",subject=self.rule["name"]+" · "+self.rid,expected="Ladung gemäß Regel",actual=str(exc) or type(exc).__name__)
                     self.cause=self.event(str(exc),"ERROR",getattr(exc,"cause",getattr(self,"retry_event","")))
                     self.approvals.pop(self.rid,None)
                     self.fingerprints.pop(self.rid,None)
