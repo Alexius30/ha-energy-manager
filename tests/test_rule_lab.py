@@ -36,7 +36,7 @@ class LabTests(unittest.TestCase):
 
     def test_night(self):
         cases=self.simulate()
-        self.assertEqual(len(cases),11)
+        self.assertEqual(len(cases),12)
         self.assertEqual({t["name"] for t in cases if not t["ok"]},{"Überstrom","Messausfall","Startausfall","Verzögerte Fahrzeugmeldung"})
 
     def test_pv(self):
@@ -85,3 +85,33 @@ class LabTests(unittest.TestCase):
 
     def test_repeated_runs_have_identical_steps(self):
         self.assertEqual(self.simulate(),self.simulate())
+
+    def test_friday_to_weekend(self):
+        self.config["price"]=dict(source="manual",import_price=.40,tariff_profiles=[
+            dict(id="fri",name="Freitag",direction="import",start_time="20:00",end_time="05:59",
+                 weekdays=[4],price_eur_kwh=.18),
+            dict(id="sat",name="Samstag",direction="import",start_time="00:00",end_time="23:59",
+                 weekdays=[5],price_eur_kwh=.18)])
+        self.rule.update(end_time="",tariff=dict(enabled=True,zone_ids=["fri","sat"]))
+        steps=next(x["steps"] for x in self.simulate() if x["name"]=="Zeit- und Tarifgrenze")
+        for t in ("23:59:59","00:00:00","00:00:01","05:59:59"):
+            self.assertTrue(any(t in x[0] and "Durchgehend" in x[2] for x in steps if x[1]=="Prüfung"))
+        self.assertIn("06:00:00",steps[-1][0])
+
+    def test_live_reduction(self):
+        self.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
+        self.rule.update(current_a=10,phase="single_phase",pv=dict(enabled=True,start_w=700,stop_w=500,
+                        start_min=0,stop_min=0,grid_kw=0))
+        cases=self.simulate()
+        self.assertTrue(next(t["ok"] for t in cases if t["name"]=="PV-Stromanpassung"))
+
+    def test_follow_after_midnight(self):
+        from charging_rules import validate_rule
+        self.rule["priority"]=1
+        peer=validate_rule(dict(self.rule,name="Reserve",priority=10,start_time="02:00"))
+        peer["enabled"]=True
+        self.rule["follow_up"]=dict(enabled=True,time="02:00",minimum_soc=70,rule_id=peer["id"])
+        cases=self.simulate([peer])
+        follow=next(t for t in cases if t["name"]=="Folgeregel")
+        self.assertIn("02:00:00",str(follow["steps"]))
+        self.assertTrue(follow["ok"])

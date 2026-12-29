@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 def delay(now, rules, price, zone):
     if not rules:
         return 600
+    now=now.astimezone(timezone.utc)
     times = {"00:00"}
     seconds = 86400
     for rule in rules:
@@ -27,6 +28,14 @@ def delay(now, rules, price, zone):
                     end = datetime.strptime(profile["end_time"], "%H:%M")
                     times.add((end + timedelta(minutes=1)).strftime("%H:%M"))
     local = now.astimezone(ZoneInfo(zone))
+    # A missing civil time (e.g. 02:30) becomes due at the DST jump itself.
+    if (now+timedelta(minutes=16)).astimezone(local.tzinfo).utcoffset()!=local.utcoffset():
+        edge=now.replace(second=0,microsecond=0)
+        for minute in range(1,18):
+            at=edge+timedelta(minutes=minute)
+            if at.astimezone(local.tzinfo).utcoffset()!=local.utcoffset():
+                seconds=min(seconds,(at-now).total_seconds())
+                break
     for value in filter(None,times):
         hour, minute = map(int,value.split(":"))
         for day in (0,1):
@@ -120,6 +129,7 @@ class Schedule:
             data = self.entry["stored_data"]
             rules = [r for r in data.get("charging_rules",{}).get("rules",[]) if c.automatic(r)]
             seconds = delay(datetime.now(timezone.utc),rules,data["app_config"].get("price",{}),self.hass.config.time_zone)
+            if c.owner:c.changed.set()
             if checked is False or c.ticket or c.testing or c.lock.locked() or c.resume or c.owner:
                 seconds = min(seconds,10)
         finally:

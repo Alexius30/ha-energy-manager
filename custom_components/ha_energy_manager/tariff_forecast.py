@@ -20,6 +20,7 @@ def build_tariff_forecast(
     time_zone: str,
     live_import_price: float | None = None,
     hours: int = HORIZON_HOURS,
+    *, live_only: bool = False,
 ) -> dict[str, Any]:
     """Resolve saved rules on an elapsed-time axis (including DST transitions).
 
@@ -53,6 +54,9 @@ def build_tariff_forecast(
                 "source": "unknown" if future else "sensor" if live_import_price is not None else "fallback",
             }
         return {"id": "base_" + direction, "name": "Grundtarif", "price_eur_kwh": value, "source": "base"}
+
+    if live_only:
+        return {"current":{"import":resolve("import",start,False)}, "lanes":{"import":[]}}
 
     # Include absolute minute boundaries and effective-dated rule changes,
     # even when the latter occur between minutes.
