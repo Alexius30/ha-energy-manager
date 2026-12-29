@@ -1,3 +1,11 @@
+## 0.9.8b18
+
+- Nachtfenster und Folgeprüfungen berücksichtigen Tageswechsel, Tarifwechsel und Zeitumstellung. Ein explizites Regelende ist exklusiv. Tarifprofile behalten ihre letzte volle Minute. Für ein Ende um 06:00 Uhr daher 05:59 als letzte Tarifminute oder 06:00 als Regelende wählen.
+- Bei identischen bestätigten Einstellungen kann eine andere Regel ohne Schalten übernehmen. Ein nicht einsatzbereiter Nachfolger entzieht der laufenden Regel keine Hardwarefreigabe.
+- PV-Stromvorgaben können bei bestätigter eigener Ladung in beide Richtungen angepasst werden. Phasenwechsel bleiben gesperrt, bis der Stromfluss beendet ist.
+- Pausen merken sich Regel bzw. Ladepunkt. Bei unklarer Freigabe nach einem Neustart bleibt die Wallbox unangetastet. Alte Fensterpausen ohne Regelzuordnung bitte manuell entsperren.
+- Live-Prüfung ohne Tarifvorschau. Gemeinsames Prüftool mit zusätzlichen Zeit-, Pausen-, Folge- und PV-Abläufen. Keine Änderung der Preisabrechnung.
+
 ## 0.9.8b14
 
 - Optionales UI-Core-Logcenter (API v1 ab Core 0.1.0b4, getestet im CI-Vertrag gegen b5); lokales Protokoll und Ladehistorie bleiben eigenständig.

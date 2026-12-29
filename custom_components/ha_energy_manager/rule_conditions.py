@@ -1,8 +1,11 @@
 """Reusable, independently optional rule conditions; no device commands."""
+from datetime import timedelta
 from math import isfinite
 try:
+    from .tariff_engine import profile_matches
     from .charging_limits import rated_power_limits_kw, nominal_power_limit_kw
 except ImportError:
+    from tariff_engine import profile_matches
     from charging_limits import rated_power_limits_kw, nominal_power_limit_kw
 
 def modules(raw, conditions, number):
@@ -49,28 +52,61 @@ def modules(raw, conditions, number):
         raise ValueError("Ungültige HA-Bedienung.")
     return tariff,pv,follow,controls
 
-def time_allowed(moment,start,end,profile=None):
-    """Missing boundaries inherit the selected tariff occurrence, otherwise midnight.
-    Overnight start-only window remains open on the following tariff morning.
+def window_profile(rule, moment, active, profiles):
+    """Keep the original overnight boundary when another allowed zone wins.
+    Actual price and zone eligibility always come from the winning profile.
     """
-    t=moment.strftime("%H:%M")
-    if start and end:
-        return start<=t<end if start<end else t>=start or t<end if start>end else False
-    if not (start or end):
+    tariff=rule["tariff"]
+    if not tariff["enabled"]:
+        return None
+    start=rule["start_time"]
+    if start and not rule["end_time"] and moment.strftime("%H:%M")<start:
+        ids=tariff["zone_ids"]
+        cap=tariff["max_price"]
+        for p in reversed(profiles):
+            if p.get("start_time","00:00")<=p.get("end_time","23:59"):
+                continue
+            if ids is not None and p["id"] not in ids or cap is not None and p["price_eur_kwh"]>cap:
+                continue
+            if profile_matches(p,moment,"import"):
+                return p
+        # A tariff split at midnight can also have a separate morning zone.
+        if active and active.get("start_time")=="00:00" and active.get("end_time","23:59")<start:
+            previous=moment.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(minutes=1)
+            for p in reversed(profiles):
+                if (p.get("start_time","00:00")>"00:00" and profile_matches(p,previous,"import")
+                        and (ids is None or p["id"] in ids) and (cap is None or p["price_eur_kwh"]<=cap)):
+                    return {**active,"start_time":p["start_time"]}
+    return active
+
+
+def reached(moment,value):
+    """First occurrence on a repeated hour, first valid minute after a gap."""
+    if moment.strftime("%H:%M")>=value:
         return True
+    if not moment.fold or moment.tzinfo is None:
+        return False
+    h,m=map(int,value.split(":"))
+    return moment.timestamp()>=moment.replace(hour=h,minute=m,second=0,microsecond=0,fold=0).timestamp()
+
+
+def time_allowed(moment,start,end,profile=None):
+    """Rule boundaries are half-open. Tariff end retains its inclusive minute."""
+    if start and end:
+        if start==end:return False
+        after,before=reached(moment,start),not reached(moment,end)
+        return after and before if start<end else after or before
+    if not (start or end):return True
     pstart,pend=(profile or {}).get("start_time","00:00"),(profile or {}).get("end_time","23:59")
-    overnight=pstart>pend
-    if overnight and t<=pend:
-        minute=lambda v:int(v[:2])*60+int(v[3:])
-        position=minute(t)+1440
-        # A supplied wall-clock boundary before tariff start is on next civil day.
-        def anchor(v, is_start):
-            return minute(v)+(1440 if (v<=pend if is_start else v<pstart) else 0)
-        return position>=anchor(start,True) if start else position<anchor(end,False)
-    if overnight:
-        if start and start<=pend: return False
-        if end and end<pstart: return True
-    return t>=start if start else t<end
+    if pstart>pend:
+        morning=moment.strftime("%H:%M")<=pend
+        if start:
+            if start<=pend:return morning and reached(moment,start)
+            if morning:return True
+        if end and morning and end>=pstart:return False
+        if end and end<pstart and not morning:return True
+    return reached(moment,start) if start else not reached(moment,end)
+
 
 def pv_transition(settings, available_w, now_s, state=None, feasible=True):
     """Pure hysteresis; caller holds per-rule state and schedules next deadline.
@@ -92,7 +128,7 @@ def pv_transition(settings, available_w, now_s, state=None, feasible=True):
         return {"active":not active,"since":None,"deadline":None,"reason":"PV-Zeitbedingung erfüllt"}
     return {"active":active,"since":since,"deadline":deadline,"reason":"PV-Zeitbedingung läuft"}
 
-def follow_up_check(rule, rules, soc=None, moment=None):
+def follow_up_check(rule, rules, soc=None, moment=None,profile=None):
     f=rule.get("follow_up",{})
     if not f.get("enabled"): return None
     target=next((x for x in rules if x["id"]==f.get("rule_id")),None)
@@ -103,7 +139,12 @@ def follow_up_check(rule, rules, soc=None, moment=None):
         return {"status":"invalid","detail":"Folgeregel darf selbst keine Folgeregel enthalten."}
     if not f.get("time") or f.get("minimum_soc") is None:
         return {"status":"missing","detail":"Prüfzeit und Mindestladestand fehlen."}
-    eligible=moment is not None and moment.strftime("%H:%M")>=f["time"] and soc is not None and soc<f["minimum_soc"]
+    eligible=False
+    if moment is not None and soc is not None and soc<f["minimum_soc"]:
+        anchor=rule.get("start_time") or (profile or {}).get("start_time") or "00:00"
+        day=moment.date()-timedelta(days=int(not reached(moment,anchor)))
+        due=day+timedelta(days=int(f["time"]<anchor))
+        eligible=moment.date()>due or moment.date()==due and reached(moment,f["time"])
     return {"status":"ready","detail":"Folgeregel unter eigenen Bedingungen prüfen" if eligible else "Mindestladestand zum Prüfzeitpunkt kontrollieren",
             "would_follow":bool(eligible),"target":target["name"]}
 

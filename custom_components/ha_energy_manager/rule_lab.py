@@ -240,7 +240,7 @@ class Lab:
         if kind=="Neutral":
             self.set(self.ids["enable"],"Neutral")
         if r["pv"]["enabled"]:
-            self.solar(3900)
+            self.solar(6000 if kind=="PV-Stromanpassung" and r["phase"]!="single_phase" else 3900)
             await self.tick()
             await self.tick(60*(r["pv"]["start_min"] or 0))
         else:
@@ -299,6 +299,63 @@ class Lab:
         await self.tick(1)
         await self.tick(self.settings["stable"]+1)
         self.expect("Ladefluss bestätigt",True,self.c.confirmed)
+        if kind=="Folgeregel":
+            follow=r["follow_up"]
+            target=next((x for x in self.rules if x["id"]==follow["rule_id"]),None)
+            if not target or not self.c.automatic(target):
+                raise ValueError("Soll aktive automatische Folgeregel · Ist nicht verfügbar")
+            local=self.when.astimezone(ZoneInfo(self.zone))
+            h,m=map(int,follow["time"].split(":"))
+            due=local.replace(hour=h,minute=m,second=0,microsecond=0,fold=0)
+            if due<=local:due+=timedelta(days=1)
+            due=due.astimezone(timezone.utc)
+            if self.end and due>self.end:
+                raise ValueError("Soll Folgeprüfung im Ladefenster · Ist "+due.isoformat())
+            self.set(self.vehicle["soc"],max(0,follow["minimum_soc"]-1))
+            await self.tick((due-self.when).total_seconds()-1)
+            self.expect("Vor Prüfzeit",rid,self.c.owner)
+            await self.tick(1)
+            ready=self.preview(target)["live"]["status"]
+            if ready=="eligible":
+                self.expect("Übernahme zur Prüfzeit",target["id"],self.c.owner)
+                await self.tick(1)
+                self.expect("Kein Rückwechsel",target["id"],self.c.owner)
+            else:
+                self.expect("Folgeregel gesperrt",rid if self.preview(r)["live"]["status"]=="eligible" else None,self.c.owner)
+                self.expect("Hardwarefreigabe bleibt",True,self.c.approved(rid))
+            return
+        if kind=="Fensterpause":
+            await self.c.action({"op":"stop","pause":"window"},None)
+            await self.close()
+            self.c=self.Controller(self,self.entry)
+            self.paused=False
+            await self.c.recover()
+            count=len(self.commands)
+            await self.tick(1)
+            self.expect("Pause nach Neustart","window",self.c.pause)
+            self.expect("Kein Neustart im selben Fenster",count,len(self.commands))
+            await self.tick(max(0,(self.end-self.when).total_seconds()))
+            self.expect("Fenster beendet","",self.c.pause)
+            return
+        if kind=="PV-Stromanpassung":
+            initial=self.c.applied
+            count=len(self.commands)
+            phases=sum(float(self.c.read("current_l"+str(i)))>0 for i in (1,2,3))
+            if initial<=6:
+                self.solar(230*phases*(initial+1)+5)
+                await self.tick(1)
+                self.flow(True)
+                await self.tick(4)
+            before=self.c.applied
+            self.solar(max(0,230*phases*(before-1)+5-1000*r["pv"]["grid_kw"]))
+            await self.tick(1)
+            self.flow(True)
+            await self.tick(4)
+            self.expect("Ladestrom reduziert",True,self.c.applied<before)
+            self.expect("Nur Stromvorgaben",True,all(k==self.ids["set_current"] for k,_ in self.commands[count:]))
+            self.expect("Durchgehend bestätigt",True,self.c.confirmed)
+            await self.c.action({"op":"stop"},None)
+            return
         if kind=="Neustart":
             await self.close()
             self.log("HA-Neustart","Sitzung aus RAM laden")
@@ -311,6 +368,18 @@ class Lab:
             self.expect("Zusätzliche Befehle",0,len(self.commands)-count)
             return
         if kind=="Zeit- und Tarifgrenze":
+            tz=ZoneInfo(self.zone)
+            midnight=(self.when.astimezone(tz)+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+            marks={self.end-timedelta(seconds=1)}
+            while midnight<self.end:
+                marks.update(midnight.astimezone(timezone.utc)+timedelta(seconds=i) for i in (-1,0,1))
+                midnight+=timedelta(days=1)
+            count=len(self.commands)
+            for at in sorted(marks):
+                if self.when<at<self.end:
+                    await self.tick((at-self.when).total_seconds())
+                    self.expect("Durchgehend laden "+at.astimezone(tz).isoformat(),True,self.c.confirmed)
+                    self.expect("Keine Schaltbefehle",count,len(self.commands))
             await self.tick(max(0,(self.end-self.when).total_seconds()))
         elif kind=="Überstrom":
             self.set(self.ids["current_l1"],self.c.applied+self.settings["high_ma"]/1000+0.2)
@@ -376,10 +445,10 @@ def window(rule,price,zone,anchor):
     """Choose a real configured opening within a week, including overnight zones."""
     if __package__:
         from .tariff_engine import resolve_price
-        from .rule_conditions import time_allowed
+        from .rule_conditions import time_allowed, window_profile
     else:
         from tariff_engine import resolve_price
-        from rule_conditions import time_allowed
+        from rule_conditions import time_allowed, window_profile
     profiles=price.get("tariff_profiles",[])
     tariff=rule["tariff"]
     cap=tariff["max_price"]
@@ -394,10 +463,18 @@ def window(rule,price,zone,anchor):
             ids=tariff["zone_ids"]
             if ids is not None and (key or "base_import") not in ids or cap is not None and value>cap:
                 return False
-            if ids is not None:
-                profile=next((p for p in profiles if p["id"]==key),None)
+            profile=window_profile(rule,local,next((p for p in profiles if p["id"]==key),None),profiles)
         return time_allowed(local,rule["start_time"],rule["end_time"],profile)
     edges={start}
+    # Include the offset change itself when a configured hour does not exist.
+    for hour in range(1,8*24+1):
+        instant=start+timedelta(hours=hour)
+        if instant.astimezone(tz).utcoffset()!=(instant-timedelta(hours=1)).astimezone(tz).utcoffset():
+            for n in range(60):
+                boundary=instant-timedelta(minutes=n)
+                if boundary.astimezone(tz).utcoffset()!=(boundary-timedelta(minutes=1)).astimezone(tz).utcoffset():
+                    edges.add(boundary)
+                    break
     boundaries={rule["start_time"],rule["end_time"],"00:00"}
     for p in profiles if tariff["enabled"] else []:
         boundaries.add(p.get("start_time"))
@@ -411,7 +488,8 @@ def window(rule,price,zone,anchor):
     for day in range(9):
         for v in filter(None,boundaries):
             h,m=map(int,v.split(":"))
-            edges.add((start.astimezone(tz)+timedelta(days=day)).replace(hour=h,minute=m).astimezone(timezone.utc))
+            for fold in (0,1):
+                edges.add((start.astimezone(tz)+timedelta(days=day)).replace(hour=h,minute=m,fold=fold).astimezone(timezone.utc))
     ordered=sorted(edges)
     openings=[t for t in ordered if allowed(t) and not allowed(t-timedelta(seconds=1))]
     at=next(iter(openings),start)
@@ -427,7 +505,8 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
         rule["id"]="draft"
     rule["enabled"]=True
     rules=[rule]+[r for r in saved if r is not rule and r["enabled"] and
-                  r["charge_point_id"]==rule["charge_point_id"] and payload.get("combined")]
+                  r["charge_point_id"]==rule["charge_point_id"] and (payload.get("combined") or
+                  rule["follow_up"]["enabled"] and r["id"]==rule["follow_up"]["rule_id"])]
     start,opening,end=window(rule,config.get("price",{}),zone,anchor)
     kinds=["Start und manueller Stopp" if rule["automatic"] or rule["ha_control"] else "Automatik deaktiviert"]
     if rule["automatic"]:
@@ -436,11 +515,15 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
             kinds.extend(["Ladeziel","Verzögerte Fahrzeugmeldung"])
         if rule["pv"]["enabled"]:
             kinds.append("PV-Abfall")
+            if (rule["current_a"] or 0)>6 and not rule["pv"]["dynamic_phase"] and rule["pv"]["grid_kw"]==0:
+                kinds.append("PV-Stromanpassung")
             if rule["pv"]["dynamic_phase"] and rule["current_a"] and rule["current_a"]<=10:
                 kinds.append("Phasenwechsel")
         if opening and end:
-            kinds.append("Zeit- und Tarifgrenze")
-        if len(rules)>1:
+            kinds.extend(["Zeit- und Tarifgrenze","Fensterpause"])
+        if rule["follow_up"]["enabled"]:
+            kinds.append("Folgeregel")
+        if payload.get("combined") and len(rules)>1:
             kinds.append("Prioritäten")
     results=[]
     for kind in kinds:
@@ -449,7 +532,9 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
         results.append(result)
         lab=None
         try:
-            active=rules if kind=="Prioritäten" or rule["follow_up"]["enabled"] else [rule]
+            active=rules if kind=="Prioritäten" else [rule]
+            if rule["follow_up"]["enabled"] and kind!="Prioritäten":
+                active=[rule]+[x for x in rules if x["id"]==rule["follow_up"]["rule_id"]]
             before=kind=="Zeit- und Tarifgrenze"
             offset=1+60*(rule["pv"]["start_min"] or 0) if rule["pv"]["enabled"] else 1
             lab=Lab(base,config,active,rule,attrs,zone,start-timedelta(seconds=offset if before else 0),settings,steps)
