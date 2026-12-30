@@ -65,7 +65,12 @@ try:
         assert page.locator("#existing").inner_text() == "Lokales Protokoll"
 
         assert page.evaluate("start()")
-        page.get_by_text("Speicherfehler × 1").wait_for()
+        row=page.locator('details.log-row[data-id="sample"]')
+        row.locator("summary").get_by_text("Speicherfehler",exact=True).wait_for()
+        assert row.locator("summary b").inner_text()=="Fehler"
+        assert not row.locator("p").last.is_visible()
+        row.locator("summary").click()
+        row.get_by_text("1×",exact=False).wait_for()
         assert page.evaluate("calls.every(m => m.type==='ha_ui_core_alexius30/logs' && m.source==='ha_energy_manager')")
         page.evaluate("document.querySelector('#shared').replaceChildren()")
         page.wait_for_function("subscriptionClosed === 1")
