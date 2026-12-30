@@ -1,3 +1,11 @@
+## 0.9.8b19
+
+- Für die neue Checkbox „Bei HA-Neustart Ladevorgang weiterlaufen lassen“ UI Core 0.1.0b18 installieren. Standardmäßig bleibt sie aus. Bei normalem Herunterfahren oder Neuladen der Integration wird eine eigene Ladung weiterhin beendet.
+- Beim geplanten HA-Neustart bleibt eine bestätigte eigene Ladung mit gültigem go-e-Sitzungszähler und erfolgreich gesicherter Sitzung freigegeben. HA überwacht während des Ausfalls weder SoC und Tarif noch PV und Strom. Für PV-Regeln und zwingende Abschaltgrenzen ausgeschaltet lassen. Die Option begrenzt die Dauer des unbeaufsichtigten Ladens nicht.
+- Die Prüfung beginnt nach dem HA-Start im Hintergrund. Bei plausibler Fortsetzung innerhalb von zehn Minuten übernimmt die Regel ohne erneuten Start. Zähler und Gerätezustand sind Indizien, keine eindeutige Transaktions-ID. Bei unklarer Zuordnung oder längerem Ausfall die Wallbox direkt prüfen und bei Bedarf manuell stoppen.
+- Zeitfenster ohne Endzeit berücksichtigen zusammenhängende günstige Zeiträume über mehrere Tage. Weiterhin gilt die aktuelle Preisgrenze. Unbekannte künftige Sensorpreise sind keine Zusage. Die Modellrechnung berücksichtigt den Energiebedarf und die jeweiligen Teilpreise.
+- Gemeinsame Tests für Kalendergrenzen, Neustart mit und ohne Freigabe, veränderte Zähler, Ladeziel und Tarifende. Bei gleichem Sollwert ist eine unterbrechungsfreie Übernahme durch eine nachrangige Regel möglich.
+
 ## 0.9.8b18
 
 - Nachtfenster und Folgeprüfungen berücksichtigen Tageswechsel, Tarifwechsel und Zeitumstellung. Ein explizites Regelende ist exklusiv. Tarifprofile behalten ihre letzte volle Minute. Für ein Ende um 06:00 Uhr daher 05:59 als letzte Tarifminute oder 06:00 als Regelende wählen.

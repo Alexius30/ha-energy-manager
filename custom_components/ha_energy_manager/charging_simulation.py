@@ -50,6 +50,7 @@ def simulate(rule, point, vehicle, physical, checks, live, windows, power_kw, so
     if not bad and connected and not rule["pv"]["enabled"] and all(isinstance(v,(int,float)) and isfinite(v) for v in (soc,target,capacity,power_kw,efficiency)) and power_kw>0 and capacity>0 and 0<efficiency<=100:
         remaining=max(0,(target-soc)*capacity/100/(efficiency/100))
         required=remaining
+        cost=0.0
         start=None
         finish=None
         for w in windows:
@@ -60,9 +61,11 @@ def simulate(rule, point, vehicle, physical, checks, live, windows, power_kw, so
                 duration=min((r-l).total_seconds(),remaining/power_kw*3600)
                 end=l+timedelta(seconds=duration)
                 modeled.append({**w,"status":"eligible","end":end.isoformat(),"reason":"Modellierte Ladung bis Ziel-SoC"})
+                if w.get("price") is None:cost=None
+                elif cost is not None:cost+=duration/3600*power_kw*w["price"]
                 remaining=max(0,remaining-duration/3600*power_kw)
                 if remaining<=1e-8:finish=end
                 if end<r:modeled.append({**w,"start":end.isoformat(),"status":"outside","reason":"Ziel-SoC im Modell erreicht"})
             else:modeled.append({**w,"status":"outside","reason":"Ziel-SoC im Modell erreicht"} if remaining<=1e-8 else w)
-        estimate={"start":start.isoformat() if start else None,"finish":finish.isoformat() if finish else None,"energy_kwh":round(required,2),"duration_min":round(required/power_kw*60),"soc":soc,"target":target,"efficiency":efficiency,"capacity_kwh":capacity}
+        estimate={"cost_eur":round(cost,4) if cost is not None and finish else None,"start":start.isoformat() if start else None,"finish":finish.isoformat() if finish else None,"energy_kwh":round(required,2),"duration_min":round(required/power_kw*60),"soc":soc,"target":target,"efficiency":efficiency,"capacity_kwh":capacity}
     return {"trace":trace,"readings":readings,"estimate":estimate,"windows":modeled or windows,"mode":"simulation","permitted":permitted}

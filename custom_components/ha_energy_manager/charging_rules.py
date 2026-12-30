@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 try:
     from .charging_simulation import simulate
     from .charging_limits import point_capabilities, require_setpoint
-    from .rule_conditions import modules, window_profile, time_allowed, follow_up_check, nominal_pv_options
+    from .rule_conditions import modules, boundaries, window_context, time_allowed, follow_up_check, nominal_pv_options
     from .tariff_forecast import build_tariff_forecast
     from .storage_protection import preview_from_config
     from .ev_state import effective_limits, point_state
@@ -17,7 +17,7 @@ try:
 except ImportError:
     from charging_simulation import simulate
     from charging_limits import point_capabilities, require_setpoint
-    from rule_conditions import modules, window_profile, time_allowed, follow_up_check, nominal_pv_options
+    from rule_conditions import modules, boundaries, window_context, time_allowed, follow_up_check, nominal_pv_options
     from tariff_forecast import build_tariff_forecast
     from storage_protection import preview_from_config
     from ev_state import effective_limits, point_state
@@ -68,7 +68,9 @@ def validate_rule(raw, previous=None):
         clean={k:v for k,v in clean.items() if k=="soc"}
         raw={**raw,"automatic":False,"tariff":{},"pv":{},"follow_up":{}}
     tariff,pv,follow,control = modules(raw, clean, number)
-    return dict(manual_program=manual,automatic=raw.get("automatic") is True,id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
+    keep=raw.get("keep_on_restart",False)
+    if type(keep) is not bool:raise ValueError("Neustartoption muss wahr/falsch sein.")
+    return dict(keep_on_restart=keep,manual_program=manual,automatic=raw.get("automatic") is True,id=previous["id"] if previous else uuid4().hex, revision=previous["revision"]+1 if previous else 1,
                 version=2, tariff=tariff, pv=pv, follow_up=follow, ha_control=control, name=name, charge_point_id=string("charge_point_id"), priority=int(priority) if priority is not None else None,
                 conditions=clean, start_time=start, end_time=end, phase=phase, current_a=current,
                 enabled=False, status="inactive")
@@ -203,10 +205,13 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     current_tariff = forecast["current"]["import"]
     current_price = current_tariff["price_eur_kwh"] if current_tariff["source"] != "fallback" else None
     local=now.astimezone(ZoneInfo(zone))
-    profiles=list(price_profiles.values())
-    def context(moment,key):
-        return window_profile(rule,moment,price_profiles.get(key),profiles)
+    context=window_context(rule,price_config)
     profile=context(local,current_tariff.get("id"))
+    # A running session proves that the start gate was passed. Live prices
+    # still have to qualify. Never invent a future sensor reading.
+    if (price_config.get("source")=="ha_entity" and rule["start_time"] and not rule["end_time"]
+            and (runtime or {}).get("active_tariff_rule")==rule["id"]):
+        profile={"carry":True,"start_time":rule["start_time"]}
     window_rule={**rule,"conditions":{},"pv":{"enabled":False}}
     window_status=evaluate(window_rule,local,price=current_price,tariff_id=current_tariff.get("id"),profile=profile)[0]
     live = evaluate(rule, local, price=current_price, pv=budget.get("pv_w"), tariff_id=current_tariff.get("id"), profile=profile,pv_observation=(runtime or {}).get(rule["id"]),
@@ -216,12 +221,22 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
     # Forecast never extrapolates reactive inputs. Split at minute and exact tariff boundaries.
     windows = []
     z = ZoneInfo(zone)
+    if uses_time and not live_only:
+        from bisect import bisect_right
+        edges=boundaries(now,now+timedelta(hours=48),z,(rule["start_time"],rule["end_time"]),price_profiles.values())
     for segment in ([] if live_only else forecast["lanes"]["import"]):
         left, end = (datetime.fromisoformat(segment[k]) for k in ("start","end"))
         price = segment["tariff"]["price_eur_kwh"]
         while left < end:
-            right = min(end,left.replace(second=0,microsecond=0)+timedelta(minutes=1)) if uses_time else end
-            status, reason = evaluate(rule,left.astimezone(z),price=price,tariff_id=segment["tariff"].get("id"),profile=context(left.astimezone(z),segment["tariff"].get("id")),future=True)
+            right = min(end,edges[bisect_right(edges,left)]) if uses_time else end
+            moment=left.astimezone(z)
+            key=segment["tariff"].get("id")
+            window=context(moment,key)
+            if (price_config.get("source")=="ha_entity" and key=="base_import" and price is None
+                    and rule["tariff"]["max_price"] is not None and rule["start_time"] and not rule["end_time"]
+                    and (moment.date()>local.date() or (runtime or {}).get("active_tariff_rule")==rule["id"])):
+                window={"carry":True}
+            status,reason=evaluate(rule,moment,price=price,tariff_id=key,profile=window,future=True)
             if windows and (windows[-1]["status"],windows[-1]["reason"],windows[-1]["price"],windows[-1]["tariff_id"]) == (status,reason,price,segment["tariff"].get("id")):
                 windows[-1]["end"] = right.isoformat()
             else:
@@ -260,7 +275,18 @@ def preview_rule(rule, config, get_state, zone, now=None, has_service=None, reco
                 power_kw=power,energy_upper_kwh=energy,grid_cost_upper_eur=cost,activation_allowed=False,activation_reason=ACTIVATION_LOCK)
 
 
-def update_rules(records, payload):
+def anchor_window(rule,previous,instant,zone):
+    """A new start-only rule cannot inherit a whole cheap day before its first start."""
+    if rule["start_time"] and not rule["end_time"] and rule["tariff"]["enabled"]:
+        same=previous and all(previous.get(k)==rule[k] for k in ("start_time","end_time","tariff"))
+        if same and previous.get("window_since"):
+            rule["window_since"]=previous["window_since"]
+        elif not same:
+            rule["window_since"]=instant.astimezone(ZoneInfo(zone)).date().isoformat()
+    return rule
+
+
+def update_rules(records, payload, *, instant=None, zone=None):
     """Optimistic per-list revision; caller persists atomically under store lock."""
     if not isinstance(payload,dict) or payload.get("revision") != records["revision"]:
         raise ValueError("Regelliste geändert. Bitte neu laden.")
@@ -286,6 +312,7 @@ def update_rules(records, payload):
         if not old and len(rules) >= MAX_RULES:
             raise ValueError("Regellimit erreicht.")
         new = validate_rule(raw,old)
+        if instant and zone:anchor_window(new,old,instant,zone)
         occupied = {r["priority"] for r in rules if r is not old}
         if new["priority"] is None:
             new["priority"] = old["priority"] if old and old["priority"] not in occupied else next(n for n in range(1,MAX_RULES+1) if n not in occupied)

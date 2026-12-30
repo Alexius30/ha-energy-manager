@@ -51,15 +51,33 @@ def delay(now, rules, price, zone):
     return min(10,seconds)
 
 
+def after_start(hass,entry,activate):
+    """Do not let recovery participate in HA's startup task barrier."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import callback, CoreState
+
+    @callback
+    def started(_event=None):
+        if entry.get("shutting_down") or "charging_start" in entry:return
+        entry["charging_start"]=hass.async_create_background_task(
+            activate(),"Energy Manager charging startup",eager_start=False)
+
+    if hass.state is CoreState.running:
+        started()
+        return lambda:None
+    return hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED,started)
+
+
 class Schedule:
     def __init__(self,hass,entry,check):
         self.hass,self.entry,self.check = hass,entry,check
         self.controller = entry["controller"]
-        self.timer = self.unsubscribe = None
+        self.timer = self.unsubscribe = self.task = None
         self.running = self.pending = self.closed = False
         self.due = monotonic()
 
     def configure(self):
+        if self.closed:return
         from homeassistant.helpers.event import async_track_state_change_event
         from homeassistant.core import callback
         from .ev_state import referenced_entities
@@ -93,6 +111,7 @@ class Schedule:
         self.wake()
 
     def stop(self):
+        if self.closed:return
         self.closed = True
         if self.timer:
             self.timer.cancel()
@@ -117,7 +136,7 @@ class Schedule:
         self.timer = None
         if not self.closed:
             self.running = True
-            self.hass.async_create_background_task(self.run(), "Energy Manager rule check", eager_start=False)
+            self.task=self.hass.async_create_background_task(self.run(), "Energy Manager rule check", eager_start=False)
 
     async def run(self):
         seconds = 10

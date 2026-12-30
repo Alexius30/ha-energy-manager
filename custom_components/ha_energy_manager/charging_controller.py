@@ -198,7 +198,7 @@ class ChargingController:
 
     async def reconcile(self):
         self.central("trace","debug",subject="Automatik",category="trace")
-        if self.entry.get("shutting_down"):return
+        if self.entry.get("shutting_down") or not self.entry.get("charging_ready",True):return
         rules=self.entry["stored_data"].get("charging_rules",{}).get("rules",[])
         if self.decisions:
             for removed in self.decisions.keys()-{r["id"] for r in rules}:
@@ -270,6 +270,18 @@ class ChargingController:
             if self.pause=="plug" and state["connected"] is False and not state["conflict"]:
                 self.pause="unplugged"
                 await self.persist()
+            if self.resume and (proof:=self.saved_session.get("continuity")) and self.wall_time()-proof["at"]>600:
+                self.resume=None
+                self.pause="plug"
+                self.pause_point=point["id"]
+                self.decision(rule,"Sitzung binnen 10 min bestätigt","Zeit überschritten · Wallbox prüfen",True)
+                if self.record:
+                    self.record.update(end=self.wall_time(),status="Überwachung unterbrochen")
+                    self.db.save(self.record)
+                    self.record=None
+                await self.persist()
+                await self.checkpoint()
+                return
             if self.resume and state["connected"] is False and not state["conflict"]:
                 if self.record:
                     self.record.update(end=self.wall_time(),status="Abgebrochen")
@@ -298,7 +310,8 @@ class ChargingController:
                         require(self.saved_session["rule"]["id"]==rid and self.saved_session["revision"]==rule["revision"],"Sitzung geändert · Neustart prüfen")
                         self.rule=self.saved_session["rule"]
                         if self.rule["phase"]:self.phase=self.point["bindings"]["set_phase"]["mapping"][self.rule["phase"]]
-                        if self.record:
+                        if self.record and not self.saved_session.get("loaded"):
+                            self.saved_session["loaded"]=True
                             rows=await self.db.flush("SELECT data FROM charges WHERE id=?",(self.record["id"],))
                             if rows:self.record=json.loads(rows[0][0])
                             if self.record.get("end"):
@@ -306,6 +319,19 @@ class ChargingController:
                                 self.record=None
                                 await self.checkpoint()
                                 return
+                    proof=self.saved_session.get("continuity") if self.resume else None
+                    if proof:
+                        if self.rule.get("keep_on_restart") and self.read("enable")=="On":
+                            adopted=await self.adopt(proof)
+                            if adopted is not False:return
+                        self.resume=None
+                        self.pause="plug"
+                        self.pause_point=point["id"]
+                        self.finish("Neustart · Zuordnung unklar")
+                        self.decision(rule,"Fortlaufende eigene Sitzung","Keine sichere Zuordnung · Wallbox prüfen",True)
+                        await self.persist()
+                        await self.checkpoint()
+                        return
                     result=await self.preview()
                     eligible=result["live"]["status"]=="eligible"
                     if self.resume and not self.automatic(rule) and self.idle():
@@ -365,10 +391,92 @@ class ChargingController:
                         self.message=self.last_error=str(exc)
                         self.event(rule["name"]+" · "+str(exc),"WARNING")
 
-    async def checkpoint(self,rid=None):
+    def continuity(self):
+        """Read go-e session evidence. Total energy alone cannot identify a charge."""
+        state=self.check()
+        values=state["readings"]
+        session=values["energy_session"]
+        meter=session["entity_id"]
+        if (session["quality"]!="valid" or session["value"]<=0 or
+                not meter.endswith("_energy_charged") or meter.endswith("_total_energy_charged") or
+                getattr(self.registry().async_get(meter),"device_id",None)!=self.device):
+            return None
+        for entity in (*self.ids.values(),meter):
+            if self.hass.states.get(entity).attributes.get("restored"):return None
+        if (self.read("enable")!="On" or self.read("allowed")!="on" or
+                self.read("status")!="Charging" or values["power"]["value"]<self.opts.get("watts",300)
+                or state["active_phases"] not in (1,3)):
+            return None
+        return dict(at=self.wall_time(),device=self.device,session=session["value"],
+                    total=values["energy_total"]["value"],current=self.read("set_current"),
+                    phase=self.read("set_phase") if "set_phase" in self.ids else None,
+                    phases=state["active_phases"])
+
+    async def shutdown(self,restart):
+        """Called once for a planned restart, full shutdown or integration unload."""
+        if self.entry.get("charging_stopped"):return
+        self.entry["charging_stopped"]=True
+        self.entry["shutting_down"]=True
+        boot=self.entry.get("charging_start")
+        if boot and not boot.done():
+            boot.cancel()
+            await asyncio.gather(boot,return_exceptions=True)
+        async with self.lock:
+            if not self.owner:return
+            if (restart and self.rule.get("keep_on_restart") and self.running and self.confirmed
+                    and self.owns_release and not self.cancelled and self.record and not self.pause
+                    and self.entry.get("session_store")):
+                try:
+                    proof=self.continuity()
+                    if proof and proof["current"]==self.applied and proof["phase"]==self.phase:
+                        self.event("HA-Neustart · Freigabe bleibt bestehen")
+                        await self.checkpoint(self.owner,proof)
+                        await self.end_monitor()
+                        return
+                except Exception as exc:
+                    self.event(f"Neustart · Soll Sitzung gesichert · Ist {exc}","WARNING")
+                else:
+                    self.event("Neustart · Soll bestätigte Sitzung mit Zähler · Ist Nachweis fehlt, kontrollierter Stopp","WARNING")
+            await self.stop("Unterbrochen")
+
+    async def adopt(self,proof):
+        """Never send a command until the old session has been identified."""
+        if proof.get("interrupted"):return False
+        now=self.continuity()
+        if not now:return None
+        elapsed=now["at"]-proof["at"]
+        if not 0<=elapsed<=600:return False
+        if any(now[k]!=proof[k] for k in ("device","current","phase","phases")):return False
+        if not self.record:return False
+        if self.dynamic():self.phase=proof["phase"]
+        if now["phase"]!=self.phase:return False
+        delta=now["session"]-proof["session"]
+        if delta<0 or delta>self.point["installation_max_power_kw"]*elapsed/3600*1.15+.05:return False
+        if proof["total"] is not None:
+            if now["total"] is None or abs(now["total"]-proof["total"]-delta)>.05:return False
+        # A restored snapshot without further meter movement proves nothing.
+        if not delta:
+            self.message="Neustart · Warte auf aktuelle Sitzungsenergie"
+            return None
+        require_setpoint({**self.rule,"current_a":now["current"]},
+                         {self.point["id"]:point_capabilities(self.point,self.saved[3],self.hass.states.get)})
+        self.original=self.saved_session["original"]
+        self.applied=now["current"]
+        self.started=self.release_at=self.clock()
+        self.owner=self.rid
+        self.resume=None
+        self.running=self.confirmed=self.owns_release=True
+        self.source="HA-Neustart"
+        self.event("HA-Neustart · Bestehende Ladung wieder überwacht")
+        self.start_monitor()
+        self.notify()
+        await self.checkpoint(self.rid)
+        return True
+
+    async def checkpoint(self,rid=None,proof=None):
         store=self.entry.get("session_store")
         if store:
-            await store.async_save({"id":rid,"revision":self.inputs(rid)[0]["revision"],"record":deepcopy(self.record),"rule":self.rule,"original":self.original} if rid else {})
+            await store.async_save({"continuity":proof,"id":rid,"revision":self.inputs(rid)[0]["revision"],"record":deepcopy(self.record),"rule":self.rule,"original":self.original} if rid else {})
 
     async def recover(self):
         marker=await self.entry["session_store"].async_load()
@@ -563,6 +671,13 @@ class ChargingController:
 
     def observe_release(self,entity,old,new):
         # A fresh On after a manual interruption is never our earlier release.
+        if self.resume and new in ("Off","Neutral") and self.saved_session.get("continuity"):
+            try:
+                point=self.inputs(self.resume)[2]
+                if point["bindings"]["enable"]["entity_id"]==entity:
+                    self.saved_session["continuity"]["interrupted"]=True
+            except (KeyError,ValueError):
+                self.saved_session["continuity"]["interrupted"]=True
         if getattr(self,"ids",{}).get("enable")==entity and old=="On" and new!="On":
             self.release_generation+=1
             self.owns_release=False
@@ -644,9 +759,15 @@ class ChargingController:
         require(self.idle() and self.read("set_current")==current and
                 (not self.rule["phase"] or self.read("set_phase")==self.phase),"Sollwerte nicht bestätigt.")
 
+    def live_runtime(self):
+        states=self.entry["rule_tracker"].states
+        if self.running and self.owns_release and self.rule["tariff"]["enabled"]:
+            return {**states,"active_tariff_rule":self.rid}
+        return states
+
     async def preview(self):
         data={**self.entry["stored_data"],"app_config":self.saved[1]}
-        result=await self.calculate(self.hass,data,self.rule,self.entry["rule_tracker"].states,live_only=True)
+        result=await self.calculate(self.hass,data,self.rule,self.live_runtime(),live_only=True)
         self.check()
         if not result["ready"]:
             problems=[c for c in result["checks"] if c["status"]!="ready"]
@@ -663,6 +784,8 @@ class ChargingController:
 
     async def action(self,payload,user):
         op=payload["op"]
+        if op not in ("status","history","logs","frontend_error","stop"):
+            require(self.entry.get("charging_ready",True) and not self.entry.get("shutting_down"),"Ladesteuerung noch nicht bereit.")
         if op=="frontend_error":
             route=payload.get("route","")
             require(isinstance(route,str) and route.startswith("/api/ha_energy_manager/") and len(route)<100,"Ungültige Route")
@@ -867,6 +990,7 @@ class ChargingController:
 
     async def trigger(self,rid,enabled,domain):
         """Re-use a tested revision only in the same HA runtime."""
+        require(self.entry.get("charging_ready",True) and not self.entry.get("shutting_down"),"Ladesteuerung noch nicht bereit.")
         if not enabled and self.owner==rid:
             await self.action({"op":"stop"},None)
             return
@@ -882,9 +1006,9 @@ class ChargingController:
         require(not self.ticket and not self.testing,"Hardwareprüfung läuft.")
         require(self.approved(rid),"Regel erneut prüfen und freigeben.")
         approved=self.inputs(rid)
-        if domain in (None,"automatic"):
+        if domain in (None,"automatic","fallback"):
             require(self.automatic(approved[0]),"Automatik deaktiviert.")
-        if domain:
+        if domain and domain!="fallback":
             require(domain in ("automatic","resume") or approved[0]["ha_control"] in (domain,"both"),"Bedienung deaktiviert.")
             if self.owner:
                 require(approved[2]==self.point and (approved[0]["priority"] or 99999)<(self.rule["priority"] or 99999),
@@ -898,14 +1022,14 @@ class ChargingController:
             candidate.prepare(rid)
             preview=await candidate.preview()
             live=preview["live"]
-            if live["status"]!="eligible" and domain in (None,"automatic"):
+            if live["status"]!="eligible" and domain in (None,"automatic","fallback"):
                 self.decision(candidate.rule,"Wechsel möglich",live["reason"])
                 return False
             require(live["status"]=="eligible","Neue Regel ist derzeit nicht ladebereit.")
             current,phase=(candidate.pv_setting(live["pv_options"]) if candidate.rule["pv"]["enabled"]
                            else (candidate.rule["current_a"],candidate.phase))
         except ValueError as exc:
-            if domain not in (None,"automatic"):raise
+            if domain not in (None,"automatic","fallback"):raise
             self.decision(approved[0],"Wechsel möglich",str(exc),True)
             return False
         require(not self.cancelled and not self.entry.get("shutting_down")
@@ -1058,7 +1182,7 @@ class ChargingController:
                                 self.missing_event=self.event("Rückmeldung fehlt · "+", ".join(missing),"WARNING")
                             if self.clock()-self.missing_since<self.opts["missing"]:
                                 result=await self.calculate(self.hass,self.entry["stored_data"],self.rule,
-                                                            self.entry["rule_tracker"].states,live_only=True)
+                                                            self.live_runtime(),live_only=True)
                                 if (not self.inputs(self.rid)[0]["enabled"] or result["live"]["window_status"]!="eligible"
                                         or result["live"]["reason"]=="Ladeziel erreicht"):
                                     await self.stop("Beendet")
@@ -1092,6 +1216,12 @@ class ChargingController:
                     if not self.automatic(self.rule) and self.running and live["reason"] not in ("Ladeziel erreicht","Außerhalb des Zeitfensters") and live["status"]=="outside":
                         live={**live,"status":"eligible"}
                     if live["status"]!="eligible":
+                        if self.running and self.automatic(self.rule) and live["reason"]!="Ladeziel erreicht":
+                            for rid,inputs in sorted(self.approvals.items(),key=lambda x:x[1][0]["priority"] or 101):
+                                if rid==self.owner or inputs[2]!=self.point or not self.automatic(inputs[0]):continue
+                                if await self.transfer(rid,"fallback"):break
+                            else:rid=None
+                            if rid is not None:continue
                         self.event("Beendet · "+self.message)
                         await self.stop("Erfolgreich" if self.message=="Ladeziel erreicht" else "Beendet")
                         return

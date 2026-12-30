@@ -1,11 +1,13 @@
 """Reusable, independently optional rule conditions; no device commands."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+import json
 from math import isfinite
 try:
-    from .tariff_engine import profile_matches
+    from .tariff_engine import resolve_price
     from .charging_limits import rated_power_limits_kw, nominal_power_limit_kw
 except ImportError:
-    from tariff_engine import profile_matches
+    from tariff_engine import resolve_price
     from charging_limits import rated_power_limits_kw, nominal_power_limit_kw
 
 def modules(raw, conditions, number):
@@ -52,32 +54,75 @@ def modules(raw, conditions, number):
         raise ValueError("Ungültige HA-Bedienung.")
     return tariff,pv,follow,controls
 
-def window_profile(rule, moment, active, profiles):
-    """Keep the original overnight boundary when another allowed zone wins.
-    Actual price and zone eligibility always come from the winning profile.
-    """
+def boundaries(start, end, zone, times, profiles=()):
+    """UTC instants where a local rule or the winning tariff can change."""
+    edges={start,end}
+    times=set(times)|{"00:00"}
+    for p in profiles:
+        if p.get("direction")!="import" or not p.get("enabled",True):continue
+        times.add(p.get("start_time"))
+        h,m=map(int,p.get("end_time","23:59").split(":"))
+        times.add(f"{(h+(m==59))%24:02}:{(m+1)%60:02}")
+        for key in ("effective_at","effective_to"):
+            if p.get(key):
+                edges.add(datetime.fromisoformat(p[key]).astimezone(timezone.utc))
+    day=start.astimezone(zone).date()
+    while day<=end.astimezone(zone).date():
+        midnight=datetime(day.year,day.month,day.day,tzinfo=zone)
+        tomorrow=midnight+timedelta(days=1)
+        for v in filter(None,times):
+            h,m=map(int,v.split(":"))
+            for fold in (0,1):
+                edges.add(midnight.replace(hour=h,minute=m,fold=fold).astimezone(timezone.utc))
+        if tomorrow.utcoffset()!=midnight.utcoffset():
+            left,right=midnight.astimezone(timezone.utc),tomorrow.astimezone(timezone.utc)
+            while right-left>timedelta(minutes=1):
+                mid=left+timedelta(minutes=int((right-left).total_seconds()//120))
+                if mid.astimezone(zone).utcoffset()==midnight.utcoffset():left=mid
+                else:right=mid
+            edges.add(right)
+        day=tomorrow.date()
+    return sorted(t for t in edges if start<=t<=end)
+
+
+@lru_cache(maxsize=64)
+def _carry_until(day,zone,start,ids,cap,base,encoded):
+    """First tariff gap across midnight after yesterday’s start, independent of zone names."""
+    profiles=json.loads(encoded)
+    midnight=datetime(day.year,day.month,day.day,tzinfo=zone)
+    h,m=map(int,start.split(":"))
+    left=midnight.astimezone(timezone.utc)-timedelta(microseconds=1)
+    right=midnight.replace(hour=h,minute=m).astimezone(timezone.utc)
+    for at in boundaries(left,right,zone,(),profiles):
+        value,key=resolve_price(profiles,at.astimezone(zone),"import",base or 0)
+        if ids is not None and (key or "base_import") not in ids:return at
+        if cap is not None and (key is None and base is None or value>cap):return at
+    return right
+
+
+def window_context(rule,price):
+    """Resolve once per preview. Unknown sensor prices never authorize a carry."""
     tariff=rule["tariff"]
-    if not tariff["enabled"]:
-        return None
     start=rule["start_time"]
-    if start and not rule["end_time"] and moment.strftime("%H:%M")<start:
+    profiles=price.get("tariff_profiles",[])
+    by_id={p["id"]:p for p in profiles if p.get("direction")=="import"}
+    carry=bool(tariff["enabled"] and start and not rule["end_time"])
+    if carry:
+        base=price.get("import_price") if price.get("source")=="manual" else None
         ids=tariff["zone_ids"]
-        cap=tariff["max_price"]
-        for p in reversed(profiles):
-            if p.get("start_time","00:00")<=p.get("end_time","23:59"):
-                continue
-            if ids is not None and p["id"] not in ids or cap is not None and p["price_eur_kwh"]>cap:
-                continue
-            if profile_matches(p,moment,"import"):
-                return p
-        # A tariff split at midnight can also have a separate morning zone.
-        if active and active.get("start_time")=="00:00" and active.get("end_time","23:59")<start:
-            previous=moment.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(minutes=1)
-            for p in reversed(profiles):
-                if (p.get("start_time","00:00")>"00:00" and profile_matches(p,previous,"import")
-                        and (ids is None or p["id"] in ids) and (cap is None or p["price_eur_kwh"]<=cap)):
-                    return {**active,"start_time":p["start_time"]}
-    return active
+        key=(start,None if ids is None else tuple(ids),tariff["max_price"],base,json.dumps(list(by_id.values()),sort_keys=True))
+    def context(moment,zone_id):
+        if not tariff["enabled"]:return None
+        active=by_id.get(zone_id)
+        if carry and not reached(moment,start):
+            if rule.get("window_since")==moment.date().isoformat() and not (
+                    active and active.get("start_time","00:00")>active.get("end_time","23:59")):
+                return active
+            until=_carry_until(moment.date(),moment.tzinfo,*key)
+            if moment.astimezone(timezone.utc)<until:
+                return {"carry":True,"start_time":start}
+        return active
+    return context
 
 
 def reached(moment,value):
@@ -92,6 +137,7 @@ def reached(moment,value):
 
 def time_allowed(moment,start,end,profile=None):
     """Rule boundaries are half-open. Tariff end retains its inclusive minute."""
+    if (profile or {}).get("carry"):return True
     if start and end:
         if start==end:return False
         after,before=reached(moment,start),not reached(moment,end)
