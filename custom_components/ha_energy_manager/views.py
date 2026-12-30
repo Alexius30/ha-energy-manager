@@ -301,9 +301,9 @@ class EnergyConfigView(HomeAssistantView):
             })
             try:
                 coordinator.configure_ev_tracking()
-                entry["schedule"].configure()
-                if tracker:=entry.get("rule_tracker"):
-                    tracker.configure()
+                if entry.get("charging_ready"):
+                    entry["schedule"].configure()
+                    entry["rule_tracker"].configure()
                 await coordinator.async_request_refresh()
             except Exception:
                 _LOGGER.exception("Configuration saved; refreshing live readings failed")
@@ -680,7 +680,7 @@ class ChargingRulesView(HomeAssistantView):
                 finally:
                     entry["lab_busy"]=False
             if payload.get("action")=="plan":
-                result=await calculate(self.hass,entry["stored_data"],runtime=getattr(entry.get("rule_tracker"),"states",{}))
+                result=await calculate(self.hass,entry["stored_data"],runtime=entry["controller"].live_runtime())
                 state=entry["controller"].state()
                 approved=state["approved"]
                 result["rules"]=[r for r in result["rules"] if r["enabled"]]
@@ -699,7 +699,7 @@ class ChargingRulesView(HomeAssistantView):
                 data=entry["stored_data"]
                 caps=all_capabilities(data.get("app_config",{}),self.hass.states.get)
                 if payload.get("action")=="save": require_setpoint(validate_rule(payload.get("rule")),caps)
-                records=update_rules(data.get("charging_rules",{"revision":0,"rules":[]}),payload)
+                records=update_rules(data.get("charging_rules",{"revision":0,"rules":[]}),payload,instant=datetime.now(timezone.utc),zone=self.hass.config.time_zone)
                 candidate={**data,"charging_rules":records}
                 try:
                     await entry["store"].async_save(candidate)
@@ -721,7 +721,7 @@ class ChargingPreviewView(HomeAssistantView):
         self.hass = hass
 
     async def post(self, request):
-        from .charging_rules import validate_rule, preview_rule
+        from .charging_rules import validate_rule, anchor_window
         if not request["hass_user"].is_admin:
             raise web.HTTPForbidden()
         entry = _stored_entry(self.hass)
@@ -733,6 +733,8 @@ class ChargingPreviewView(HomeAssistantView):
             rule=validate_rule(raw)
             if isinstance(raw.get("id"),str):
                 rule["id"]=raw["id"]
+            old=next((r for r in entry["stored_data"].get("charging_rules",{}).get("rules",[]) if r["id"]==rule["id"]),None)
+            anchor_window(rule,old,datetime.now(timezone.utc),self.hass.config.time_zone)
             result=await calculate(self.hass,entry["stored_data"],rule)
         except (ValueError, TypeError, KeyError) as err:
             raise web.HTTPBadRequest(text=str(err)) from err

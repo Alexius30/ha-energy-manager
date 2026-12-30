@@ -177,6 +177,8 @@ def read_binding(binding, spec, get_state, now=None):
     result = dict(entity_id=entity, value=None, unit=spec["unit"], quality="not_configured" if not entity else "unavailable", updated_at=None)
     if not state:
         return result
+    if state.attributes.get("restored") is True:
+        return {**result,"quality":"unavailable","raw":"restored"}
     if state.state in ("unknown", "unavailable"):
         return {**result, "quality": state.state, "raw": state.state}
     stamp = getattr(state, "last_reported", None) or getattr(state, "last_updated", None)

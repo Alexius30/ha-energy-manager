@@ -37,7 +37,7 @@ def virtual_controller(base):
             return self.hass
 
         async def calculate(self, hass, data, rule, runtime, **kwargs):
-            result = hass.preview(rule)
+            result = hass.preview(rule,runtime)
             hass.log("Regelprüfung", rule["name"], result["live"]["reason"])
             return result
 
@@ -61,6 +61,7 @@ class Lab:
     def __init__(self, base, config, rules, selected, attrs, zone, when, settings, steps):
         self.config, self.rules, self.rule = config, rules, selected
         self.zone, self.when, self.steps = zone, when, steps
+        self.end=None
         self.elapsed = 1
         self.Controller = virtual_controller(base)
         self.states = {}
@@ -171,9 +172,9 @@ class Lab:
             if value=="Off":
                 self.flow(False)
 
-    def preview(self,r):
+    def preview(self,r,runtime=None):
         return preview_rule(r,self.config,self.states.get,self.zone,self.when,lambda *_:True,
-                            self.rules,runtime=self.runtime,live_only=True)
+                            self.rules,runtime=runtime if runtime is not None else self.c.live_runtime(),live_only=True)
 
     async def pause(self):
         self.paused=True
@@ -219,6 +220,45 @@ class Lab:
             await asyncio.gather(self.c.task,return_exceptions=True)
             self.log("Testende","Überwachung beendet")
 
+    def meters(self,energy):
+        for role,kwh in (("energy_session",energy),("energy_total",70+energy)):
+            entity=self.ids.get(role)
+            if entity:
+                unit=self.attrs.get(entity,{}).get("unit_of_measurement","kWh")
+                self.set(entity,kwh*1000 if unit=="Wh" else kwh,unit)
+
+    async def restart(self,kind):
+        self.meters(2)
+        self.log("HA-Neustart","Geplantes Herunterfahren")
+        count=len(self.commands)
+        await self.c.shutdown(True)
+        keep=self.rule.get("keep_on_restart",False)
+        self.expect("Freigabe im Neustart","On" if keep else "Off",self.c.read("enable"))
+        if keep:self.expect("Keine Unterbrechung",count,len(self.commands))
+        seconds=720 if kind=="Langer Ausfall" else 120
+        self.when+=timedelta(seconds=seconds)
+        self.elapsed+=seconds
+        self.log("HA gestartet",f"Nach {seconds} Sekunden")
+        self.meters(2+float(self.c.read("power"))*seconds/3600000)
+        if kind=="Ziel beim Neustart":self.set(self.vehicle["soc"],self.target)
+        if kind=="Manueller Wechsel":self.meters(.01)
+        self.entry={k:v for k,v in self.entry.items() if k not in ("shutting_down","charging_stopped")}
+        self.c=self.Controller(self,self.entry)
+        self.paused=False
+        await self.c.recover()
+        await self.tick()
+        if kind in ("Langer Ausfall","Manueller Wechsel"):
+            self.expect("Keine Übernahme",None,self.c.owner)
+            self.expect("Keine Hardwarebefehle",count,len(self.commands))
+        elif kind=="Ziel beim Neustart" or self.end and self.when>=self.end:
+            self.expect("Ladeende nach Wiederanlauf","Off",self.c.read("enable"))
+        else:
+            self.expect("Ursprüngliche Regel",self.rule["id"],self.c.owner)
+            self.expect("Freigabe nach Wiederanlauf","On",self.c.read("enable"))
+            if keep:
+                self.expect("Ohne erneute Freigabe",count,len(self.commands))
+                self.expect("Überwachung aktiv",True,self.c.confirmed)
+
     async def scenario(self,kind):
         r=self.rule
         rid=r["id"]
@@ -245,7 +285,7 @@ class Lab:
             await self.tick(60*(r["pv"]["start_min"] or 0))
         else:
             await self.tick()
-        if kind=="Zeit- und Tarifgrenze":
+        if kind=="Zeit- und Tarifgrenze" and self.opening:
             self.expect("Vor Fensterbeginn",None,self.c.owner)
             await self.tick(1)
         if kind=="Prioritäten":
@@ -299,6 +339,11 @@ class Lab:
         await self.tick(1)
         await self.tick(self.settings["stable"]+1)
         self.expect("Ladefluss bestätigt",True,self.c.confirmed)
+        if kind in ("Geplanter Neustart","Ziel beim Neustart","Manueller Wechsel","Langer Ausfall","Tarifende beim Neustart"):
+            if kind=="Tarifende beim Neustart":
+                await self.tick(max(0,(self.end-self.when).total_seconds()-60))
+            await self.restart(kind)
+            return
         if kind=="Folgeregel":
             follow=r["follow_up"]
             target=next((x for x in self.rules if x["id"]==follow["rule_id"]),None)
@@ -370,16 +415,20 @@ class Lab:
         if kind=="Zeit- und Tarifgrenze":
             tz=ZoneInfo(self.zone)
             midnight=(self.when.astimezone(tz)+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
-            marks={self.end-timedelta(seconds=1)}
-            while midnight<self.end:
+            limit=self.end or self.when+timedelta(days=3)
+            marks={limit-timedelta(seconds=1)}
+            while midnight<limit:
                 marks.update(midnight.astimezone(timezone.utc)+timedelta(seconds=i) for i in (-1,0,1))
                 midnight+=timedelta(days=1)
             count=len(self.commands)
             for at in sorted(marks):
-                if self.when<at<self.end:
+                if self.when<at<limit:
                     await self.tick((at-self.when).total_seconds())
                     self.expect("Durchgehend laden "+at.astimezone(tz).isoformat(),True,self.c.confirmed)
                     self.expect("Keine Schaltbefehle",count,len(self.commands))
+            if self.end is None:
+                self.expect("Freigabe nach drei Tagen","On",self.c.read("enable"))
+                return
             await self.tick(max(0,(self.end-self.when).total_seconds()))
         elif kind=="Überstrom":
             self.set(self.ids["current_l1"],self.c.applied+self.settings["high_ma"]/1000+0.2)
@@ -445,16 +494,17 @@ def window(rule,price,zone,anchor):
     """Choose a real configured opening within a week, including overnight zones."""
     if __package__:
         from .tariff_engine import resolve_price
-        from .rule_conditions import time_allowed, window_profile
+        from .rule_conditions import time_allowed, window_context, boundaries
     else:
         from tariff_engine import resolve_price
-        from rule_conditions import time_allowed, window_profile
+        from rule_conditions import time_allowed, window_context, boundaries
     profiles=price.get("tariff_profiles",[])
     tariff=rule["tariff"]
     cap=tariff["max_price"]
     base=(cap or 0) if price.get("source")=="ha_entity" else price.get("import_price",0)
     tz=ZoneInfo(zone)
     start=anchor.astimezone(tz).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+    context=window_context(rule,price)
     def allowed(t):
         local=t.astimezone(tz)
         profile=None
@@ -463,34 +513,10 @@ def window(rule,price,zone,anchor):
             ids=tariff["zone_ids"]
             if ids is not None and (key or "base_import") not in ids or cap is not None and value>cap:
                 return False
-            profile=window_profile(rule,local,next((p for p in profiles if p["id"]==key),None),profiles)
+            profile=context(local,key)
         return time_allowed(local,rule["start_time"],rule["end_time"],profile)
-    edges={start}
-    # Include the offset change itself when a configured hour does not exist.
-    for hour in range(1,8*24+1):
-        instant=start+timedelta(hours=hour)
-        if instant.astimezone(tz).utcoffset()!=(instant-timedelta(hours=1)).astimezone(tz).utcoffset():
-            for n in range(60):
-                boundary=instant-timedelta(minutes=n)
-                if boundary.astimezone(tz).utcoffset()!=(boundary-timedelta(minutes=1)).astimezone(tz).utcoffset():
-                    edges.add(boundary)
-                    break
-    boundaries={rule["start_time"],rule["end_time"],"00:00"}
-    for p in profiles if tariff["enabled"] else []:
-        boundaries.add(p.get("start_time"))
-        if p.get("end_time"):
-            boundaries.add((datetime.strptime(p["end_time"],"%H:%M")+timedelta(minutes=1)).strftime("%H:%M"))
-        for k in ("effective_at","effective_to"):
-            if p.get(k):
-                t=datetime.fromisoformat(p[k])
-                if t.tzinfo and start<=t<=start+timedelta(days=8):
-                    edges.add(t.astimezone(timezone.utc))
-    for day in range(9):
-        for v in filter(None,boundaries):
-            h,m=map(int,v.split(":"))
-            for fold in (0,1):
-                edges.add((start.astimezone(tz)+timedelta(days=day)).replace(hour=h,minute=m,fold=fold).astimezone(timezone.utc))
-    ordered=sorted(edges)
+    ordered=boundaries(start,start+timedelta(days=8),tz,(rule["start_time"],rule["end_time"]),
+                       profiles if tariff["enabled"] else ())
     openings=[t for t in ordered if allowed(t) and not allowed(t-timedelta(seconds=1))]
     at=next(iter(openings),start)
     end=next((t for t in ordered if t>at and not allowed(t)),None)
@@ -498,7 +524,7 @@ def window(rule,price,zone,anchor):
 
 
 async def suite(base,config,records,payload,attrs,zone,anchor,settings):
-    saved=update_rules(records,{**payload,"action":"save"})["rules"]
+    saved=update_rules(records,{**payload,"action":"save"},instant=anchor,zone=zone)["rules"]
     key=payload["rule"].get("id") or saved[-1]["id"]
     rule=next(r for r in saved if r["id"]==key)
     if not payload["rule"].get("id"):
@@ -511,6 +537,11 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
     kinds=["Start und manueller Stopp" if rule["automatic"] or rule["ha_control"] else "Automatik deaktiviert"]
     if rule["automatic"]:
         kinds+=["Neutral","Manuelle Freigabe","Verzögerte Freigabe","Startausfall","Messausfall","Überstrom","Neustart"]
+        kinds.append("Geplanter Neustart")
+        if rule.get("keep_on_restart"):
+            kinds.extend(["Langer Ausfall","Manueller Wechsel"])
+            if rule["conditions"].get("soc"):kinds.append("Ziel beim Neustart")
+            if end and opening:kinds.append("Tarifende beim Neustart")
         if rule["conditions"].get("soc"):
             kinds.extend(["Ladeziel","Verzögerte Fahrzeugmeldung"])
         if rule["pv"]["enabled"]:
@@ -519,8 +550,9 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
                 kinds.append("PV-Stromanpassung")
             if rule["pv"]["dynamic_phase"] and rule["current_a"] and rule["current_a"]<=10:
                 kinds.append("Phasenwechsel")
-        if opening and end:
-            kinds.extend(["Zeit- und Tarifgrenze","Fensterpause"])
+        if opening or rule["tariff"]["enabled"] and rule["start_time"] and not end:
+            kinds.append("Zeit- und Tarifgrenze")
+            if end:kinds.append("Fensterpause")
         if rule["follow_up"]["enabled"]:
             kinds.append("Folgeregel")
         if payload.get("combined") and len(rules)>1:
@@ -535,9 +567,10 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
             active=rules if kind=="Prioritäten" else [rule]
             if rule["follow_up"]["enabled"] and kind!="Prioritäten":
                 active=[rule]+[x for x in rules if x["id"]==rule["follow_up"]["rule_id"]]
-            before=kind=="Zeit- und Tarifgrenze"
+            before=opening and kind=="Zeit- und Tarifgrenze"
             offset=1+60*(rule["pv"]["start_min"] or 0) if rule["pv"]["enabled"] else 1
             lab=Lab(base,config,active,rule,attrs,zone,start-timedelta(seconds=offset if before else 0),settings,steps)
+            lab.opening=opening
             lab.end=end
             await lab.scenario(kind)
             result["ok"]=True
@@ -563,7 +596,7 @@ async def suite(base,config,records,payload,attrs,zone,anchor,settings):
         if issues:
             result["ok"]=False
             result["reason"]=result.get("reason") or " · ".join(issues[0][1:])
-            if kind in ("Startausfall","Messausfall","Überstrom","Verzögerte Fahrzeugmeldung") and not any(row[1]=="Abbruch" for row in steps):
+            if kind in ("Startausfall","Messausfall","Überstrom","Verzögerte Fahrzeugmeldung","Langer Ausfall","Manueller Wechsel") and not any(row[1]=="Abbruch" for row in steps):
                 result["injected"]=True
     return dict(version=1,zone=zone,anchor=anchor.isoformat(),rules=rules,settings={**DEFAULTS,**settings},
                 model="Virtuelle go-e · 230 V · Start 11 Prozentpunkte unter Ziel · PV-Test 3900 W · Batterie 0 W",

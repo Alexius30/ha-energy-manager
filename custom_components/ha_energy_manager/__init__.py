@@ -278,7 +278,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     tracker=RulePreviewTracker(hass,stored_data)
     hass.data[DOMAIN][entry.entry_id]["rule_tracker"]=tracker
     entry.async_on_unload(tracker.stop)
-    entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),tracker.configure))
+
     from .charging_controller import ChargingController
     current=hass.data[DOMAIN][entry.entry_id]
     current["session_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_session",atomic_writes=True)
@@ -288,14 +288,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     current["coordinator"].journal=current["journal"]
     current["approval_store"]=Store(hass,1,f"{DOMAIN}_{entry.entry_id}_approvals",atomic_writes=True)
     current["controller"]=ChargingController(hass,current)
-    await current["controller"].recover()
+    current["charging_ready"]=False
     from homeassistant.helpers.dispatcher import async_dispatcher_send
     current["controller"].notify=lambda:async_dispatcher_send(hass,signal(entry.entry_id))
-    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-    from .charging_schedule import Schedule
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP, RESTART_EXIT_CODE
+    from .charging_schedule import Schedule, after_start
     async def shutdown(_event):
         current["shutting_down"]=True
-        await current["controller"].action({"op":"stop"},None)
+        schedule.stop()
+        tracker.stop()
+        await current["controller"].shutdown(hass.exit_code==RESTART_EXIT_CODE)
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP,shutdown))
     async def reconcile(_now):
         if not current.get("shutting_down"):
@@ -313,11 +315,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     schedule=current["schedule"]=Schedule(hass,current,reconcile)
     entry.async_on_unload(schedule.stop)
     from homeassistant.core import callback
-    entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),callback(lambda: schedule.wake())))
     tracker.on_transition=schedule.wake
-    schedule.configure()
-    current["journal"].event("Energiemanagement gestartet")
-    tracker.configure()
+
+    async def activate_charging():
+        try:
+            await current["controller"].recover()
+            if current.get("shutting_down"):return
+            entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),tracker.configure))
+            entry.async_on_unload(async_dispatcher_connect(hass,signal(entry.entry_id),callback(lambda: schedule.wake())))
+            tracker.configure()
+            current["charging_ready"]=True
+            schedule.configure()
+            current["journal"].event("Ladesteuerung nach HA-Start aktiviert")
+        except Exception:
+            current["charging_ready"]=False
+            schedule.stop()
+            tracker.stop()
+            _LOGGER.exception("Ladesteuerung konnte nach HA-Start nicht aktiviert werden")
+
+    entry.async_on_unload(after_start(hass,current,activate_charging))
     _register_panel(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -347,7 +363,9 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     current=hass.data[DOMAIN][entry.entry_id]
     current["shutting_down"]=True
-    await current["controller"].action({"op":"stop"},None)
+    current["schedule"].stop()
+    current["rule_tracker"].stop()
+    await current["controller"].shutdown(False)
     await current["journal"].flush()
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:

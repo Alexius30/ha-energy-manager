@@ -36,7 +36,7 @@ class LabTests(unittest.TestCase):
 
     def test_night(self):
         cases=self.simulate()
-        self.assertEqual(len(cases),12)
+        self.assertEqual(len(cases),13)
         self.assertEqual({t["name"] for t in cases if not t["ok"]},{"Überstrom","Messausfall","Startausfall","Verzögerte Fahrzeugmeldung"})
 
     def test_pv(self):
@@ -94,9 +94,9 @@ class LabTests(unittest.TestCase):
                  weekdays=[5],price_eur_kwh=.18)])
         self.rule.update(end_time="",tariff=dict(enabled=True,zone_ids=["fri","sat"]))
         steps=next(x["steps"] for x in self.simulate() if x["name"]=="Zeit- und Tarifgrenze")
-        for t in ("23:59:59","00:00:00","00:00:01","05:59:59"):
+        for t in ("23:59:59","00:00:00","00:00:01"):
             self.assertTrue(any(t in x[0] and "Durchgehend" in x[2] for x in steps if x[1]=="Prüfung"))
-        self.assertIn("06:00:00",steps[-1][0])
+        self.assertIn("2027-01-03T00:00:00",steps[-1][0])
 
     def test_live_reduction(self):
         self.config.update(plants=[dict(name="PV",power_entity="sensor.pv")],grid=dict(power_entity="sensor.grid"))
@@ -115,3 +115,18 @@ class LabTests(unittest.TestCase):
         follow=next(t for t in cases if t["name"]=="Folgeregel")
         self.assertIn("02:00:00",str(follow["steps"]))
         self.assertTrue(follow["ok"])
+
+    def test_restart_with_evidence(self):
+        self.rule.update(keep_on_restart=True)
+        cases={case["name"]:case for case in self.simulate()}
+        for name in ("Geplanter Neustart","Ziel beim Neustart","Tarifende beim Neustart"):
+            self.assertTrue(cases[name]["ok"],cases[name].get("reason"))
+        for name in ("Langer Ausfall","Manueller Wechsel"):
+            self.assertTrue(cases[name].get("injected"))
+
+    def test_always_cheap_without_end(self):
+        self.config["price"]=dict(source="manual",import_price=.15,tariff_profiles=[])
+        self.rule.update(end_time="",tariff=dict(enabled=True,zone_ids=["base_import"]))
+        steps=next(x["steps"] for x in self.simulate() if x["name"]=="Zeit- und Tarifgrenze")
+        self.assertTrue(any("Freigabe nach drei Tagen" in row for row in steps))
+        self.assertEqual(sum(x[1]=="Prüfung" and "00:00:00" in x[0] and "Durchgehend" in x[2] for x in steps),3)
